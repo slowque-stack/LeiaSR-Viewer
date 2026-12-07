@@ -549,8 +549,10 @@ class Toolbar:
             self._down(self._hit(lp), touch=from_touch())
             return 0
         if msg == WM_LBUTTONUP:
-            user32.ReleaseCapture()
+            # Run the button first: releasing the capture sends WM_CAPTURECHANGED at once,
+            # which would cancel the press.
             self._up(self._hit(lp))
+            user32.ReleaseCapture()
             return 0
         if msg == WM_CAPTURECHANGED:
             self._cancel()
