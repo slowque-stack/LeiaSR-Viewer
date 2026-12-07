@@ -13,9 +13,9 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Screenshots
 
-![The viewer window on a Samsung Odyssey 3D showing the sample picture in 3D](docs/images/viewer_window.png)
+![The viewer window on a Samsung Odyssey 3D showing the sample picture in 3D, with the touch toolbar at the top](docs/images/viewer_window.png)
 
-*The same picture in the viewer window on a Samsung Odyssey 3D (G90XF), captured from the screen. A screen capture records the interlaced image sent to the lenticular lens, not the 3D effect, so the picture looks doubled here. The floor near the horizon has little disparity and stays sharp, while the spheres show double edges.*
+*The same picture in the viewer window on a Samsung Odyssey 3D (G90XF), captured from the screen, with the touch toolbar shown. A screen capture records the interlaced image sent to the lenticular lens, not the 3D effect, so the picture looks doubled here. The floor near the horizon has little disparity and stays sharp, while the spheres show double edges. The toolbar is an ordinary 2D window on top, so it stays sharp.*
 
 ![3x close-up of the interlaced eye views at the edge of the blue sphere](docs/images/weave_detail.png)
 
@@ -27,7 +27,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Download
 
-**[Download LeiaSR-Viewer-portable.zip](https://github.com/slowque-stack/LeiaSR-Viewer/releases/latest/download/LeiaSR-Viewer-portable.zip)** (about 210 MB, includes the depth model). Release notes and older versions are on the [Releases page](https://github.com/slowque-stack/LeiaSR-Viewer/releases).
+**[Download LeiaSR-Viewer-portable.zip](https://github.com/slowque-stack/LeiaSR-Viewer/releases/latest/download/LeiaSR-Viewer-portable.zip)** (about 225 MB, includes the depth model). Release notes and older versions are on the [Releases page](https://github.com/slowque-stack/LeiaSR-Viewer/releases).
 
 ## Requirements
 
@@ -36,9 +36,11 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Use
 
-Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:D` starts a slideshow of a folder.
+Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder.
 
 **Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. Every command below has a button with an icon and a label. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
+
+![The touch toolbar: file, slideshow, video, view, 3D and app buttons, with a status line underneath](docs/images/toolbar.png)
 
 | Key | |
 |---|---|
@@ -94,7 +96,7 @@ How each conversion works:
 
 Converting a 2D or image | depth video makes new eye views for every frame on the CPU, about 2 frames a second at 1080p. Stereo videos that only change layout convert much faster. A 2D export is slower while a 2D video is also playing in the viewer, because both use the depth model.
 
-Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Vieweratch.log`.
+Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
 
 ## Build
 
