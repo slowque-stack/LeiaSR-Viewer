@@ -1,0 +1,1144 @@
+"""
+LeiaSR (Simulated Reality) stereo viewer core, vendored from ComfyUI-LeiaSR-Viewer
+(sr_viewer.py @ 5ce9a0d) with hooks for the standalone app: per-frame callbacks for
+video, a title prefix, and an optional bring-to-front.
+
+Opens a borderless OpenGL window on the 3D monitor (e.g. Samsung Odyssey 3D G90XF),
+feeds a side-by-side (L|R) texture to the LeiaSR runtime's PredictingGLWeaver and
+lets the runtime do eye-tracked lenticular weaving every frame.
+
+It talks to the installed LeiaSR runtime DLLs directly through ctypes (the exported
+C++ API in SimulatedRealityCore / SimulatedRealityOpenGL), so no SDK headers or C++
+compiler are required.
+
+Run by the ComfyUI node as a separate process (so a driver/runtime crash can never take
+ComfyUI down). It listens on 127.0.0.1 for images from the node.
+
+Standalone test:
+    python sr_viewer.py --image some_sbs.png
+    python sr_viewer.py --left l.png --right r.png
+    python sr_viewer.py --video movie_sbs.mp4 --layout sbs
+
+Keys:  Esc/Q close | S swap eyes | Left/Right convergence (Shift = x5) | 0 reset
+       F cycle fit (contain/cover/stretch) | Space pause/play | , . step frame
+       [ ] seek video -/+10 s | Home restart video | M mute
+"""
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import os
+import queue
+import sys
+import threading
+import time
+import traceback
+
+import av
+import numpy as np
+import cv2
+
+# Some ComfyUI node packs set PYOPENGL_PLATFORM=egl for offscreen rendering; this window needs WGL.
+os.environ.pop("PYOPENGL_PLATFORM", None)
+import OpenGL  # noqa: E402
+
+# The SR weaver issues its own GL calls; a stale error flag from it must not make
+# PyOpenGL raise on our next unrelated call.
+OpenGL.ERROR_CHECKING = False
+from OpenGL import GL  # noqa: E402
+
+AUTHKEY = b"comfyui-leiasr-viewer"
+
+# --------------------------------------------------------------------------------------
+# Win32 plumbing
+# --------------------------------------------------------------------------------------
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+opengl32 = ctypes.WinDLL("opengl32", use_last_error=True)
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+WS_POPUP = 0x80000000
+WS_VISIBLE = 0x10000000
+WS_OVERLAPPEDWINDOW = 0x00CF0000
+WS_EX_APPWINDOW = 0x00040000
+CS_OWNDC = 0x0020
+WM_SIZE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN = 0x0005, 0x0010, 0x0014, 0x0100
+WM_SYSCOMMAND, WM_TIMER, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE = 0x0112, 0x0113, 0x0231, 0x0232
+SC_KEYMENU = 0xF100
+GWL_STYLE = -16
+SWP_NOZORDER, SWP_FRAMECHANGED, SWP_SHOWWINDOW = 0x0004, 0x0020, 0x0040
+PM_REMOVE = 1
+SW_SHOW = 5
+VK_SHIFT, VK_ESCAPE, VK_SPACE, VK_LEFT, VK_RIGHT = 0x10, 0x1B, 0x20, 0x25, 0x27
+VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN, VK_F11 = 0x21, 0x22, 0x26, 0x28, 0x7A
+VK_M = 0x4D
+VK_HOME, VK_OEM_COMMA, VK_OEM_PERIOD, VK_OEM_4, VK_OEM_6 = 0x24, 0xBC, 0xBE, 0xDB, 0xDD
+
+
+class WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("style", wt.UINT), ("lpfnWndProc", WNDPROC),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON), ("hCursor", wt.HANDLE),
+                ("hbrBackground", wt.HBRUSH), ("lpszMenuName", wt.LPCWSTR),
+                ("lpszClassName", wt.LPCWSTR), ("hIconSm", wt.HICON)]
+
+
+class PIXELFORMATDESCRIPTOR(ctypes.Structure):
+    _fields_ = [("nSize", wt.WORD), ("nVersion", wt.WORD), ("dwFlags", wt.DWORD),
+                ("iPixelType", ctypes.c_ubyte), ("cColorBits", ctypes.c_ubyte),
+                ("cRedBits", ctypes.c_ubyte), ("cRedShift", ctypes.c_ubyte),
+                ("cGreenBits", ctypes.c_ubyte), ("cGreenShift", ctypes.c_ubyte),
+                ("cBlueBits", ctypes.c_ubyte), ("cBlueShift", ctypes.c_ubyte),
+                ("cAlphaBits", ctypes.c_ubyte), ("cAlphaShift", ctypes.c_ubyte),
+                ("cAccumBits", ctypes.c_ubyte), ("cAccumRedBits", ctypes.c_ubyte),
+                ("cAccumGreenBits", ctypes.c_ubyte), ("cAccumBlueBits", ctypes.c_ubyte),
+                ("cAccumAlphaBits", ctypes.c_ubyte), ("cDepthBits", ctypes.c_ubyte),
+                ("cStencilBits", ctypes.c_ubyte), ("cAuxBuffers", ctypes.c_ubyte),
+                ("iLayerType", ctypes.c_ubyte), ("bReserved", ctypes.c_ubyte),
+                ("dwLayerMask", wt.DWORD), ("dwVisibleMask", wt.DWORD),
+                ("dwDamageMask", wt.DWORD)]
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT),
+                ("dwFlags", wt.DWORD)]
+
+
+user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.DefWindowProcW.restype = LRESULT
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND,
+                                   wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+user32.CreateWindowExW.restype = wt.HWND
+user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
+user32.RegisterClassExW.restype = wt.ATOM
+user32.GetDC.argtypes = [wt.HWND]
+user32.GetDC.restype = wt.HDC
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT]
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.DispatchMessageW.restype = LRESULT
+user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.DestroyWindow.argtypes = [wt.HWND]
+user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
+user32.SetTimer.restype = ctypes.c_size_t
+user32.KillTimer.argtypes = [wt.HWND, ctypes.c_size_t]
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, wt.UINT]
+user32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wt.DWORD, ctypes.c_void_p]
+user32.GetKeyState.argtypes = [ctypes.c_int]
+user32.GetKeyState.restype = ctypes.c_short
+user32.SetWindowTextW.argtypes = [wt.HWND, wt.LPCWSTR]
+user32.LoadCursorW.argtypes = [wt.HINSTANCE, wt.LPVOID]
+user32.LoadCursorW.restype = wt.HANDLE
+user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFO)]
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT),
+                                     wt.LPARAM)
+user32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.POINTER(wt.RECT), MONITORENUMPROC,
+                                       wt.LPARAM]
+gdi32.ChoosePixelFormat.argtypes = [wt.HDC, ctypes.POINTER(PIXELFORMATDESCRIPTOR)]
+gdi32.SetPixelFormat.argtypes = [wt.HDC, ctypes.c_int, ctypes.POINTER(PIXELFORMATDESCRIPTOR)]
+gdi32.SwapBuffers.argtypes = [wt.HDC]
+opengl32.wglCreateContext.argtypes = [wt.HDC]
+opengl32.wglCreateContext.restype = ctypes.c_void_p
+opengl32.wglMakeCurrent.argtypes = [wt.HDC, ctypes.c_void_p]
+opengl32.wglDeleteContext.argtypes = [ctypes.c_void_p]
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wt.HMODULE
+
+
+def set_dpi_aware():
+    try:  # per-monitor v2 -> real pixel sizes on a 200%-scaled 4K panel
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            user32.SetProcessDPIAware()
+
+
+def list_monitors():
+    mons = []
+
+    def cb(hmon, hdc, rect, lp):
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        user32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+        r = mi.rcMonitor
+        mons.append(dict(x=r.left, y=r.top, w=r.right - r.left, h=r.bottom - r.top,
+                         primary=bool(mi.dwFlags & 1)))
+        return True
+
+    user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(cb), 0)
+    return mons
+
+
+# --------------------------------------------------------------------------------------
+# LeiaSR runtime via ctypes (exported C++ symbols, MSVC x64 ABI: `this` is first arg)
+# --------------------------------------------------------------------------------------
+SR_BIN_CANDIDATES = [
+    os.environ.get("LEIASR_BIN", ""),
+    r"C:\Program Files\LeiaSR\Platform\bin",
+    r"C:\Program Files\Simulated Reality\Platform\bin",
+]
+
+# NetworkMode 2 = client of the SR Service. Modes 0/1 give the weaver no switchable-lens
+# hint, so it silently falls back to 2D (left view only).
+SR_NETWORK_CLIENT = 2
+
+
+class LeiaSR:
+    def __init__(self):
+        self.bin = next((p for p in SR_BIN_CANDIDATES
+                         if p and os.path.isfile(os.path.join(p, "SimulatedRealityCore.dll"))),
+                        None)
+        if not self.bin:
+            raise RuntimeError("LeiaSR runtime not found (looked in %s). Install the LeiaSR "
+                               "platform or set LEIASR_BIN." % SR_BIN_CANDIDATES[1:])
+        os.add_dll_directory(self.bin)
+        core = ctypes.CDLL(os.path.join(self.bin, "SimulatedRealityCore.dll"))
+        gl = ctypes.CDLL(os.path.join(self.bin, "SimulatedRealityOpenGL.dll"))
+        vp, u32 = ctypes.c_void_p, ctypes.c_uint
+
+        def bind(dll, sym, restype, *argtypes):
+            fn = dll[sym]
+            fn.restype, fn.argtypes = restype, list(argtypes)
+            return fn
+
+        self._ctx_create = bind(core, "?create@SRContext@SR@@SAPEAV12@W4NetworkMode@12@@Z", vp, ctypes.c_int)
+        self._ctx_init = bind(core, "?initialize@SRContext@SR@@QEAAXXZ", None, vp)
+        self._ctx_delete = bind(core, "?deleteSRContext@SRContext@SR@@SAXPEAV12@@Z", None, vp)
+        self._weaver_ctor = bind(gl, "??0PredictingGLWeaver@SR@@QEAA@AEAVSRContext@1@IIPEAUHWND__@@@Z", vp, vp, vp, u32, u32, vp)
+        self._weaver_dtor = bind(gl, "??1PredictingGLWeaver@SR@@QEAA@XZ", None, vp)
+        self._set_input = bind(gl, "?setInputFrameBuffer@GLWeaverBase@SR@@QEAAXII@Z", None, vp, u32, u32)
+        self._weave = bind(gl, "?weave@GLWeaverBase@SR@@QEAAXII@Z", None, vp, u32, u32)
+        self.ctx = None
+        self.weaver = None
+
+    def start(self, hwnd, tex_w, tex_h):
+        """Must be called with the GL context current."""
+        try:
+            self.ctx = self._ctx_create(SR_NETWORK_CLIENT)
+        except OSError as e:
+            raise RuntimeError("Could not connect to the SR Service (is 'Simulated Reality "
+                               "Service' running and the 3D display connected?): %s" % e)
+        # Caller-allocated storage for the C++ object; generously larger than its sizeof.
+        self._weaver_mem = ctypes.create_string_buffer(1 << 16)
+        self.weaver = ctypes.addressof(self._weaver_mem)
+        self._weaver_ctor(self.weaver, self.ctx, tex_w, tex_h, hwnd)
+        self._ctx_init(self.ctx)
+
+    def set_input(self, fbo, tex):
+        self._set_input(self.weaver, fbo, tex)
+
+    def weave(self, w, h):
+        self._weave(self.weaver, w, h)
+
+    def stop(self):
+        if self.weaver:
+            self._weaver_dtor(self.weaver)
+            self.weaver = None
+        if self.ctx:
+            self._ctx_delete(self.ctx)
+            self.ctx = None
+
+
+# --------------------------------------------------------------------------------------
+# GPU compositing: fit each view into its half of the SBS texture, or synthesize both
+# views from a 2D image + depth map (occlusion-aware backward search along each row).
+# --------------------------------------------------------------------------------------
+FITS = ["contain", "cover", "stretch"]
+
+VERT = """
+#version 130
+varying vec2 uv;
+void main() { uv = gl_MultiTexCoord0.xy; gl_Position = gl_Vertex; }
+"""
+
+FRAG = """
+#version 130
+uniform sampler2D img;
+uniform sampler2D dep;
+uniform vec4 rect;    // image placement in canvas uv (x0, y0, w, h), y down
+uniform int mode;     // 0 = stereo view, 1 = image + depth
+uniform float sgn;    // +1 left eye, -1 right eye
+uniform float k;      // half disparity per unit depth, in image widths
+uniform float focus;  // depth value that sits on the screen plane
+varying vec2 uv;
+const int N = 64;
+
+float shift(float d) { return sgn * k * (d - focus); }
+
+void main() {
+    vec2 p = (vec2(uv.x, 1.0 - uv.y) - rect.xy) / rect.zw;
+    vec2 gx = dFdx(p), gy = dFdy(p);  // mip level from the unshifted image, not the warp
+    if (mode == 1) {
+        // Find source x whose shifted position lands on p.x; prefer the nearest surface,
+        // and fill disocclusions from the background side of a depth edge.
+        float reach = k * max(focus, 1.0 - focus) + 1e-6;
+        float stp = 2.0 * reach / float(N);
+        float x0 = p.x - reach;
+        float pd = texture2D(dep, vec2(x0, p.y)).r;
+        float pe = x0 + shift(pd) - p.x;
+        float edge = 3.0 / float(textureSize(img, 0).x);
+        float best = -1.0;
+        float bx = p.x;
+        for (int i = 1; i <= N; i++) {
+            float cx = x0 + stp * float(i);
+            float cd = texture2D(dep, vec2(cx, p.y)).r;
+            float ce = cx + shift(cd) - p.x;
+            if (pe * ce <= 0.0) {
+                float rank = min(pd, cd);
+                if (rank > best) {
+                    best = rank;
+                    if (abs(pd - cd) * k > 2.0 * stp)  // depth edge: stretch background,
+                        bx = pd < cd ? cx - stp - edge : cx + edge;  // clear of its AA rim
+                    else
+                        bx = mix(cx - stp, cx, pe / (pe - ce + (pe == ce ? 1.0 : 0.0)));
+                }
+            }
+            pd = cd;
+            pe = ce;
+        }
+        p.x = bx;
+    }
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0)
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    else
+        gl_FragColor = vec4(textureGrad(img, p, gx, gy).rgb, 1.0);
+}
+"""
+
+
+def to_rgb8(a):
+    a = np.asarray(a)
+    if a.dtype != np.uint8:
+        a = np.clip(a.astype(np.float32) * (255.0 if a.max() <= 1.0 else 1.0), 0, 255)
+        a = a.astype(np.uint8)
+    if a.ndim == 2:
+        a = np.stack([a] * 3, -1)
+    if a.shape[2] == 4:
+        a = a[..., :3]
+    return np.ascontiguousarray(a)
+
+
+def compile_program(vs, fs):
+    prog = GL.glCreateProgram()
+    for src, kind in ((vs, GL.GL_VERTEX_SHADER), (fs, GL.GL_FRAGMENT_SHADER)):
+        sh = GL.glCreateShader(kind)
+        GL.glShaderSource(sh, src)
+        GL.glCompileShader(sh)
+        if not GL.glGetShaderiv(sh, GL.GL_COMPILE_STATUS):
+            raise RuntimeError("shader compile failed: %s" % GL.glGetShaderInfoLog(sh))
+        GL.glAttachShader(prog, sh)
+    GL.glLinkProgram(prog)
+    if not GL.glGetProgramiv(prog, GL.GL_LINK_STATUS):
+        raise RuntimeError("shader link failed: %s" % GL.glGetProgramInfoLog(prog))
+    return prog
+
+
+def new_texture(mipmaps, nearest=False):
+    tex = GL.glGenTextures(1)
+    GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+    filt = GL.GL_NEAREST if nearest else GL.GL_LINEAR
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER,
+                       GL.GL_LINEAR_MIPMAP_LINEAR if mipmaps else filt)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, filt)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+    return tex
+
+
+def split_frame(f, layout, invert=False):
+    """BGR video frame -> (left, right) RGB views, or (image RGB, depth u8) for "depth"."""
+    if layout in ("tb", "bt"):
+        h = f.shape[0] // 2
+        a, b = f[:h], f[h:2 * h]
+    else:
+        w = f.shape[1] // 2
+        a, b = f[:, :w], f[:, w:2 * w]
+    if layout in ("sbs_rl", "bt"):
+        a, b = b, a
+    a = cv2.cvtColor(a, cv2.COLOR_BGR2RGB)
+    if layout == "depth":
+        b = 255 - b[..., 1] if invert else np.ascontiguousarray(b[..., 1])
+    else:
+        b = cv2.cvtColor(b, cv2.COLOR_BGR2RGB)
+    return a, b
+
+
+# --------------------------------------------------------------------------------------
+# Audio: PyAV decode -> winmm waveOut (no extra dependency)
+# --------------------------------------------------------------------------------------
+winmm = ctypes.WinDLL("winmm")
+AUDIO_RATE = 48000
+WHDR_DONE = 1
+
+
+class WAVEFORMATEX(ctypes.Structure):
+    _fields_ = [("wFormatTag", wt.WORD), ("nChannels", wt.WORD), ("nSamplesPerSec", wt.DWORD),
+                ("nAvgBytesPerSec", wt.DWORD), ("nBlockAlign", wt.WORD), ("wBitsPerSample", wt.WORD),
+                ("cbSize", wt.WORD)]
+
+
+class WAVEHDR(ctypes.Structure):
+    pass
+
+
+WAVEHDR._fields_ = [("lpData", ctypes.c_void_p), ("dwBufferLength", wt.DWORD),
+                    ("dwBytesRecorded", wt.DWORD), ("dwUser", ctypes.c_size_t), ("dwFlags", wt.DWORD),
+                    ("dwLoops", wt.DWORD), ("lpNext", ctypes.POINTER(WAVEHDR)), ("reserved", ctypes.c_size_t)]
+
+
+class MMTIME(ctypes.Structure):
+    _fields_ = [("wType", wt.UINT), ("sample", wt.DWORD), ("pad", wt.DWORD)]
+
+
+winmm.waveOutOpen.argtypes = [ctypes.POINTER(ctypes.c_void_p), wt.UINT, ctypes.POINTER(WAVEFORMATEX),
+                              ctypes.c_size_t, ctypes.c_size_t, wt.DWORD]
+for _fn in ("waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite"):
+    getattr(winmm, _fn).argtypes = [ctypes.c_void_p, ctypes.POINTER(WAVEHDR), wt.UINT]
+winmm.waveOutGetPosition.argtypes = [ctypes.c_void_p, ctypes.POINTER(MMTIME), wt.UINT]
+winmm.waveOutSetVolume.argtypes = [ctypes.c_void_p, wt.DWORD]
+winmm.waveOutReset.argtypes = winmm.waveOutClose.argtypes = [ctypes.c_void_p]
+
+
+class WaveOut:
+    """16-bit stereo PCM out of the default device; position() counts samples actually played."""
+
+    def __init__(self, n_bufs=12):
+        fmt = WAVEFORMATEX(1, 2, AUDIO_RATE, AUDIO_RATE * 4, 4, 16, 0)
+        self.h = ctypes.c_void_p()
+        if winmm.waveOutOpen(ctypes.byref(self.h), 0xFFFFFFFF, ctypes.byref(fmt), 0, 0, 0):
+            raise RuntimeError("no audio output device")
+        self.hdrs = [WAVEHDR() for _ in range(n_bufs)]
+        self.data = [None] * n_bufs
+        for hd in self.hdrs:
+            hd.dwFlags = WHDR_DONE
+
+    def write(self, pcm, abort):
+        """Queue PCM bytes; blocks while all buffers are playing. False if aborted."""
+        while True:
+            i = next((i for i, hd in enumerate(self.hdrs) if hd.dwFlags & WHDR_DONE), None)
+            if i is not None:
+                break
+            if abort():
+                return False
+            time.sleep(0.005)
+        hd, sz = self.hdrs[i], ctypes.sizeof(WAVEHDR)
+        if self.data[i] is not None:
+            winmm.waveOutUnprepareHeader(self.h, hd, sz)
+        self.data[i] = ctypes.create_string_buffer(pcm, len(pcm))
+        hd.lpData, hd.dwBufferLength, hd.dwFlags = ctypes.addressof(self.data[i]), len(pcm), 0
+        winmm.waveOutPrepareHeader(self.h, hd, sz)
+        winmm.waveOutWrite(self.h, hd, sz)
+        return True
+
+    def position(self):
+        t = MMTIME(2)  # TIME_SAMPLES
+        winmm.waveOutGetPosition(self.h, ctypes.byref(t), ctypes.sizeof(t))
+        return t.sample / AUDIO_RATE
+
+    def reset(self):
+        winmm.waveOutReset(self.h)  # marks every queued buffer done, position back to 0
+
+    def set_volume(self, v):
+        x = int(round(min(max(v, 0.0), 1.0) * 0xFFFF))
+        winmm.waveOutSetVolume(self.h, x | x << 16)  # right | left
+
+    def close(self):
+        self.reset()
+        for hd, d in zip(self.hdrs, self.data):
+            if d is not None:
+                winmm.waveOutUnprepareHeader(self.h, hd, ctypes.sizeof(WAVEHDR))
+        winmm.waveOutClose(self.h)
+
+
+class AudioSource:
+    """Plays a file's first audio track from a requested time; the video follows its clock."""
+
+    def __init__(self, path):
+        self.c = av.open(path)
+        self.stream = self.c.streams.audio[0]
+        self.out = WaveOut()
+        self.req = None        # ("play", t) or ("stop",)
+        self.state = "stopped"  # stopped / playing / eof
+        self.base = 0.0
+        self.alive = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def play(self, t):
+        self.state, self.base, self.req = "playing", t, ("play", t)
+
+    def stop(self):
+        self.state, self.req = "stopped", ("stop",)
+
+    def time(self):
+        return self.base + self.out.position()
+
+    def _pcm(self, t):
+        self.c.seek(int(max(0.0, t) * av.time_base))
+        rs = av.AudioResampler(format="s16", layout="stereo", rate=AUDIO_RATE)
+        acc, n = [], 0
+        for frame in self.c.decode(self.stream):
+            ft = frame.time
+            for o in rs.resample(frame):
+                a = o.to_ndarray().reshape(-1, 2)
+                if ft is not None:  # drop what precedes t after the keyframe seek
+                    skip = int(round((t - ft) * AUDIO_RATE))
+                    ft += len(a) / AUDIO_RATE
+                    if skip >= len(a):
+                        continue
+                    a = a[max(skip, 0):]
+                acc.append(a)
+                n += len(a)
+                if n >= AUDIO_RATE // 20:
+                    yield np.concatenate(acc).tobytes()
+                    acc, n = [], 0
+        if acc:
+            yield np.concatenate(acc).tobytes()
+
+    def _run(self):
+        pcm = None
+        while self.alive:
+            req, self.req = self.req, None
+            if req:
+                if pcm:
+                    pcm.close()
+                    pcm = None
+                self.out.reset()
+                if req[0] == "play":
+                    pcm = self._pcm(req[1])
+            if pcm is None:
+                time.sleep(0.01)
+                continue
+            try:
+                chunk = next(pcm)
+            except StopIteration:
+                pcm = None
+                self.state = "eof"
+                continue
+            self.out.write(chunk, lambda: self.req is not None or not self.alive)
+
+    def close(self):
+        self.alive = False
+        self.thread.join(2.0)
+        if not self.thread.is_alive():
+            self.out.close()
+            self.c.close()
+
+
+class VideoSource:
+    """Decodes a video file on a background thread, a few frames ahead of the playback clock."""
+
+    def __init__(self, path, layout, invert=False, temp=False, frame_fn=None):
+        self.cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+        if not self.cap.isOpened():
+            raise RuntimeError("cannot open video " + path)
+        self.path, self.temp = path, temp
+        self.layout, self.invert = layout, invert
+        self.frame_fn = frame_fn or (lambda f: split_frame(f, layout, invert))
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+        self.duration = self.cap.get(cv2.CAP_PROP_FRAME_COUNT) / self.fps
+        self.q = queue.Queue(maxsize=4)
+        self.gen = 0
+        self.seek_req = None
+        self.clock = 0.0      # playback position, grows across loops
+        self.shown = 0.0      # file time of the frame on screen
+        self.pending = None
+        self.force = True     # show the next frame whatever its timestamp (start / after seek)
+        self.lap = 0.0        # clock - file time of the frame on screen
+        self.audio = None
+        with av.open(path) as c:
+            has_audio = bool(c.streams.audio)
+        if has_audio:
+            try:
+                self.audio = AudioSource(path)
+            except Exception as e:  # play silent rather than not at all
+                print("[LeiaSR] audio disabled: %s" % e, flush=True)
+        self.audio_hold = 0.0  # no hard resync before this time
+        self.alive = True
+        self.thread = threading.Thread(target=self._decode, daemon=True)
+        self.thread.start()
+
+    def _decode(self):
+        gen, lap, last, got = 0, 0.0, 0.0, False
+        while self.alive:
+            if self.seek_req is not None:
+                t, gen = self.seek_req
+                self.seek_req = None
+                self.cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+                lap, got = 0.0, False
+            ok, f = self.cap.read()
+            if not ok:
+                if not got:
+                    break  # nothing decodable from here
+                lap += last + 1.0 / self.fps  # loop
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                got = False
+                continue
+            got = True
+            last = self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            try:
+                pair = self.frame_fn(f)
+            except Exception as e:  # keep playing; a bad frame should not end the video
+                print("[LeiaSR] frame failed: %s" % e, flush=True)
+                continue
+            item = (gen, lap + last, last, pair)
+            while self.alive and self.seek_req is None:
+                try:
+                    self.q.put(item, timeout=0.05)
+                    break
+                except queue.Full:
+                    pass
+
+    def seek(self, t):
+        t = min(max(0.0, t), max(0.0, self.duration - 1.0 / self.fps))
+        self.gen += 1
+        self.seek_req = (t, self.gen)
+        self.clock, self.pending, self.force = t, None, True
+
+    def poll(self):
+        """Newest decoded frame that is due at the clock, or None."""
+        out = None
+        while True:
+            if self.pending is None:
+                try:
+                    self.pending = self.q.get_nowait()
+                except queue.Empty:
+                    return out
+            gen, t, file_t, pair = self.pending
+            if gen != self.gen:
+                self.pending = None
+                continue
+            if self.force:
+                self.force, self.clock = False, t
+            elif t > self.clock:
+                return out
+            out, self.shown, self.lap, self.pending = pair, file_t, t - file_t, None
+
+    def sync_audio(self, playing, now):
+        """Keep the audio on the video's position and slave the video clock to the sound card."""
+        a = self.audio
+        if a is None:
+            return
+        vf = self.clock - self.lap
+        if not playing:
+            if a.state != "stopped":
+                a.stop()
+        elif a.state == "stopped" or (a.state == "eof" and vf < a.time() - 0.5):
+            a.play(vf)
+            self.audio_hold = now + 1.0
+        elif a.state == "playing" and now > self.audio_hold:
+            d = a.time() - vf
+            if abs(d) > 0.25:  # seek, loop or a stall
+                a.play(vf)
+                self.audio_hold = now + 1.0
+            else:
+                self.clock += 0.05 * d
+
+    def close(self):
+        if self.audio:
+            self.audio.close()
+        self.alive = False
+        self.thread.join(2.0)
+        if not self.thread.is_alive():
+            self.cap.release()
+        if self.temp:
+            try:
+                os.remove(self.path)
+            except OSError:
+                pass
+
+
+# --------------------------------------------------------------------------------------
+# Viewer
+# --------------------------------------------------------------------------------------
+class Viewer:
+    def __init__(self, monitor=-1, fullscreen=True):
+        self.inbox = queue.Queue()
+        self.mode = "stereo"  # "stereo": frames are (left, right); "depth": (image, depth u16)
+        self.frames = []
+        self.frame_i = 0
+        self.video = None
+        self.last_tick = time.perf_counter()
+        self.title_s = -1  # video second shown in the title
+        self.muted = False
+        self.volume = 1.0
+        self.fps = 0.0
+        self.playing = True
+        self.last_step = time.perf_counter()
+        self.opts = dict(fit="contain", par=(1.0, 1.0), convergence=0, swap=False,
+                         depth_strength=3.0, depth_focus=0.5)
+        self.node_opts = {}     # opts as the node last sent them; the difference is what the viewer keys changed
+        self.node_id = None     # the ComfyUI node whose content is shown, so its widgets can follow the keys
+        self.dirty = True       # recomposite the SBS texture
+        self.tex_dirty = False  # upload the current frame
+        self.running = True
+        self.monitor = monitor
+        self.fullscreen = fullscreen
+        self.in_sizemove = False
+
+    # ---- window ------------------------------------------------------------------
+    def create_window(self):
+        set_dpi_aware()
+        mons = list_monitors()
+        if not mons:
+            raise RuntimeError("No monitors found")
+        if 0 <= self.monitor < len(mons):
+            m = mons[self.monitor]
+        else:
+            m = next((x for x in mons if x["primary"]), mons[0])
+        self.mon = m
+        w, h = m["w"] * 2 // 3, m["h"] * 2 // 3
+        self.win_rect = (m["x"] + (m["w"] - w) // 2, m["y"] + (m["h"] - h) // 2, w, h)
+        self._wndproc = WNDPROC(self._proc)
+        hinst = kernel32.GetModuleHandleW(None)
+        wc = WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+        wc.style = CS_OWNDC | 0x0008  # CS_DBLCLKS
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = hinst
+        wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(32512))
+        wc.lpszClassName = "LeiaSRStandaloneViewer"
+        user32.RegisterClassExW(ctypes.byref(wc))
+        style, rect = self._placement(self.fullscreen)
+        self.hwnd = user32.CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName,
+                                           "LeiaSR Viewer", style, *rect,
+                                           None, None, hinst, None)
+        if not self.hwnd:
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.hdc = user32.GetDC(self.hwnd)
+        pfd = PIXELFORMATDESCRIPTOR()
+        pfd.nSize = ctypes.sizeof(pfd)
+        pfd.nVersion = 1
+        pfd.dwFlags = 0x4 | 0x20 | 0x1  # DRAW_TO_WINDOW | SUPPORT_OPENGL | DOUBLEBUFFER
+        pfd.cColorBits, pfd.cAlphaBits, pfd.cDepthBits = 32, 8, 24
+        pf = gdi32.ChoosePixelFormat(self.hdc, ctypes.byref(pfd))
+        gdi32.SetPixelFormat(self.hdc, pf, ctypes.byref(pfd))
+        self.hglrc = opengl32.wglCreateContext(self.hdc)
+        if not self.hglrc or not opengl32.wglMakeCurrent(self.hdc, self.hglrc):
+            raise RuntimeError("Could not create an OpenGL context")
+        try:
+            from OpenGL.WGL.EXT.swap_control import wglSwapIntervalEXT
+            wglSwapIntervalEXT(1)
+        except Exception:
+            pass
+        self.bring_to_front()
+
+    def _placement(self, fullscreen):
+        if fullscreen:
+            m = self.mon
+            return WS_POPUP | WS_VISIBLE, (m["x"], m["y"], m["w"], m["h"])
+        return WS_OVERLAPPEDWINDOW | WS_VISIBLE, self.win_rect
+
+    def set_fullscreen(self, fullscreen):
+        if fullscreen == self.fullscreen:
+            return
+        if fullscreen:  # remember the framed window so F11 returns to it
+            r = wt.RECT()
+            user32.GetWindowRect(self.hwnd, ctypes.byref(r))
+            self.win_rect = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        self.fullscreen = fullscreen
+        style, rect = self._placement(fullscreen)
+        user32.SetWindowLongPtrW(self.hwnd, GWL_STYLE, style)
+        user32.SetWindowPos(self.hwnd, None, *rect,
+                            SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW)
+        self.dirty = True
+
+    def bring_to_front(self):
+        # Launched from ComfyUI (a background process), so Windows' focus-steal guard
+        # would otherwise leave the window behind the browser.
+        flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+        user32.ShowWindow(self.hwnd, SW_SHOW)
+        user32.SetWindowPos(self.hwnd, wt.HWND(-1), 0, 0, 0, 0, flags)  # HWND_TOPMOST
+        user32.SetWindowPos(self.hwnd, wt.HWND(-2), 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+        user32.keybd_event(0x12, 0, 0, 0)  # tap Alt so SetForegroundWindow is honoured
+        user32.SetForegroundWindow(self.hwnd)
+        user32.keybd_event(0x12, 0, 2, 0)
+
+    def client_size(self):
+        r = wt.RECT()
+        user32.GetClientRect(self.hwnd, ctypes.byref(r))
+        return max(1, r.right - r.left), max(1, r.bottom - r.top)
+
+    def _proc(self, hwnd, msg, wp, lp):
+        if msg == WM_CLOSE:
+            self.running = False
+            return 0
+        if msg == WM_ERASEBKGND:
+            return 1
+        if msg == WM_SIZE:
+            self.dirty = True
+            if self.in_sizemove:
+                self.step()
+        elif msg == WM_ENTERSIZEMOVE:
+            # Dragging/resizing the frame runs a modal loop inside DefWindowProc; keep
+            # weaving from a timer so the lenticular image stays live meanwhile.
+            self.in_sizemove = True
+            user32.SetTimer(hwnd, 1, 10, None)
+        elif msg == WM_EXITSIZEMOVE:
+            self.in_sizemove = False
+            user32.KillTimer(hwnd, 1)
+        elif msg == WM_TIMER:
+            self.step()
+            return 0
+        elif msg == WM_KEYDOWN:
+            self._key(wp)
+            return 0
+        elif msg == WM_SYSCOMMAND and (wp & 0xFFF0) == SC_KEYMENU:
+            return 0  # the Alt tap in bring_to_front would otherwise enter a modal menu loop
+        return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+    def _key(self, vk):
+        shift = user32.GetKeyState(VK_SHIFT) < 0
+        o = self.opts
+        if vk in (VK_ESCAPE, ord("Q")):
+            self.running = False
+        elif vk == ord("S"):
+            o["swap"] = not o["swap"]
+        elif vk in (VK_LEFT, VK_RIGHT):
+            o["convergence"] += (-1 if vk == VK_LEFT else 1) * (20 if shift else 4)
+        elif vk == ord("0"):
+            o["convergence"] = 0
+        elif vk == ord("F"):
+            o["fit"] = FITS[(FITS.index(o["fit"]) + 1) % len(FITS)]
+        elif vk == VK_F11:
+            self.set_fullscreen(not self.fullscreen)
+        elif vk in (VK_UP, VK_DOWN):
+            step = (1.0 if shift else 0.1) * (1 if vk == VK_UP else -1)  # the node widget's step
+            o["depth_strength"] = round(max(0.0, o["depth_strength"] + step), 2)
+        elif vk in (VK_PRIOR, VK_NEXT):
+            step = 0.02 if vk == VK_PRIOR else -0.02
+            o["depth_focus"] = round(min(1.0, max(0.0, o["depth_focus"] + step)), 2)
+        elif vk == VK_SPACE:
+            self.playing = not self.playing
+        elif vk == VK_M:
+            self.muted = not self.muted
+            self._apply_volume()
+        elif self.video and vk in (VK_OEM_COMMA, VK_OEM_PERIOD, VK_OEM_4, VK_OEM_6, VK_HOME):
+            v = self.video
+            if vk == VK_HOME:
+                v.seek(0.0)
+            elif vk in (VK_OEM_COMMA, VK_OEM_PERIOD):
+                v.seek(v.shown + (1 if vk == VK_OEM_PERIOD else -1) / v.fps)
+            else:
+                v.seek(v.shown + (10.0 if vk == VK_OEM_6 else -10.0))
+        elif vk in (VK_OEM_COMMA, VK_OEM_PERIOD) and self.frames:
+            self.frame_i = (self.frame_i + (1 if vk == VK_OEM_PERIOD else -1)) % len(self.frames)
+            self.tex_dirty = True
+        else:
+            return
+        self.dirty = True
+        self._title()
+
+    def _apply_volume(self):
+        if self.video and self.video.audio:
+            self.video.audio.out.set_volume(0.0 if self.muted else self.volume)
+
+    def _volume_label(self):
+        if not self.video.audio:
+            return ""
+        return " muted" if self.muted else " vol %d%%" % round(self.volume * 100) if self.volume < 1.0 else ""
+
+    def _title(self):
+        o = self.opts
+        t = self._title_prefix() + "fit=%s conv=%+dpx swap=%s" % (o["fit"], o["convergence"],
+                                                            "on" if o["swap"] else "off")
+        if self.mode == "depth":
+            t += " | depth=%.2f%% focus=%.2f" % (o["depth_strength"], o["depth_focus"])
+        if self.video:
+            s, d = int(self.video.shown), int(self.video.duration)
+            t += " | %d:%02d / %d:%02d%s%s" % (s // 60, s % 60, d // 60, d % 60, "" if self.playing else " paused",
+                                               self._volume_label())
+        elif len(self.frames) > 1:
+            t += " | frame %d/%d" % (self.frame_i + 1, len(self.frames))
+        user32.SetWindowTextW(self.hwnd, t)
+
+    def _title_prefix(self):
+        return "LeiaSR 3D Viewer | "
+
+    # ---- GL ----------------------------------------------------------------------
+    def create_gl(self):
+        m = self.mon
+        self.eye_w, self.eye_h = m["w"], m["h"]  # per-eye size = panel resolution
+        self.tex_w, self.tex_h = self.eye_w * 2, self.eye_h
+        self.tex = new_texture(False)
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, self.tex_w, self.tex_h, 0,
+                        GL.GL_RGB, GL.GL_UNSIGNED_BYTE, None)
+        self.fbo = GL.glGenFramebuffers(1)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
+        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0,
+                                  GL.GL_TEXTURE_2D, self.tex, 0)
+        if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
+            raise RuntimeError("SBS framebuffer incomplete")
+        GL.glClearColor(0, 0, 0, 1)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        self.view_tex = [new_texture(True), new_texture(True)]  # left/right or image
+        self.depth_tex = new_texture(False, nearest=True)  # filtered edges = fake depths
+        self.prog = compile_program(VERT, FRAG)
+        self.loc = {n: GL.glGetUniformLocation(self.prog, n)
+                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "focus")}
+
+    def upload_frame(self):
+        a, b = self.frames[self.frame_i % len(self.frames)]
+        views = [(self.view_tex[0], a)]
+        if self.mode == "stereo":
+            views.append((self.view_tex[1], b))
+        for tex, img in views:
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, img.shape[1], img.shape[0], 0,
+                            GL.GL_RGB, GL.GL_UNSIGNED_BYTE, img)
+            GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+        if self.mode == "depth":
+            u8 = b.dtype == np.uint8  # video depth is 8-bit
+            GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_tex)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_R8 if u8 else GL.GL_R16, b.shape[1], b.shape[0], 0,
+                            GL.GL_RED, GL.GL_UNSIGNED_BYTE if u8 else GL.GL_UNSIGNED_SHORT, b)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+
+    def _rect(self, img, cw, ch, dx):
+        o = self.opts
+        h, w = img.shape[:2]
+        ew, eh = w * o["par"][0], h * o["par"][1]
+        if o["fit"] == "stretch":
+            nw, nh = cw, ch
+        else:
+            s = (min if o["fit"] == "contain" else max)(cw / ew, ch / eh)
+            nw, nh = ew * s, eh * s
+        return ((cw - nw) / 2 + dx) / cw, (ch - nh) / 2 / ch, nw / cw, nh / ch
+
+    def composite(self):
+        o = self.opts
+        cw, ch = self.client_size()
+        a, b = self.frames[self.frame_i % len(self.frames)]
+        conv = o["convergence"] / 2.0
+        if self.mode == "stereo":
+            views = [(self.view_tex[0], a), (self.view_tex[1], b)]
+            if o["swap"]:
+                views.reverse()
+            eyes = [(views[0][0], self._rect(views[0][1], cw, ch, conv), 1.0),
+                    (views[1][0], self._rect(views[1][1], cw, ch, -conv), -1.0)]
+        else:
+            sgn = -1.0 if o["swap"] else 1.0
+            eyes = [(self.view_tex[0], self._rect(a, cw, ch, conv), sgn),
+                    (self.view_tex[0], self._rect(a, cw, ch, -conv), -sgn)]
+
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
+        for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE):
+            GL.glDisable(cap)  # the weaver owns GL state between our passes
+        GL.glUseProgram(self.prog)
+        GL.glUniform1i(self.loc["img"], 0)
+        GL.glUniform1i(self.loc["dep"], 1)
+        GL.glUniform1i(self.loc["mode"], 1 if self.mode == "depth" else 0)
+        GL.glUniform1f(self.loc["k"], 0.5 * o["depth_strength"] / 100.0)
+        GL.glUniform1f(self.loc["focus"], o["depth_focus"])
+        GL.glActiveTexture(GL.GL_TEXTURE1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_tex)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        for i, (tex, rect, sgn) in enumerate(eyes):
+            GL.glViewport(i * self.eye_w, 0, self.eye_w, self.eye_h)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glUniform4f(self.loc["rect"], *rect)
+            GL.glUniform1f(self.loc["sgn"], sgn)
+            GL.glBegin(GL.GL_QUADS)
+            for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                GL.glTexCoord2f(u, v)
+                GL.glVertex2f(u * 2 - 1, v * 2 - 1)
+            GL.glEnd()
+        GL.glUseProgram(0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+
+    # ---- messages from ComfyUI ----------------------------------------------------
+    def handle(self, msg):
+        cmd = msg.get("cmd")
+        if cmd == "close":
+            self.running = False
+        elif cmd == "show":
+            if self.video:
+                self.video.close()
+                self.video = None
+            self.mode = msg.get("mode", "stereo")
+            if "video" in msg:
+                self.video = VideoSource(msg["video"], msg["layout"], msg.get("depth_invert", False),
+                                         msg.get("temp", False), msg.get("frame_fn"))
+                self.volume = float(msg.get("volume", self.volume))
+                self._apply_volume()
+                self.frames = []
+            elif self.mode == "depth":
+                self.frames = [(to_rgb8(img), np.ascontiguousarray(d, np.uint16))
+                               for img, d in msg["frames"]]
+            else:
+                self.frames = [(to_rgb8(l), to_rgb8(r)) for l, r in msg["frames"]]
+            self.frame_i = 0
+            self.fps = float(msg.get("fps", 0) or 0)
+            for k in self.opts:
+                if k in msg:
+                    self.opts[k] = msg[k]
+            self.node_opts = msg.get("node_opts", {k: msg[k] for k in self.opts if k in msg})
+            self.node_id = msg.get("node_id")
+            if "fullscreen" in msg:
+                self.set_fullscreen(bool(msg["fullscreen"]))
+            self.tex_dirty = True
+            self._title()
+            if msg.get("front", True):
+                self.bring_to_front()
+
+    def serve(self, port):
+        from multiprocessing.connection import Listener
+        try:
+            listener = Listener(("127.0.0.1", port), authkey=AUTHKEY)
+        except OSError as e:
+            print("[LeiaSR] port %d busy, IPC disabled: %s" % (port, e), flush=True)
+            return
+
+        def loop():
+            while self.running:
+                try:
+                    conn = listener.accept()
+                except Exception:
+                    continue
+                try:
+                    msg = conn.recv()
+                    if msg.get("cmd") == "ping":
+                        conn.send({"ok": True, "monitor": self.monitor, "eye": (self.eye_w, self.eye_h),
+                                   "opts": dict(self.opts), "node_opts": self.node_opts,
+                                   "node_id": self.node_id})
+                    else:
+                        self.inbox.put(msg)
+                        conn.send({"ok": True})
+                except Exception as e:
+                    try:
+                        conn.send({"ok": False, "error": str(e)})
+                    except Exception:
+                        pass
+                finally:
+                    conn.close()
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    # ---- main loop ---------------------------------------------------------------
+    def step(self):
+        while not self.inbox.empty():
+            self.handle(self.inbox.get_nowait())
+        now = time.perf_counter()
+        if self.video:
+            if self.playing:
+                self.video.clock += now - self.last_tick
+            pair = self.video.poll()
+            self.video.sync_audio(self.playing, now)
+            if pair:
+                shown = int(self.video.shown)
+                self.frames = [pair]
+                self.tex_dirty = True
+                if shown != self.title_s:
+                    self.title_s = shown
+                    self._title()
+        self.last_tick = now
+        if self.fps > 0 and self.playing and len(self.frames) > 1:
+            now = time.perf_counter()
+            if now - self.last_step >= 1.0 / self.fps:
+                self.frame_i = (self.frame_i + 1) % len(self.frames)
+                self.last_step = now
+                self.tex_dirty = True
+                self._title()
+        if self.frames:
+            if self.tex_dirty:
+                self.upload_frame()
+                self.tex_dirty = False
+                self.dirty = True
+            if self.dirty:
+                self.composite()
+                self.dirty = False
+        w, h = self.client_size()
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        GL.glViewport(0, 0, w, h)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        self.sr.weave(w, h)  # eye-tracked lenticular interlace into the back buffer
+        gdi32.SwapBuffers(self.hdc)
+
+    def run(self, port=None, initial=None):
+        self.create_window()
+        self.create_gl()
+        self.sr = LeiaSR()
+        self.sr.start(self.hwnd, self.tex_w, self.tex_h)
+        self.sr.set_input(self.fbo, self.tex)
+        if initial:
+            self.handle(initial)
+        if port:
+            self.serve(port)
+        print("[LeiaSR] viewer ready on %dx%d monitor at (%d,%d)" %
+              (self.mon["w"], self.mon["h"], self.mon["x"], self.mon["y"]), flush=True)
+        self._title()
+        msg = wt.MSG()
+        try:
+            while self.running:
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+                self.step()
+        finally:
+            if self.video:
+                self.video.close()
+            self.sr.stop()
+            opengl32.wglMakeCurrent(None, None)
+            opengl32.wglDeleteContext(self.hglrc)
+            user32.DestroyWindow(self.hwnd)
+
+
+def load_rgb(path):
+    img = cv2.imread(path, cv2.IMREAD_COLOR)
+    if img is None:
+        raise SystemExit("cannot read " + path)
+    return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--monitor", type=int, default=-1)
+    ap.add_argument("--windowed", action="store_true")
+    ap.add_argument("--image", help="side-by-side L|R image, or the 2D image with --depth")
+    ap.add_argument("--depth", help="depth map for --image (white = near)")
+    ap.add_argument("--video", help="video file; views split per --layout")
+    ap.add_argument("--layout", default="sbs", choices=["sbs", "sbs_rl", "tb", "bt", "depth"],
+                    help="--video frame layout; depth = 2D image | depth map side by side")
+    ap.add_argument("--left")
+    ap.add_argument("--right")
+    a = ap.parse_args()
+    initial = None
+    if a.video:
+        initial = {"cmd": "show", "mode": "depth" if a.layout == "depth" else "stereo",
+                   "video": os.path.abspath(a.video), "layout": a.layout}
+    elif a.image and a.depth:
+        d = cv2.imread(a.depth, cv2.IMREAD_GRAYSCALE | cv2.IMREAD_ANYDEPTH)
+        d = (d.astype(np.float32) / np.iinfo(d.dtype).max * 65535).astype(np.uint16)
+        initial = {"cmd": "show", "mode": "depth", "frames": [(load_rgb(a.image), d)]}
+    elif a.image:
+        sbs = load_rgb(a.image)
+        hw = sbs.shape[1] // 2
+        initial = {"cmd": "show", "frames": [(sbs[:, :hw], sbs[:, hw:2 * hw])]}
+    elif a.left and a.right:
+        initial = {"cmd": "show", "frames": [(load_rgb(a.left), load_rgb(a.right))]}
+    try:
+        Viewer(a.monitor, not a.windowed).run(port=a.port or None, initial=initial)
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
