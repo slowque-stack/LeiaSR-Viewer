@@ -43,7 +43,7 @@ Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run 
 | `N` / `P`, mouse wheel | Next / previous file in the folder |
 | `F11`, double-click | Fullscreen ↔ window (3D works in both) |
 | `L` | Layout: Auto → 2D→3D (AI depth) → SBS → SBS crossed → top-bottom → bottom-top → image\|depth |
-| `H` | Toggle half-width / half-height input |
+| `H` | Format: Auto → Half (each view squeezed to half width / height, e.g. HSBS) → Full. Kept for the next files |
 | `S` | Swap eyes |
 | `←` / `→` | Convergence (`Shift` ×5), `0` resets it |
 | `↑` / `↓` | 3D strength for depth-based views (`Shift` ×10) |
@@ -53,7 +53,7 @@ Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run 
 | `F1` | Help |
 | `Esc` | Quit |
 
-The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` and `H`.
+The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
 Settings (fit, convergence, swap, 3D strength, focus, fullscreen, last folder) are kept in `%APPDATA%\LeiaSR Viewer\settings.json`. If something goes wrong, `%APPDATA%\LeiaSR Viewer\viewer.log` has the details.
 

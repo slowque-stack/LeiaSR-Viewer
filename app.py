@@ -18,7 +18,7 @@ import time
 import traceback
 
 APP_NAME = "LeiaSR Viewer"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA", APP_DIR), APP_NAME)
@@ -84,12 +84,14 @@ def resource(*parts):
 
 
 # ---- on-screen cards (welcome / help / errors), drawn at screen depth -------------------
+FORMATS = ["auto", "half", "full"]  # stereo views squeezed to half width/height, or full size
+
 HELP_LINES = [
     ("Open", "Drop a file on this window, or press O"),
     ("Next / previous file", "N / P   (or mouse wheel)"),
     ("Fullscreen", "F11 or double-click"),
     ("Layout", "L cycles Auto, 2D\u21923D, SBS, crossed, top-bottom, image|depth"),
-    ("Half-width / half-height", "H"),
+    ("Format", "H cycles Auto, Half (squeezed views), Full"),
     ("Swap eyes", "S"),
     ("Convergence", "\u2190 / \u2192  (Shift \u00d75),  0 resets"),
     ("3D strength (depth)", "\u2191 / \u2193  (Shift \u00d710)"),
@@ -186,7 +188,9 @@ class App(core.Viewer):
         self.path = None
         self.files = []
         self.layout_choice = "auto"  # what the user picked (L)
-        self.half_choice = None      # None = as detected; True/False after H
+        self.format_choice = settings.get("format", "auto")  # H: auto / half / full, kept across files
+        if self.format_choice not in FORMATS:
+            self.format_choice = "auto"
         self.resolved = ("", False)  # layout actually in use for this file
         self.status = ""
         self.load_token = 0
@@ -263,10 +267,10 @@ class App(core.Viewer):
         elif vk == ord("L"):
             i = media.LAYOUTS.index(self.layout_choice)
             self.layout_choice = media.LAYOUTS[(i + 1) % len(media.LAYOUTS)]
-            self.half_choice = None
             self.reload()
         elif vk == ord("H"):
-            self.half_choice = not self.resolved[1]
+            self.format_choice = FORMATS[(FORMATS.index(self.format_choice) + 1) % len(FORMATS)]
+            self.settings["format"] = self.format_choice
             self.reload()
         elif vk in (VK_F1, 0xBF):  # F1, /?
             if self.help_shown and self.path:
@@ -282,9 +286,13 @@ class App(core.Viewer):
         if not self.path:
             return APP_NAME + " | "
         lay, half = self.resolved
-        name = media.LAYOUT_NAMES.get(lay, lay) + (" (half)" if half else "")
+        name = media.LAYOUT_NAMES.get(lay, lay)
         if self.layout_choice == "auto" and lay:
             name = "auto: " + name
+        if lay and lay not in ("2d", "depth"):  # half/full only matters for two-view layouts
+            name += " | " + ("Half" if half else "Full")
+            if self.format_choice == "auto":
+                name += " (auto)"
         pos = ""
         if len(self.files) > 1 and self.path in self.files:
             pos = " [%d/%d]" % (self.files.index(self.path) + 1, len(self.files))
@@ -333,8 +341,6 @@ class App(core.Viewer):
         path = os.path.abspath(path)
         if not keep_list or path not in self.files:
             self.files = media.folder_files(path)
-        if path != self.path:
-            self.half_choice = None
         self.path = path
         self.settings["last_dir"] = os.path.dirname(path)
         self.reload(front)
@@ -348,7 +354,8 @@ class App(core.Viewer):
         token, path = self.load_token, self.path
         self.status = "loading\u2026"
         self._title()
-        threading.Thread(target=self._load, args=(token, path, self.layout_choice, self.half_choice, front),
+        threading.Thread(target=self._load, args=(token, path, self.layout_choice,
+                                                    {"half": True, "full": False}.get(self.format_choice), front),
                          daemon=True).start()
 
     def _post(self, token, msg):
