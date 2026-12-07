@@ -42,7 +42,7 @@ Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run 
 
 To find out what a button does, rest the mouse on it, or touch and hold it with a finger. A bubble explains the button and names its keyboard key. On a dimmed button, the bubble also says why it is dimmed. Touching and holding a button only shows its bubble and does not run the button, except for the stepping buttons, which keep stepping while the bubble is shown.
 
-![The touch toolbar: file, slideshow, video, view, 3D and app buttons, with a status line underneath](docs/images/toolbar.png)
+![The touch toolbar: file, slideshow, video, view, 3D and app buttons, with a status line underneath. The mouse rests on Save as, and its help bubble says what the button does and that its key is E](docs/images/toolbar.png)
 
 | Key | |
 |---|---|

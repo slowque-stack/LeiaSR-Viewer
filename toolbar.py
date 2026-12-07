@@ -131,7 +131,7 @@ class Bubble:
         self.hwnd = user32.CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                                            wc.lpszClassName, "Help", core.WS_POPUP, 0, 0, 10, 10,
                                            parent_hwnd, None, hinst, None)
-        user32.SetLayeredWindowAttributes(self.hwnd, 0, 250, 2)
+        user32.SetLayeredWindowAttributes(self.hwnd, 0, 255, 2)  # opaque: no toolbar text through it
         corner = ctypes.c_int(3)  # DWMWCP_ROUNDSMALL
         dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(corner), 4)
 

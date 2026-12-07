@@ -1,14 +1,16 @@
 """
 Captures the README screenshots from the running app on the 3D monitor:
 viewer_window.png (sample scene, AI depth, touch toolbar shown), toolbar.png (the toolbar
-alone), weave_detail.png (3x crop of the interlace), help_screen.png (F1), and ai_depth.png
-(the sample beside the depth map the app makes).
+with the help bubble of Save as), weave_detail.png (3x crop of the interlace), help_screen.png
+(F1), and ai_depth.png (the sample beside the depth map the app makes). Your view settings are
+set to neutral values for the captures and put back afterwards.
 
     .venv\\Scripts\\python docs\\capture.py ["dist\\LeiaSR Viewer\\LeiaSR Viewer.exe"]
 """
 
 import ctypes
 import ctypes.wintypes as wt
+import json
 import os
 import subprocess
 import sys
@@ -30,6 +32,8 @@ user32.SetForegroundWindow.argtypes = [wt.HWND]
 user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
 user32.IsWindowVisible.argtypes = [wt.HWND]
+user32.GetDpiForWindow.argtypes = [wt.HWND]
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
 WM_KEYDOWN, WM_CLOSE, VK_F1, VK_T = 0x0100, 0x0010, 0x70, 0x54
 
 
@@ -42,6 +46,29 @@ def window_rect(hwnd):
     return pt.x, pt.y, pt.x + r.right, pt.y + r.bottom
 
 
+def button_center(hwnd, toolbar_rect, key):
+    """Screen centre of a toolbar button, from the toolbar's own layout code."""
+    import types
+    sys.path.insert(0, ROOT)
+    import app  # noqa: E402
+    import toolbar  # noqa: E402
+    groups = app.App._toolbar_groups(object.__new__(app.App))
+    s = user32.GetDpiForWindow(hwnd) / 96.0
+    for _ in range(10):  # the toolbar follows the window a frame later
+        x0, _, x1, _ = window_rect(hwnd)
+        w, _ = toolbar.Toolbar._layout(types.SimpleNamespace(groups=groups), x1 - x0, s)
+        user32.GetWindowRect(user32.FindWindowW("LeiaSRViewerToolbar", None), ctypes.byref(toolbar_rect))
+        if w == toolbar_rect.right - toolbar_rect.left:
+            break
+        time.sleep(0.5)
+    else:
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        raise SystemExit(f"toolbar layout differs from the running app's: {w} wide, the app's "
+                         f"is {toolbar_rect.right - toolbar_rect.left} (dpi scale {s})")
+    x0, y0, x1, y1 = next(b.rect for g in groups for b in g if b.key == key)
+    return toolbar_rect.left + (x0 + x1) // 2, toolbar_rect.top + (y0 + y1) // 2
+
+
 def grab(hwnd):
     user32.SetForegroundWindow(hwnd)
     time.sleep(1.0)
@@ -49,6 +76,28 @@ def grab(hwnd):
 
 
 def main():
+    """Runs the captures with neutral view settings and puts the user's back afterwards."""
+    path = os.path.join(os.environ["APPDATA"], "LeiaSR Viewer", "settings.json")
+    saved = open(path, "rb").read() if os.path.exists(path) else None
+    if saved:
+        s = json.loads(saved)
+        s.setdefault("opts", {}).update(convergence=0, swap=False, fit="contain")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(s, f, indent=2)
+    try:
+        capture()
+    finally:
+        for _ in range(40):  # the viewer writes its settings as it exits
+            if not user32.FindWindowW("LeiaSRStandaloneViewer", None):
+                break
+            time.sleep(0.5)
+        time.sleep(1)
+        if saved:
+            with open(path, "wb") as f:
+                f.write(saved)
+
+
+def capture():
     exe = sys.argv[1] if len(sys.argv) > 1 else None
     cmd = [exe] if exe else [sys.executable, os.path.join(ROOT, "app.py")]
     proc = subprocess.Popen(cmd + ["--windowed", SAMPLE], cwd=ROOT)
@@ -69,7 +118,7 @@ def main():
     crop = shot.crop((cx - s, cy - s // 2, cx + s, cy + s // 2))
     crop.resize((crop.width * 3, crop.height * 3), Image.NEAREST).save(
         os.path.join(IMAGES, "weave_detail.png"), optimize=True)
-    # the touch toolbar over the picture, and on its own
+    # the touch toolbar over the picture
     if not user32.IsWindowVisible(toolbar):
         user32.PostMessageW(hwnd, WM_KEYDOWN, VK_T, 0)
     time.sleep(0.5)
@@ -77,8 +126,18 @@ def main():
     r = wt.RECT()
     user32.GetWindowRect(toolbar, ctypes.byref(r))
     inset = 6  # inside the rounded corners, which show the woven picture behind
-    ImageGrab.grab(bbox=(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset),
+    # the toolbar on its own, with the help bubble of Save as under the mouse
+    x, y = button_center(hwnd, r, "save")
+    old = wt.POINT()
+    user32.GetCursorPos(ctypes.byref(old))
+    user32.SetCursorPos(x, y)
+    time.sleep(1.5)
+    b = wt.RECT()
+    user32.GetWindowRect(user32.FindWindowW("LeiaSRViewerBubble", None), ctypes.byref(b))
+    ImageGrab.grab(bbox=(r.left + inset, r.top + inset, r.right - inset, b.bottom + 12),
                    all_screens=True).save(os.path.join(IMAGES, "toolbar.png"), optimize=True)
+    user32.SetCursorPos(old.x, old.y)
+    time.sleep(0.5)
     user32.PostMessageW(hwnd, WM_KEYDOWN, VK_T, 0)  # hidden again, so it doesn't cover the help
     user32.PostMessageW(hwnd, WM_KEYDOWN, VK_F1, 0)
     time.sleep(2)
