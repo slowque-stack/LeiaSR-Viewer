@@ -101,8 +101,35 @@ HELP_LINES = [
 ]
 
 
-def render_card(title, subtitle="", lines=(), w=1920, h=1080):
+# ---- Windows theme ---------------------------------------------------------------------
+dwmapi = ctypes.WinDLL("dwmapi")
+dwmapi.DwmSetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+WM_SETTINGCHANGE = 0x001A
+
+THEMES = {  # background, title, subtitle, key, value
+    "dark": ((18, 20, 26), (235, 238, 245), (150, 200, 255), (170, 175, 190), (235, 238, 245)),
+    "light": ((243, 244, 247), (24, 26, 32), (0, 95, 184), (95, 100, 115), (24, 26, 32)),
+}
+
+
+def system_dark():
+    """Windows 'Choose your app mode': True for Dark. LEIASR_THEME=light/dark overrides it."""
+    forced = os.environ.get("LEIASR_THEME", "").lower()
+    if forced in ("light", "dark"):
+        return forced == "dark"
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False  # Windows default is Light
+
+
+def render_card(title, subtitle="", lines=(), w=1920, h=1080, theme="dark"):
     from PIL import Image, ImageDraw, ImageFont
+    bg, c_title, c_sub, c_key, c_val = THEMES[theme]
 
     def font(size, bold=False):
         for name in (("segoeuib.ttf" if bold else "segoeui.ttf"), "arial.ttf"):
@@ -112,18 +139,18 @@ def render_card(title, subtitle="", lines=(), w=1920, h=1080):
                 pass
         return ImageFont.load_default()
 
-    im = Image.new("RGB", (w, h), (18, 20, 26))
+    im = Image.new("RGB", (w, h), bg)
     dr = ImageDraw.Draw(im)
-    y = 150 if lines else 420
-    dr.text((w // 2, y), title, font=font(84, True), fill=(235, 238, 245), anchor="mm")
+    y = h // 2 - 390 if lines else h // 2 - 120
+    dr.text((w // 2, y), title, font=font(84, True), fill=c_title, anchor="mm")
     y += 90
     if subtitle:
-        dr.text((w // 2, y), subtitle, font=font(40), fill=(150, 200, 255), anchor="mm")
+        dr.text((w // 2, y), subtitle, font=font(40), fill=c_sub, anchor="mm")
         y += 80
     f = font(34)
     for k, v in lines:
-        dr.text((w // 2 - 30, y), k, font=f, fill=(170, 175, 190), anchor="rm")
-        dr.text((w // 2 + 30, y), v, font=f, fill=(235, 238, 245), anchor="lm")
+        dr.text((w // 2 - 30, y), k, font=f, fill=c_key, anchor="rm")
+        dr.text((w // 2 + 30, y), v, font=f, fill=c_val, anchor="lm")
         y += 52
     a = np.asarray(im)
     return a
@@ -166,6 +193,8 @@ class App(core.Viewer):
         self.estimator = None
         self.est_lock = threading.Lock()
         self.help_shown = False
+        self.theme = "dark"
+        self.card_args = None  # the card on screen, redrawn on theme or size changes
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -179,8 +208,26 @@ class App(core.Viewer):
     def create_window(self):
         super().create_window()
         shell32.DragAcceptFiles(self.hwnd, True)
+        self.apply_theme()
+
+    def apply_theme(self):
+        """Title bar and on-screen cards follow Windows' app mode (Settings > Personalization > Colors)."""
+        self.theme = "dark" if system_dark() else "light"
+        on = ctypes.c_int(1 if self.theme == "dark" else 0)
+        dwmapi.DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(on), 4)
+        # repaint the frame now, not on the next activation
+        user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
+        if self.card_args:
+            self.show_card(*self.card_args)
 
     def _proc(self, hwnd, msg, wp, lp):
+        if msg == WM_SETTINGCHANGE and lp and ctypes.wstring_at(lp) == "ImmersiveColorSet":
+            if self.theme != ("dark" if system_dark() else "light"):
+                self.apply_theme()
+            return 0
+        if msg == core.WM_EXITSIZEMOVE or (msg == core.WM_SIZE and not self.in_sizemove):
+            if self.card_args:  # redraw the card at the new window shape
+                self.show_card(*self.card_args)
         if msg == WM_DROPFILES:
             n = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
             paths = []
@@ -386,7 +433,11 @@ class App(core.Viewer):
 
     # ---- messages ---------------------------------------------------------------------
     def show_card(self, title, subtitle="", lines=()):
-        card = render_card(title, subtitle, lines)
+        self.card_args = (title, subtitle, lines)
+        cw, ch = self.client_size()
+        h = 1080  # drawn at the window's shape so no bars show around it
+        w = max(1900, int(round(h * cw / max(ch, 1))))  # the longest help line needs ~1800 px
+        card = render_card(title, subtitle, lines, w, h, self.theme)
         if self.video:
             self.video.close()
             self.video = None
@@ -417,6 +468,7 @@ class App(core.Viewer):
             self._title()
         elif cmd == "show":
             self.resolved = msg.pop("resolved", ("", False))
+            self.card_args = None
             self.status = ("AI depth on " + msg["device"]) if msg.get("device") else ""
             super().handle(msg)
         else:
