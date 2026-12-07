@@ -5,6 +5,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 Small on the GPU, through DirectML. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
+- **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
 ![A 2D picture and the depth map the viewer generates for it](docs/images/ai_depth.png)
 
@@ -35,12 +36,18 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Use
 
-Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it on the window, press **O**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer).
+Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:D` starts a slideshow of a folder.
+
+**Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. Every command below has a button with an icon and a label. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
 
 | Key | |
 |---|---|
+| `T` | Show / hide the toolbar |
 | `O` | Open a file |
 | `N` / `P`, mouse wheel | Next / previous file in the folder |
+| `F5` | Slideshow of the folder: start / stop. `+` / `-` change the seconds per picture; `Space` pauses. Videos play through once. `Esc` ends the slideshow |
+| `E` | Save the file on screen in another 3D format |
+| `B` | Batch convert: many files or folders at once |
 | `F11`, double-click | Fullscreen ↔ window (3D works in both) |
 | `L` | Layout: Auto → 2D→3D (AI depth) → SBS → SBS crossed → top-bottom → bottom-top → image\|depth |
 | `H` | Format: Auto → Half (each view squeezed to half width / height, e.g. HSBS) → Full. Kept for the next files |
@@ -51,11 +58,43 @@ Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run 
 | `F` | Fit: contain / cover / stretch |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
 | `F1` | Help |
-| `Esc` | Quit |
+| `Esc` | Quit (ends a slideshow first) |
 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
-Settings (fit, convergence, swap, 3D strength, focus, fullscreen, last folder) are kept in `%APPDATA%\LeiaSR Viewer\settings.json`. If something goes wrong, `%APPDATA%\LeiaSR Viewer\viewer.log` has the details.
+Settings (fit, convergence, swap, 3D strength, focus, fullscreen, last folder, slideshow seconds, export and batch choices) are kept in `%APPDATA%\LeiaSR Viewer\settings.json`. If something goes wrong, `%APPDATA%\LeiaSR Viewer\viewer.log` has the details.
+
+## Saving in another format and batch converting
+
+**E** saves the file on screen. Pick the format in the *Save as type* list of the Save dialog. The views are made with the same settings you see: layout, half/full, swap, convergence, 3D strength and focus.
+
+**B** opens the batch converter with the current folder in its list. Add files or folders, choose the output format, and press *Convert*. By default the results go to a `converted` folder next to each file, and files that already exist are skipped. The converter runs in its own window, so the viewer keeps playing while it works.
+
+Inputs are anything the viewer opens. Outputs:
+
+| Format | Pictures | Videos | Written as |
+|---|---|---|---|
+| Side-by-side, full or half width | ✓ | ✓ | `name_SBS`, `name_HSBS` |
+| Side-by-side crossed (R \| L) | ✓ | ✓ | `name_crossed` |
+| Top-bottom, full or half height | ✓ | ✓ | `name_TB`, `name_HTB` |
+| Anaglyph red-cyan (Dubois) | ✓ | ✓ | `name_anaglyph` |
+| Image \| depth, packed | ✓ | ✓ | `name_RGBD` |
+| Image + 16-bit depth map | ✓ | | `name_image.png` + `name_image_depth.png` |
+| Left and right files | ✓ | | `name_L`, `name_R` |
+| MPO / JPS stereo photo | ✓ | | `name.mpo`, `name.jps` |
+| 2D (left eye) | ✓ | ✓ | `name_2D` |
+
+Pictures are saved as JPEG, PNG, WebP or TIFF. Videos are saved as H.264 `.mp4` or `.mkv`, and their sound is copied. The file names carry the layout, so the viewer detects it when it opens them.
+
+How each conversion works:
+
+- **2D → 3D:** an AI depth map, then two eye views made with the same view synthesis as the viewer. Strength and focus set how deep it looks.
+- **Stereo → depth formats** (image | depth, depth map): the AI depth map of the left view.
+- **Stereo → stereo:** the views are rearranged. Half-width views are first stretched back to full size.
+
+Converting a 2D or image | depth video makes new eye views for every frame on the CPU, about 2 frames a second at 1080p. Stereo videos that only change layout convert much faster. A 2D export is slower while a 2D video is also playing in the viewer, because both use the depth model.
+
+Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Vieweratch.log`.
 
 ## Build
 

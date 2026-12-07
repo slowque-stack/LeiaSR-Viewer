@@ -33,6 +33,9 @@ class DepthEstimator:
         self.model_path = model_path
         self.sessions = {}  # one session per input shape: DirectML is ~10x faster on fixed shapes
         self.lock = threading.Lock()
+        # DirectML does not support concurrent Run calls (a video playing while another is
+        # exported crashes the process), so inference is one call at a time.
+        self.run_lock = threading.Lock()
         avail = ort.get_available_providers()
         self.providers = [p for p in ("DmlExecutionProvider", "CPUExecutionProvider") if p in avail]
         self.device = "GPU (DirectML)" if "DmlExecutionProvider" in self.providers else "CPU"
@@ -58,7 +61,8 @@ class DepthEstimator:
         x = cv2.resize(rgb, (w, h), interpolation=cv2.INTER_AREA if w < rgb.shape[1] else cv2.INTER_CUBIC)
         x = (x.astype(np.float32) / 255.0 - MEAN) / STD
         x = np.ascontiguousarray(x.transpose(2, 0, 1)[None])
-        return self._session(h, w).run(None, {"pixel_values": x})[0][0]
+        with self.run_lock:  # creating a session counts too: it uploads to the GPU
+            return self._session(h, w).run(None, {"pixel_values": x})[0][0]
 
 
 def normalize(d, lo=None, hi=None):
@@ -94,6 +98,10 @@ class VideoDepth:
 
     def __call__(self, bgr):
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        return rgb, self.depth(rgb)
+
+    def depth(self, rgb):
+        """Depth map (uint16, at most 1920 px wide) for the next RGB frame."""
         d = self.est.predict(rgb, self.short, self.max_long)
         lo, hi = np.percentile(d, (1.0, 99.5))
         if self.lo is None or abs(hi - lo) > 3 * abs(self.hi - self.lo) + 1e-6:  # first frame or cut
@@ -104,4 +112,4 @@ class VideoDepth:
         h, w = rgb.shape[:2]
         if w > 1920:
             h, w = int(h * 1920 / w), 1920
-        return rgb, to_u16(normalize(d, self.lo, self.hi), (w, h))
+        return to_u16(normalize(d, self.lo, self.hi), (w, h))

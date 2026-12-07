@@ -18,13 +18,14 @@ import time
 import traceback
 
 APP_NAME = "LeiaSR Viewer"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.1.0"
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA", APP_DIR), APP_NAME)
 os.makedirs(DATA_DIR, exist_ok=True)
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
-LOG = os.path.join(DATA_DIR, "viewer.log")
+# the batch converter is a second process: it keeps its own log
+LOG = os.path.join(DATA_DIR, "batch.log" if {"--batch", "--convert"} & set(sys.argv) else "viewer.log")
 
 if FROZEN or sys.stdout is None:  # windowed exe: no console, keep a log instead
     sys.stdout = sys.stderr = open(LOG, "w", encoding="utf-8", buffering=1)
@@ -41,12 +42,15 @@ except Exception as _e:  # depth is optional; stereo files still work without it
 
 import leiasr_core as core  # noqa: E402
 import media  # noqa: E402
+import convert  # noqa: E402
+import toolbar  # noqa: E402
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
 
-WM_DROPFILES, WM_LBUTTONDBLCLK = 0x0233, 0x0203
+WM_DROPFILES, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE = 0x0233, 0x0203, 0x0202, 0x0200, 0x0003
+TAP_TIMER = 7
 shell32.DragAcceptFiles.argtypes = [wt.HWND, wt.BOOL]
 shell32.DragQueryFileW.argtypes = [wt.HANDLE, wt.UINT, wt.LPWSTR, wt.UINT]
 shell32.DragQueryFileW.restype = wt.UINT
@@ -68,6 +72,9 @@ class OPENFILENAMEW(ctypes.Structure):
 
 
 comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+comdlg32.GetSaveFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+VK_F5, VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT = 0x74, 0xBB, 0xBD, 0x6B, 0x6D
+SLIDE_SECONDS = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60]
 
 
 def message_box(text, error=True):
@@ -98,8 +105,10 @@ HELP_LINES = [
     ("Depth focus", "PgUp / PgDn"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
-    ("Help", "F1"),
-    ("Quit", "Esc"),
+    ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
+    ("Save / convert", "E save this file in another 3D format,  B batch convert"),
+    ("Toolbar", "Tap or click the picture, or T"),
+    ("Help / quit", "F1 / Esc"),
 ]
 
 
@@ -153,9 +162,19 @@ def render_card(title, subtitle="", lines=(), w=1920, h=1080, theme="dark"):
     for k, v in lines:
         dr.text((w // 2 - 30, y), k, font=f, fill=c_key, anchor="rm")
         dr.text((w // 2 + 30, y), v, font=f, fill=c_val, anchor="lm")
-        y += 52
+        y += 48
     a = np.asarray(im)
     return a
+
+
+def first_in_folders(paths):
+    """First picture or video in the first dropped/given folder that has one."""
+    for p in paths:
+        if os.path.isdir(p):
+            files = convert.collect([p])
+            if files:
+                return files[0]
+    return None
 
 
 # ---- settings ---------------------------------------------------------------------------
@@ -199,6 +218,16 @@ class App(core.Viewer):
         self.help_shown = False
         self.theme = "dark"
         self.card_args = None  # the card on screen, redrawn on theme or size changes
+        self.slideshow = False
+        self.slide_secs = settings.get("slide_seconds", 5)
+        self.slide_ready = False  # the current file is on screen (not loading)
+        self.slide_elapsed = 0.0
+        self.slide_tick = time.perf_counter()
+        self.export = None  # the running export: its Converter
+        self.toolbar = None  # touch toolbar, created with the window
+        self.skip_up = False
+        self.export_status = ""
+        self.export_clear = 0.0  # when to take a finished export's message off the title
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -212,7 +241,80 @@ class App(core.Viewer):
     def create_window(self):
         super().create_window()
         shell32.DragAcceptFiles(self.hwnd, True)
+        toolbar.disable_press_and_hold(self.hwnd)
+        self.toolbar = toolbar.Toolbar(self, self._toolbar_groups())
+        self.toolbar.create()
+        self.toolbar.pinned = self.settings.get("toolbar_pinned", False)
         self.apply_theme()
+
+    # ---- touch toolbar ----------------------------------------------------------------
+    def _toolbar_groups(self):
+        B, key = toolbar.Button, self._key
+        has_file = lambda: bool(self.path)  # noqa: E731
+        has_video = lambda: self.video is not None  # noqa: E731
+        is_depth = lambda: bool(self.path) and self.mode == "depth"  # noqa: E731
+
+        def interval():
+            steps = [s for s in SLIDE_SECONDS if s >= 3]
+            nxt = [s for s in steps if s > self.slide_secs]
+            self.slide_secs = nxt[0] if nxt else steps[0]
+            self.settings["slide_seconds"] = self.slide_secs
+            self._title()
+
+        def pin():
+            self.toolbar.pinned = not self.toolbar.pinned
+            self.settings["toolbar_pinned"] = self.toolbar.pinned
+
+        def quit_app():
+            self.running = False
+
+        return [
+            [B("open", "\uE8E5", "Open", self.open_dialog),
+             B("prev", "\uE892", "Previous", lambda: self.step_file(-1), has_file),
+             B("next", "\uE893", "Next", lambda: self.step_file(1), has_file),
+             B("slides", "\uE786", "Slideshow", lambda: self.set_slideshow(not self.slideshow),
+               toggled=lambda: self.slideshow),
+             B("interval", "\uE916", lambda: "%d s" % self.slide_secs, interval)],
+            [B("play", lambda: "\uE768" if not self.playing else "\uE769",
+               lambda: "Play" if not self.playing else "Pause", lambda: key(core.VK_SPACE),
+               lambda: self.video is not None or self.slideshow),
+             B("back", "\uEB9E", "−10 s", lambda: key(core.VK_OEM_4), has_video, repeat=True),
+             B("fwd", "\uEB9D", "+10 s", lambda: key(core.VK_OEM_6), has_video, repeat=True),
+             B("mute", lambda: "\uE74F" if self.muted else "\uE767", lambda: "Muted" if self.muted else "Sound",
+               lambda: key(core.VK_M), lambda: self.video is not None and self.video.audio is not None,
+               lambda: self.muted)],
+            [B("layout", "\uE80A", "Layout", lambda: key(ord("L")), has_file),
+             B("format", "\uE799", lambda: {"auto": "Auto size", "half": "Half size", "full": "Full size"}[self.format_choice],
+               lambda: key(ord("H")), has_file),
+             B("swap", "\uE8AB", "Swap eyes", lambda: key(ord("S")), has_file, lambda: self.opts["swap"]),
+             B("fit", "\uE9A6", lambda: self.opts["fit"].capitalize(), lambda: key(ord("F")), has_file)],
+            [B("d-", "\uE738", "3D −", lambda: key(core.VK_DOWN), is_depth, repeat=True),
+             B("d+", "\uE710", "3D +", lambda: key(core.VK_UP), is_depth, repeat=True),
+             B("f-", "\uE70D", "Focus −", lambda: key(core.VK_NEXT), is_depth, repeat=True),
+             B("f+", "\uE70E", "Focus +", lambda: key(core.VK_PRIOR), is_depth, repeat=True),
+             B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), has_file, repeat=True),
+             B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), has_file, repeat=True),
+             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: bool(self.path) and self.opts["convergence"] != 0)],
+            [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
+             B("batch", "\uE8F1", "Batch", self.open_batch),
+             B("full", lambda: "\uE73F" if self.fullscreen else "\uE740",
+               lambda: "Window" if self.fullscreen else "Full screen", lambda: self.set_fullscreen(not self.fullscreen)),
+             B("help", "\uE897", "Help", lambda: key(VK_F1)),
+             B("pin", lambda: "\uE77A" if self.toolbar.pinned else "\uE718",
+               lambda: "Pinned" if self.toolbar.pinned else "Pin", pin, toggled=lambda: self.toolbar.pinned),
+             B("hide", "\uE921", "Hide", lambda: self.toolbar.hide()),
+             B("quit", "\uE7E8", "Quit", quit_app)],
+        ]
+
+    def _title(self):
+        super()._title()
+        if getattr(self, "toolbar", None):
+            self.toolbar.refresh()
+
+    def set_fullscreen(self, fullscreen):
+        super().set_fullscreen(fullscreen)
+        if getattr(self, "toolbar", None):
+            self.toolbar.refresh()
 
     def apply_theme(self):
         """Title bar and on-screen cards follow Windows' app mode (Settings > Personalization > Colors)."""
@@ -223,6 +325,8 @@ class App(core.Viewer):
         user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
         if self.card_args:
             self.show_card(*self.card_args)
+        if self.toolbar:
+            self.toolbar.refresh()
 
     def _proc(self, hwnd, msg, wp, lp):
         if msg == WM_SETTINGCHANGE and lp and ctypes.wstring_at(lp) == "ImmersiveColorSet":
@@ -240,7 +344,7 @@ class App(core.Viewer):
                 shell32.DragQueryFileW(wp, i, buf, 32768)
                 paths.append(buf.value)
             shell32.DragFinish(wp)
-            path = next((p for p in paths if media.kind(p)), None)
+            path = next((p for p in paths if media.kind(p)), None) or first_in_folders(paths)
             if path:
                 self.open(path)
             elif paths:
@@ -248,8 +352,30 @@ class App(core.Viewer):
                                " is not a picture or video this viewer knows.")
             return 0
         if msg == WM_LBUTTONDBLCLK:
+            user32.KillTimer(hwnd, TAP_TIMER)
+            self.skip_up = True  # the second tap's button-up is part of the double-tap
             self.set_fullscreen(not self.fullscreen)
             return 0
+        if msg == WM_LBUTTONUP:
+            # A single tap shows or hides the toolbar, once it is clear it is not a double-tap.
+            if self.skip_up:
+                self.skip_up = False
+            else:
+                user32.SetTimer(hwnd, TAP_TIMER, user32.GetDoubleClickTime(), None)
+            return 0
+        if msg == core.WM_TIMER and wp == TAP_TIMER and self.toolbar:
+            user32.KillTimer(hwnd, TAP_TIMER)
+            self.toolbar.toggle()
+            return 0
+        if msg == WM_MOUSEMOVE and self.toolbar:  # the mouse at the top edge brings the toolbar
+            y = ctypes.c_short(lp >> 16 & 0xFFFF).value
+            if y < max(48 * self.toolbar.scale(), self.client_size()[1] * 0.06):
+                self.toolbar.show()
+        if msg in (core.WM_SIZE, WM_MOVE, core.WM_EXITSIZEMOVE) and self.toolbar:
+            if msg == core.WM_SIZE and wp == 1:  # minimized
+                self.toolbar.hide()
+            else:
+                self.toolbar.refresh()
         if msg == 0x020A:  # WM_MOUSEWHEEL
             delta = ctypes.c_short(wp >> 16 & 0xFFFF).value
             self.step_file(-1 if delta > 0 else 1)
@@ -272,6 +398,22 @@ class App(core.Viewer):
             self.format_choice = FORMATS[(FORMATS.index(self.format_choice) + 1) % len(FORMATS)]
             self.settings["format"] = self.format_choice
             self.reload()
+        elif vk == ord("T"):
+            self.toolbar.toggle()
+        elif vk == ord("E"):
+            self.export_dialog()
+        elif vk == ord("B"):
+            self.open_batch()
+        elif vk == VK_F5:
+            self.set_slideshow(not self.slideshow)
+        elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and self.slideshow:
+            i = min(range(len(SLIDE_SECONDS)), key=lambda j: abs(SLIDE_SECONDS[j] - self.slide_secs))
+            i += 1 if vk in (VK_OEM_PLUS, VK_ADD) else -1
+            self.slide_secs = SLIDE_SECONDS[max(0, min(len(SLIDE_SECONDS) - 1, i))]
+            self.settings["slide_seconds"] = self.slide_secs
+            self._title()
+        elif vk == core.VK_ESCAPE and self.slideshow:
+            self.set_slideshow(False)  # Esc ends the slideshow first, then quits
         elif vk in (VK_F1, 0xBF):  # F1, /?
             if self.help_shown and self.path:
                 self.reload()
@@ -297,6 +439,10 @@ class App(core.Viewer):
         if len(self.files) > 1 and self.path in self.files:
             pos = " [%d/%d]" % (self.files.index(self.path) + 1, len(self.files))
         status = (" | " + self.status) if self.status else ""
+        if self.slideshow:
+            status += " | slideshow %d s%s" % (self.slide_secs, "" if self.playing else " paused")
+        if self.export_status:
+            status += " | " + self.export_status
         return "%s%s | %s%s | " % (os.path.basename(self.path), pos, name, status)
 
     # ---- file handling ----------------------------------------------------------------
@@ -350,6 +496,7 @@ class App(core.Viewer):
             self.show_help()
             return
         self.help_shown = False
+        self.slide_ready = False
         self.load_token += 1
         token, path = self.load_token, self.path
         self.status = "loading\u2026"
@@ -381,20 +528,10 @@ class App(core.Viewer):
             raise RuntimeError("not a picture or video")
         base = {"cmd": "show", "path": path}
         if k == "video":
-            lay, half = choice, False
-            if choice == "auto":
-                f = media.video_sample(path)
-                if f is None:
-                    raise RuntimeError("could not decode the video")
-                import cv2
-                lay, half = media.detect_layout(cv2.cvtColor(f, cv2.COLOR_BGR2RGB), path)
-            elif choice != "2d":
-                half = media.layout_from_name(path)[1] or False
-            if half_choice is not None:
-                half = half_choice
+            lay, half = convert.video_layout(path, choice, half_choice)
             msg = dict(base, video=path, layout="sbs" if lay == "2d" else lay,
                        mode="depth" if lay in ("2d", "depth") else "stereo",
-                       par=media.par_for(lay, half), resolved=(lay, half and lay != "2d"))
+                       par=media.par_for(lay, half), resolved=(lay, half))
             if lay == "2d":
                 self._status(token, "starting AI depth\u2026")
                 import depth
@@ -402,41 +539,146 @@ class App(core.Viewer):
                 msg["frame_fn"] = depth.VideoDepth(est)
                 msg["device"] = est.device
             return msg
+        t = time.perf_counter()
+        msg = dict(base, **convert.load_still(path, choice, half_choice, self.depth_estimator,
+                                              lambda text: self._status(token, text)))
+        if msg["resolved"][0] == "2d":
+            print("[LeiaSR] AI depth for %s in %.0f ms on %s" % (os.path.basename(path),
+                  (time.perf_counter() - t) * 1000, self.estimator.device), flush=True)
+        return msg
 
-        # still image: MPO, L/R pair, image + depth map, or a single file
-        if choice == "auto":
-            if path.lower().endswith(".mpo"):
-                pair = media.read_mpo(path)
-                if pair:
-                    return dict(base, frames=[pair], mode="stereo", par=(1.0, 1.0), resolved=("sbs", False))
-            partner = media.find_partner(path)
-            if partner and partner[0] == "pair":
-                return dict(base, frames=[(media.read_image(partner[1]), media.read_image(partner[2]))],
-                            mode="stereo", par=(1.0, 1.0), resolved=("sbs", False))
-            if partner and partner[0] == "depth":
-                return dict(base, frames=[(media.read_image(partner[1]), media.read_depth(partner[2]))],
-                            mode="depth", par=(1.0, 1.0), resolved=("depth", False))
-        rgb = media.read_image(path)
-        if path.lower().endswith((".jps", ".pns")):  # JPEG/PNG stereo: crossed side-by-side
-            lay, half = ("sbs_rl", False) if choice == "auto" else (choice, False)
-        elif choice == "auto":
-            lay, half = media.detect_layout(rgb, path)
-        else:
-            lay, half = choice, (media.layout_from_name(path)[1] or False)
-        if half_choice is not None:
-            half = half_choice
-        if lay == "2d":
-            self._status(token, "estimating depth\u2026")
-            import depth
-            est = self.depth_estimator()
-            t = time.perf_counter()
-            d = depth.image_depth(est, rgb)
-            print("[LeiaSR] depth %dx%d in %.0f ms on %s" % (d.shape[1], d.shape[0],
-                  (time.perf_counter() - t) * 1000, est.device), flush=True)
-            return dict(base, frames=[(rgb, d)], mode="depth", par=(1.0, 1.0), resolved=("2d", False))
-        a, b = media.split(rgb, lay)
-        return dict(base, frames=[(a, b)], mode="depth" if lay == "depth" else "stereo",
-                    par=media.par_for(lay, half), resolved=(lay, half))
+    # ---- export (E) and batch convert (B) ----------------------------------------------
+    def export_dialog(self):
+        if not self.path:
+            self.show_card("Nothing to save yet", "Open a picture or video first (O), then press E.")
+            return
+        if self.export:
+            if user32.MessageBoxW(self.hwnd, "An export is still running. Stop it?", APP_NAME, 0x24) == 6:
+                self.export.cancel.set()
+            return
+        video = media.kind(self.path) == "video"
+        fmts = convert.VIDEO_FORMATS if video else convert.FORMAT_KEYS
+        exts = convert.VIDEO_OUT_EXT if video else convert.IMAGE_OUT_EXT
+        ext_key = "export_video_ext" if video else "export_image_ext"
+        ext = self.settings.get(ext_key, exts[0])
+        ext = ext if ext in exts else exts[0]
+        fmt = self.settings.get("export_format", "sbs")
+        fmt = fmt if fmt in fmts else "sbs"
+        flt = ""
+        for f in fmts:
+            pats = [convert.FIXED_EXT[f]] if f in convert.FIXED_EXT else [ext] + [e for e in exts if e != ext]
+            flt += "%s\0%s\0" % (convert.FORMAT_NAMES[f], ";".join("*" + e for e in pats))
+        out_dir = self.settings.get("export_dir")
+        if not out_dir or not os.path.isdir(out_dir):
+            out_dir = os.path.dirname(self.path)
+        suggested = convert.default_output(self.path, fmt, out_dir, ext, ext)
+        buf = ctypes.create_unicode_buffer(os.path.basename(suggested), 32768)
+        ofn = OPENFILENAMEW()
+        ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+        ofn.hwndOwner = self.hwnd
+        ofn.lpstrFilter = flt + "\0"
+        ofn.nFilterIndex = fmts.index(fmt) + 1
+        ofn.lpstrFile = ctypes.cast(buf, wt.LPWSTR)
+        ofn.nMaxFile = 32768
+        ofn.lpstrInitialDir = out_dir
+        ofn.lpstrDefExt = ext.lstrip(".")
+        ofn.lpstrTitle = "Save %s in another 3D format" % os.path.basename(self.path)
+        ofn.Flags = 0x00080000 | 0x00000800 | 0x00000008 | 0x00000002  # EXPLORER|PATHMUSTEXIST|NOCHANGEDIR|OVERWRITEPROMPT
+        user32.SetTimer(self.hwnd, 1, 15, None)  # keep weaving while the dialog runs
+        try:
+            ok = comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
+        finally:
+            user32.KillTimer(self.hwnd, 1)
+        if not ok or not buf.value:
+            return
+        fmt = fmts[max(1, ofn.nFilterIndex) - 1]
+        out = buf.value
+        stem, e = os.path.splitext(out)
+        if fmt in convert.FIXED_EXT:
+            e = convert.FIXED_EXT[fmt]
+        elif e.lower() not in exts:
+            stem, e = out, ext
+        if os.path.normcase(stem) == os.path.normcase(os.path.splitext(suggested)[0]):
+            # the suggested name was kept but another format picked: give it that format's tag
+            stem = os.path.splitext(convert.default_output(self.path, fmt, os.path.dirname(out), e, e))[0]
+        out = stem + e
+        if os.path.normcase(os.path.abspath(out)) == os.path.normcase(self.path):
+            message_box("Choose another name: that is the file being shown.")
+            return
+        self.settings.update(export_format=fmt, export_dir=os.path.dirname(out))
+        if fmt not in convert.FIXED_EXT:
+            self.settings[ext_key] = e.lower()
+        opts = convert.default_opts(**{k: self.opts[k] for k in ("depth_strength", "depth_focus", "swap",
+                                                                 "convergence")})
+        opts.update(ref_w=self.eye_w, layout=self.layout_choice,
+                    half={"half": True, "full": False}.get(self.format_choice))
+        self.export = convert.Converter(self.depth_estimator)
+        self.export_thread = threading.Thread(target=self._export, args=(self.export, self.path, out, fmt, opts),
+                                              daemon=True)
+        self.export_thread.start()
+
+    def _export(self, conv, path, out, fmt, opts):
+        def note(text):
+            self.inbox.put({"cmd": "export", "text": text})
+        name = os.path.basename(out)
+        note("saving %s\u2026" % name)
+        try:
+            written = conv.convert(path, out, fmt, opts,
+                                   progress=lambda f: note("saving %s %d%%" % (name, f * 100)),
+                                   status=lambda text: note("saving %s: %s" % (name, text)))
+            print("[LeiaSR] saved %s" % ", ".join(written), flush=True)
+            note("saved " + ", ".join(os.path.basename(w) for w in written))
+        except convert.Cancelled:
+            note("export stopped")
+        except Exception as e:
+            traceback.print_exc()
+            note("export failed")
+            message_box("Could not save %s:\n\n%s" % (name, e))
+        finally:
+            self.inbox.put({"cmd": "export_done"})
+
+    def open_batch(self):
+        """The batch converter runs as its own window and process; it reads the settings."""
+        self.save_state()
+        import subprocess
+        cmd = [sys.executable] + ([] if FROZEN else [os.path.abspath(__file__)]) + ["--batch"]
+        if self.path:
+            cmd.append(os.path.dirname(self.path))
+        try:
+            subprocess.Popen(cmd, close_fds=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
+        except OSError as e:
+            message_box("Could not start the batch converter:\n\n%s" % e)
+
+    # ---- slideshow (F5) ---------------------------------------------------------------
+    def set_slideshow(self, on):
+        if on and not self.path:
+            self.open_dialog()
+            if not self.path:
+                return
+        self.slideshow = on
+        self.slide_elapsed = 0.0
+        if on:
+            self.playing = True
+        self._title()
+
+    def step(self):
+        now = time.perf_counter()
+        dt, self.slide_tick = now - self.slide_tick, now
+        if self.slideshow and self.slide_ready and self.playing and self.path:
+            if self.video:
+                if self.video.lap > 0.0:  # played through once
+                    self.step_file(1)
+            else:
+                self.slide_elapsed += dt
+                if self.slide_elapsed >= self.slide_secs:
+                    self.step_file(1)
+        if self.toolbar:
+            self.toolbar.tick(now)
+        if self.export_clear and now > self.export_clear:
+            self.export_clear = 0.0
+            self.export_status = ""
+            self._title()
+        super().step()
 
     # ---- messages ---------------------------------------------------------------------
     def show_card(self, title, subtitle="", lines=()):
@@ -465,15 +707,23 @@ class App(core.Viewer):
         if msg.get("token") not in (None, self.load_token):
             return  # superseded by a newer file
         cmd = msg.get("cmd")
-        if cmd == "status":
+        if cmd == "export":
+            self.export_status = msg["text"]
+            self._title()
+        elif cmd == "export_done":
+            self.export = None
+            self.export_clear = time.perf_counter() + 8.0
+        elif cmd == "status":
             self.status = msg["text"]
             self._title()
         elif cmd == "card":
+            self.slide_ready, self.slide_elapsed = True, 0.0
             self.status = ""
             self.resolved = ("", False)
             self.show_card(msg["title"], msg.get("subtitle", ""))
             self._title()
         elif cmd == "show":
+            self.slide_ready, self.slide_elapsed = True, 0.0
             self.resolved = msg.pop("resolved", ("", False))
             self.card_args = None
             self.status = ("AI depth on " + msg["device"]) if msg.get("device") else ""
@@ -481,7 +731,15 @@ class App(core.Viewer):
         else:
             super().handle(msg)
 
-    def run(self, initial_path=None):
+    def save_state(self):
+        disk = load_settings()
+        if "batch" in disk:  # written by the batch converter meanwhile
+            self.settings["batch"] = disk["batch"]
+        self.settings["opts"] = {k: self.opts[k] for k in self.KEEP}
+        self.settings["fullscreen"] = self.fullscreen
+        save_settings(self.settings)
+
+    def run(self, initial_path=None, slideshow=False):
         self.create_window()
         self.create_gl()
         try:
@@ -495,8 +753,11 @@ class App(core.Viewer):
         self.sr.set_input(self.fbo, self.tex)
         if initial_path:
             self.open(initial_path)
+            if slideshow:
+                self.set_slideshow(True)
         else:
             self.show_help()
+        self.toolbar.show()  # shown at start so touch users find it; it hides itself
         print("[LeiaSR] %s %s ready on %dx%d monitor" % (APP_NAME, APP_VERSION, self.mon["w"], self.mon["h"]),
               flush=True)
         msg = wt.MSG()
@@ -507,9 +768,10 @@ class App(core.Viewer):
                     user32.DispatchMessageW(ctypes.byref(msg))
                 self.step()
         finally:
-            self.settings["opts"] = {k: self.opts[k] for k in self.KEEP}
-            self.settings["fullscreen"] = self.fullscreen
-            save_settings(self.settings)
+            self.save_state()
+            if self.export:  # stop it and let it delete its half-written file
+                self.export.cancel.set()
+                self.export_thread.join(5.0)
             if self.video:
                 self.video.close()
             self.sr.stop()
@@ -518,17 +780,84 @@ class App(core.Viewer):
             user32.DestroyWindow(self.hwnd)
 
 
+def convert_cli(a):
+    """--convert: headless batch conversion; progress goes to stdout (the log in the exe)."""
+    files = convert.collect(a.file, a.recursive, [a.out] if a.out else [])
+    if not files:
+        print("No pictures or videos found in: %s" % " ".join(a.file), flush=True)
+        return 2
+    opts = convert.default_opts(depth_strength=a.strength, depth_focus=a.focus, swap=a.swap,
+                                layout=a.layout, half={"half": True, "full": False}.get(a.half),
+                                quality=a.quality)
+    conv = convert.Converter(_shared_estimator())
+    failed = 0
+    for i, f in enumerate(files, 1):
+        if media.kind(f) == "video" and a.convert not in convert.VIDEO_FORMATS:
+            print("[%d/%d] skip %s: %s is for pictures only" % (i, len(files), f, a.convert), flush=True)
+            continue
+        out = convert.default_output(f, a.convert, convert.out_dir_for(f, a.out), a.ext, a.video_ext)
+        if not a.overwrite and any(os.path.exists(p) for p in convert.output_paths(out, a.convert)):
+            print("[%d/%d] exists, skipped: %s" % (i, len(files), out), flush=True)
+            continue
+        try:
+            t = time.perf_counter()
+            written = conv.convert(f, out, a.convert, opts)
+            print("[%d/%d] %s -> %s (%.1f s)" % (i, len(files), f, ", ".join(written), time.perf_counter() - t),
+                  flush=True)
+        except Exception as e:
+            failed += 1
+            print("[%d/%d] FAILED %s: %s" % (i, len(files), f, e), flush=True)
+    return 1 if failed else 0
+
+
+def _shared_estimator():
+    lock, box = threading.Lock(), []
+
+    def get():
+        with lock:
+            if not box:
+                import depth
+                box.append(depth.DepthEstimator(resource("models", "depth_anything_v2_small.onnx")))
+            return box[0]
+    return get
+
+
 def main():
     ap = argparse.ArgumentParser(prog=APP_NAME)
-    ap.add_argument("file", nargs="?", help="picture or video to open")
+    ap.add_argument("file", nargs="*", help="picture, video or folder to open (or to convert)")
     ap.add_argument("--monitor", type=int, default=-1, help="display index (-1 = primary)")
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--windowed", action="store_true")
+    ap.add_argument("--slideshow", action="store_true", help="start a slideshow of the file's folder")
+    ap.add_argument("--batch", action="store_true", help="open the batch converter window")
+    cv = ap.add_argument_group("converting without a window (--convert FORMAT files/folders...)")
+    cv.add_argument("--convert", choices=convert.FORMAT_KEYS, metavar="FORMAT",
+                    help="output format: " + ", ".join(convert.FORMAT_KEYS))
+    cv.add_argument("--out", help="output folder (default: a 'converted' folder next to each file)")
+    cv.add_argument("--ext", default=".jpg", choices=convert.IMAGE_OUT_EXT, help="picture type")
+    cv.add_argument("--video-ext", default=".mp4", choices=convert.VIDEO_OUT_EXT)
+    cv.add_argument("--layout", default="auto", choices=media.LAYOUTS, help="input layout")
+    cv.add_argument("--half", default="auto", choices=FORMATS, help="input views squeezed (half) or not")
+    cv.add_argument("--strength", type=float, default=3.0, help="3D strength for depth-based views")
+    cv.add_argument("--focus", type=float, default=0.5, help="depth that sits on the screen plane")
+    cv.add_argument("--swap", action="store_true", help="swap the eyes")
+    cv.add_argument("--quality", type=int, default=95, help="JPEG/WebP quality")
+    cv.add_argument("--recursive", action="store_true", help="include subfolders")
+    cv.add_argument("--overwrite", action="store_true", help="replace existing output files")
     a = ap.parse_args()
     settings = load_settings()
+    if a.convert:
+        sys.exit(convert_cli(a))
+    if a.batch:
+        import batch_ui
+        batch_ui.run(a.file, settings, SETTINGS, _shared_estimator(), APP_NAME, resource("app.ico"))
+        return
+    path = None
+    if a.file:
+        path = a.file[0] if media.kind(a.file[0]) else first_in_folders(a.file[:1])
     fullscreen = a.fullscreen or (not a.windowed and settings.get("fullscreen", False))
     try:
-        App(a.monitor, fullscreen, settings).run(a.file)
+        App(a.monitor, fullscreen, settings).run(path, a.slideshow)
     except Exception as e:
         traceback.print_exc()
         message_box(str(e) + "\n\nLog: " + LOG)
