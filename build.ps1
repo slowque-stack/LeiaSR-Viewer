@@ -11,7 +11,12 @@ if (-not (Test-Path $model)) {
     New-Item -ItemType Directory -Force models | Out-Null
     Invoke-WebRequest "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx" -OutFile $model
 }
-.venv\Scripts\pyinstaller --noconfirm --clean "LeiaSR Viewer.spec"
+# Intermediate files go to %TEMP%: the half-built exe PyInstaller leaves there doesn't run.
+.venv\Scripts\pyinstaller --noconfirm --clean --workpath "$env:TEMP\LeiaSR-Viewer-build" "LeiaSR Viewer.spec"
+if (Test-Path build) {  # left by older builds; skip it if something still has it open
+    try { Remove-Item build -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "Could not remove the old build folder (in use); delete it later. $_" }
+}
 $out = "dist\LeiaSR Viewer"
 New-Item -ItemType Directory -Force "$out\models" | Out-Null
 Copy-Item $model "$out\models\" -Force
