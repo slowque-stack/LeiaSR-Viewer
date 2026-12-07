@@ -18,15 +18,19 @@ import leiasr_core as core
 user32, gdi32, kernel32 = core.user32, core.gdi32, core.kernel32
 dwmapi = ctypes.WinDLL("dwmapi")
 
-WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED = 0x80, 0x08000000, 0x00080000
+WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED, WS_EX_TRANSPARENT = 0x80, 0x08000000, 0x00080000, 0x20
 WM_PAINT, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x000F, 0x0200, 0x0201, 0x0202
 WM_MOUSEACTIVATE, WM_MOUSELEAVE, WM_CAPTURECHANGED, WM_TIMER = 0x0021, 0x02A3, 0x0215, 0x0113
 WM_SETCURSOR = 0x0020
+WM_POINTERUPDATE, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERCAPTURECHANGED = 0x0245, 0x0246, 0x0247, 0x024C
 MA_NOACTIVATE = 3
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW = 0x0010, 0x0004, 0x0040
-REPEAT_TIMER = 1
+REPEAT_TIMER, TIP_TIMER, HOLD_TIMER, TIP_OFF_TIMER = 1, 2, 3, 4
 HIDE_AFTER = 5.0  # seconds without use before an unpinned toolbar goes away
+TIP_DELAY_MS = 600  # mouse resting on a button before its bubble shows
+HOLD_MS = 550  # touch held on a button before its bubble shows
+TIP_LINGER_MS = 3000  # a bubble shown by touch stays this long after the finger lifts
 
 
 class PAINTSTRUCT(ctypes.Structure):
@@ -59,6 +63,10 @@ user32.IsIconic.argtypes = [wt.HWND]
 user32.TrackMouseEvent.argtypes = [ctypes.POINTER(TRACKMOUSEEVENT)]
 user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 user32.SetCursor.argtypes = [wt.HANDLE]
+user32.GetMessageExtraInfo.restype = ctypes.c_size_t
+user32.ScreenToClient.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
+user32.MonitorFromWindow.argtypes = [wt.HWND, wt.DWORD]
+user32.MonitorFromWindow.restype = wt.HMONITOR
 gdi32.StretchDIBits.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
                                 ctypes.POINTER(BITMAPINFOHEADER), wt.UINT, wt.DWORD]
@@ -77,6 +85,11 @@ COLORS = {
     "light": ((243, 243, 246), (255, 255, 255), (222, 226, 234), (0, 95, 184), (24, 26, 32), (160, 164, 172),
               (0, 95, 184)),
 }
+# help bubble: background, border, title, text, accent
+BUBBLE_COLORS = {
+    "dark": ((52, 54, 62), (92, 96, 108), (245, 246, 250), (205, 208, 216), (150, 200, 255)),
+    "light": ((255, 255, 255), (190, 194, 204), (24, 26, 32), (70, 74, 86), (0, 95, 184)),
+}
 
 
 def _font(names, size):
@@ -90,12 +103,132 @@ def _font(names, size):
     return ImageFont.load_default()
 
 
+def from_touch():
+    """True when the mouse message being handled was made from a touch or pen contact."""
+    return (user32.GetMessageExtraInfo() & 0xFFFFFF00) == 0xFF515700  # MI_WP_SIGNATURE (low 32 bits)
+
+
+class Bubble:
+    """The help bubble for a toolbar button: a click-through popup above the toolbar."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.hwnd = None
+        self.image = None
+        self.size = (0, 0)
+        self.shown_for = None
+
+    def create(self, parent_hwnd):
+        self._wndproc = core.WNDPROC(self._proc)
+        hinst = kernel32.GetModuleHandleW(None)
+        wc = core.WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(core.WNDCLASSEXW)
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = "LeiaSRViewerBubble"
+        user32.RegisterClassExW(ctypes.byref(wc))
+        # transparent + layered: clicks go through it to whatever is underneath
+        self.hwnd = user32.CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                                           wc.lpszClassName, "Help", core.WS_POPUP, 0, 0, 10, 10,
+                                           parent_hwnd, None, hinst, None)
+        user32.SetLayeredWindowAttributes(self.hwnd, 0, 250, 2)
+        corner = ctypes.c_int(3)  # DWMWCP_ROUNDSMALL
+        dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(corner), 4)
+
+    def show(self, button, anchor, s, theme):
+        """anchor: (x centre, y top) in screen pixels."""
+        from PIL import Image, ImageDraw
+        title, text, keys = button.tip
+        bg, border, fg, sub, accent = BUBBLE_COLORS.get(theme, BUBBLE_COLORS["dark"])
+        title_f = _font(("segoeuib.ttf", "arial.ttf"), int(15 * s))
+        text_f = _font(("segoeui.ttf", "arial.ttf"), int(13 * s))
+        pad, gap, max_w = int(12 * s), int(6 * s), int(340 * s)
+        probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        lines = []  # (text, font, colour)
+        lines.append((title, title_f, fg))
+        for ln in _wrap(probe, text, text_f, max_w):
+            lines.append((ln, text_f, sub))
+        if not button.enabled() and button.why_off:
+            for ln in _wrap(probe, button.why_off, text_f, max_w):
+                lines.append((ln, text_f, accent))
+        if keys:
+            lines.append(("Key: " + keys, text_f, accent))
+        heights = [probe.textbbox((0, 0), "Ag", font=f)[3] for _, f, _ in lines]
+        w = min(max_w, max(int(probe.textlength(t, font=f)) for t, f, _ in lines)) + 2 * pad
+        h = sum(heights) + gap * (len(lines) - 1) + 2 * pad + (gap if keys else 0)
+        im = Image.new("RGB", (w, h), bg)
+        dr = ImageDraw.Draw(im)
+        dr.rectangle((0, 0, w - 1, h - 1), outline=border)
+        y = pad
+        for i, ((t, f, c), lh) in enumerate(zip(lines, heights)):
+            if keys and i == len(lines) - 1:
+                y += gap  # a little air before the key line
+            dr.text((pad, y), t, font=f, fill=c)
+            y += lh + gap
+        self.size = (w, h)
+        self.image = im.convert("RGBA").tobytes("raw", "BGRA")
+        # keep it on the viewer's monitor
+        mon = core.MONITORINFO()
+        mon.cbSize = ctypes.sizeof(core.MONITORINFO)
+        user32.GetMonitorInfoW(user32.MonitorFromWindow(self.owner.app.hwnd, 2), ctypes.byref(mon))
+        r = mon.rcWork
+        x = max(r.left + 4, min(anchor[0] - w // 2, r.right - w - 4))
+        y = max(r.top + 4, min(anchor[1], r.bottom - h - 4))
+        user32.SetWindowPos(self.hwnd, wt.HWND(-1), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)  # topmost
+        user32.InvalidateRect(self.hwnd, None, False)
+        self.shown_for = button
+
+    def hide(self):
+        if self.shown_for is not None:
+            self.shown_for = None
+            user32.ShowWindow(self.hwnd, SW_HIDE)
+
+    def _proc(self, hwnd, msg, wp, lp):
+        if msg == WM_PAINT:
+            _blit(hwnd, self.image, self.size)
+            return 0
+        if msg == WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE
+        if msg == core.WM_ERASEBKGND:
+            return 1
+        return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+
+def _wrap(draw, text, font, max_w):
+    out, line = [], ""
+    for word in text.split():
+        t = (line + " " + word).strip()
+        if line and draw.textlength(t, font=font) > max_w:
+            out.append(line)
+            line = word
+        else:
+            line = t
+    if line:
+        out.append(line)
+    return out
+
+
+def _blit(hwnd, image, size):
+    ps = PAINTSTRUCT()
+    hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
+    if image:
+        w, h = size
+        bi = BITMAPINFOHEADER()
+        bi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bi.biWidth, bi.biHeight, bi.biPlanes, bi.biBitCount = w, -h, 1, 32  # top-down
+        gdi32.StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, image, ctypes.byref(bi), 0, 0x00CC0020)
+    user32.EndPaint(hwnd, ctypes.byref(ps))
+
+
 class Button:
-    def __init__(self, key, glyph, label, action, enabled=None, toggled=None, repeat=False):
+    def __init__(self, key, glyph, label, action, enabled=None, toggled=None, repeat=False, tip=None,
+                 why_off=None):
         self.key, self.glyph, self.label, self.action = key, glyph, label, action
         self.enabled = enabled or (lambda: True)
         self.toggled = toggled or (lambda: False)
         self.repeat = repeat
+        self.tip = tip  # (title, what it does, keys) for the help bubble
+        self.why_off = why_off  # added to the bubble while the button is dimmed
         self.rect = (0, 0, 0, 0)
 
     def text(self):
@@ -120,6 +253,9 @@ class Toolbar:
         self.size = (0, 0)
         self.sig = None  # what the last rendering showed; skip identical redraws
         self.status = ""
+        self.bubble = Bubble(self)
+        self.held_tip = False  # a touch hold showed the bubble: the lift does not press the button
+        self.lingering = False  # that bubble stays up for a moment after the lift
 
     # ---- window --------------------------------------------------------------------
     def create(self):
@@ -139,6 +275,7 @@ class Toolbar:
         corner = ctypes.c_int(2)  # DWMWCP_ROUND
         dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(corner), 4)
         disable_press_and_hold(self.hwnd)
+        self.bubble.create(self.hwnd)  # owned by the toolbar: drawn above it
 
     def scale(self):
         try:
@@ -162,6 +299,7 @@ class Toolbar:
         if self.visible:
             self.visible = False
             self.hover = self.pressed = None
+            self._tip_off()
             user32.ShowWindow(self.hwnd, SW_HIDE)
 
     def toggle(self):
@@ -173,6 +311,9 @@ class Toolbar:
     def tick(self, now):
         """Called every frame: hide an unpinned toolbar nobody is using."""
         if not self.visible or self.pinned or self.pressed is not None:
+            return
+        if self.bubble.shown_for is not None:  # someone is reading a bubble
+            self.last_use = now
             return
         if self._cursor_inside():
             self.last_use = now
@@ -267,15 +408,26 @@ class Toolbar:
         self.image = im.convert("RGBA").tobytes("raw", "BGRA")
 
     def _paint(self):
-        ps = PAINTSTRUCT()
-        hdc = user32.BeginPaint(self.hwnd, ctypes.byref(ps))
-        if self.image:
-            w, h = self.size
-            bi = BITMAPINFOHEADER()
-            bi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-            bi.biWidth, bi.biHeight, bi.biPlanes, bi.biBitCount = w, -h, 1, 32  # top-down
-            gdi32.StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, self.image, ctypes.byref(bi), 0, 0x00CC0020)
-        user32.EndPaint(self.hwnd, ctypes.byref(ps))
+        _blit(self.hwnd, self.image, self.size)
+
+    # ---- help bubbles ----------------------------------------------------------------
+    def _tip(self, i, touch=False):
+        """Show button i's bubble: under the button for the mouse; for a finger, under the
+        whole toolbar, so the hand does not cover it."""
+        b = self.buttons[i]
+        if not b.tip:
+            return
+        r = wt.RECT()
+        user32.GetWindowRect(self.hwnd, ctypes.byref(r))
+        s = self.scale()
+        x0, y0, x1, y1 = b.rect
+        top = r.bottom + int(24 * s) if touch else r.top + y1 + int(6 * s)
+        self.bubble.show(b, (r.left + (x0 + x1) // 2, top), s, self.app.theme)
+
+    def _tip_off(self):
+        for t in (TIP_TIMER, HOLD_TIMER, TIP_OFF_TIMER):
+            user32.KillTimer(self.hwnd, t)
+        self.bubble.hide()
 
     # ---- input ---------------------------------------------------------------------
     def _hit(self, lp):
@@ -285,6 +437,50 @@ class Toolbar:
             if x0 <= x < x1 and y0 <= y < y1:
                 return i
         return None
+
+    def _hit_xy(self, x, y):
+        for i, b in enumerate(self.buttons):
+            x0, y0, x1, y1 = b.rect
+            if x0 <= x < x1 and y0 <= y < y1:
+                return i
+        return None
+
+    def _down(self, i, touch):
+        self._tip_off()
+        self.lingering = self.held_tip = False
+        self.pressed = i
+        if i is None:
+            return
+        if touch:  # no hover on a touch screen: holding a button shows its bubble
+            user32.SetTimer(self.hwnd, HOLD_TIMER, HOLD_MS, None)
+        if self.buttons[i].repeat:  # hold to keep stepping
+            self._run(i)
+            user32.SetTimer(self.hwnd, REPEAT_TIMER, 450, None)
+        else:
+            self.refresh()
+
+    def _up(self, hit):
+        i, self.pressed = self.pressed, None
+        user32.KillTimer(self.hwnd, REPEAT_TIMER)
+        user32.KillTimer(self.hwnd, HOLD_TIMER)
+        if self.held_tip:  # the finger was held to read the bubble: leave it up a moment
+            self.held_tip = False
+            self.lingering = True
+            user32.SetTimer(self.hwnd, TIP_OFF_TIMER, TIP_LINGER_MS, None)
+            self.refresh()
+        elif i is not None and hit == i and not self.buttons[i].repeat:
+            self._run(i)
+        else:
+            self.refresh()
+
+    def _cancel(self):
+        if self.pressed is not None:
+            self.pressed = None
+            self.held_tip = False
+            user32.KillTimer(self.hwnd, REPEAT_TIMER)
+            user32.KillTimer(self.hwnd, HOLD_TIMER)
+            self.bubble.hide()
+            self.refresh()
 
     def _run(self, i):
         b = self.buttons[i]
@@ -311,37 +507,69 @@ class Toolbar:
             if hit != self.hover:
                 self.hover = hit
                 self.refresh()
+                if not from_touch() and not self.lingering:  # mouse: bubble after resting on a button
+                    user32.KillTimer(hwnd, TIP_TIMER)
+                    if hit is None:
+                        self.bubble.hide()
+                    elif self.pressed is None and self.bubble.shown_for is not None:
+                        self._tip(hit)  # already reading bubbles: follow the mouse at once
+                    elif self.pressed is None:
+                        user32.SetTimer(hwnd, TIP_TIMER, TIP_DELAY_MS, None)
             return 0
         if msg == WM_MOUSELEAVE:
             self.tracking = False
+            if not self.lingering:
+                user32.KillTimer(hwnd, TIP_TIMER)
+                self.bubble.hide()
             if self.hover is not None:
                 self.hover = None
                 self.refresh()
             return 0
+        # Touch and pen arrive as pointer messages while the finger is down; Windows only makes
+        # mouse clicks of them after the lift, too late to time a hold. Handled here, and not
+        # passed on, so no mouse click follows.
+        if msg in (WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE):
+            p = wt.POINT(ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value)
+            user32.ScreenToClient(hwnd, ctypes.byref(p))
+            if msg == WM_POINTERDOWN:
+                self.last_use = time.perf_counter()
+                self._down(self._hit_xy(p.x, p.y), touch=True)
+            elif msg == WM_POINTERUP:
+                self._up(self._hit_xy(p.x, p.y))
+            elif self.pressed is not None and self._hit_xy(p.x, p.y) != self.pressed and \
+                    not self.buttons[self.pressed].repeat:
+                self._cancel()  # slid off the button: nothing happens on the lift
+            return 0
+        if msg == WM_POINTERCAPTURECHANGED:
+            self._cancel()
+            return 0
         if msg == WM_LBUTTONDOWN:
-            self.pressed = self._hit(lp)
-            if self.pressed is not None:
+            if self._hit(lp) is not None:
                 user32.SetCapture(hwnd)
-                if self.buttons[self.pressed].repeat:  # hold to keep stepping
-                    self._run(self.pressed)
-                    user32.SetTimer(hwnd, REPEAT_TIMER, 450, None)
-                else:
-                    self.refresh()
+            self._down(self._hit(lp), touch=from_touch())
             return 0
         if msg == WM_LBUTTONUP:
-            i, self.pressed = self.pressed, None
-            user32.KillTimer(hwnd, REPEAT_TIMER)
             user32.ReleaseCapture()
-            if i is not None and self._hit(lp) == i and not self.buttons[i].repeat:
-                self._run(i)
-            else:
-                self.refresh()
+            self._up(self._hit(lp))
             return 0
         if msg == WM_CAPTURECHANGED:
+            self._cancel()
+            return 0
+        if msg == WM_TIMER and wp == TIP_TIMER:
+            user32.KillTimer(hwnd, TIP_TIMER)
+            if self.hover is not None and self.pressed is None:
+                self._tip(self.hover)
+            return 0
+        if msg == WM_TIMER and wp == HOLD_TIMER:
+            user32.KillTimer(hwnd, HOLD_TIMER)
             if self.pressed is not None:
-                self.pressed = None
-                user32.KillTimer(hwnd, REPEAT_TIMER)
-                self.refresh()
+                self.held_tip = True
+                self._tip(self.pressed, touch=True)
+            return 0
+        if msg == WM_TIMER and wp == TIP_OFF_TIMER:
+            user32.KillTimer(hwnd, TIP_OFF_TIMER)
+            self.lingering = False
+            self.bubble.hide()
             return 0
         if msg == WM_TIMER and wp == REPEAT_TIMER:
             if self.pressed is not None:

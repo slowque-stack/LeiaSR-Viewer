@@ -112,6 +112,69 @@ HELP_LINES = [
 ]
 
 
+# Help bubbles for the touch toolbar: (title, what it does, keyboard keys)
+TOOLBAR_TIPS = {
+    "open": ("Open", "Open a picture or video. You can also drop files or a folder on the window.", "O"),
+    "prev": ("Previous file", "Show the previous picture or video in this folder.", "P or mouse wheel up"),
+    "next": ("Next file", "Show the next picture or video in this folder.", "N or mouse wheel down"),
+    "slides": ("Slideshow", "Play this folder as a slideshow. Pictures stay for the time on the next button; "
+               "videos play through once. Tap again to stop.", "F5"),
+    "interval": ("Slideshow time", "How long each picture stays on screen in a slideshow. "
+                 "Tap to step through 3, 5, 10, 20, 30 and 60 seconds.", "+ / − during a slideshow"),
+    "play": ("Play / pause", "Pause or resume the video, or the slideshow.", "Space"),
+    "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
+    "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
+    "mute": ("Sound", "Turn the video's sound off or on.", "M"),
+    "layout": ("Layout", "How the file holds its two views: Auto, 2D → 3D with AI depth, side-by-side, "
+               "crossed, top-bottom, bottom-top or image | depth. Tap to step through them when Auto "
+               "guesses wrong.", "L"),
+    "format": ("View size", "Auto, Half (each view squeezed to half width or height, as in HSBS files) "
+               "or Full size. Kept for the next files.", "H"),
+    "swap": ("Swap eyes", "Exchange the left and right views, for files that have them the wrong way round.",
+             "S"),
+    "fit": ("Fit", "Contain shows the whole picture, Cover fills the screen and crops the edges, "
+            "Stretch fills it without keeping the shape.", "F"),
+    "d-": ("Less 3D", "Lower the 3D strength of views made from depth: 2D photos and videos, and "
+           "image | depth files. Hold to keep stepping.", "↓   (Shift: ×10)"),
+    "d+": ("More 3D", "Raise the 3D strength of views made from depth: 2D photos and videos, and "
+           "image | depth files. Hold to keep stepping.", "↑   (Shift: ×10)"),
+    "f-": ("Focus back", "Move the screen plane deeper into the scene, so more of it comes out of the "
+           "screen. Hold to keep stepping.", "PgDn"),
+    "f+": ("Focus forward", "Move the screen plane towards you, so more of the scene sits behind the "
+           "screen. Hold to keep stepping.", "PgUp"),
+    "c-": ("Convergence: push back", "Shift the two views so the whole picture moves back into the screen. "
+           "Hold to keep stepping.", "←   (Shift: ×5)"),
+    "c+": ("Convergence: bring forward", "Shift the two views so the whole picture comes out towards you. "
+           "Hold to keep stepping.", "→   (Shift: ×5)"),
+    "c0": ("Reset convergence", "Put convergence back to 0.", "0"),
+    "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
+             "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
+    "batch": ("Batch convert", "Convert many files or whole folders to another 3D format, in a separate "
+              "window.", "B"),
+    "full": ("Full screen", "Switch between full screen and a window. Double-tapping the picture does "
+             "the same.", "F11 or double-click"),
+    "help": ("Help", "Show or hide the list of keys.", "F1"),
+    "pin": ("Pin the toolbar", "Keep the toolbar on screen. When it is not pinned, it hides after "
+            "5 seconds without use; tap the picture to bring it back.", ""),
+    "hide": ("Hide the toolbar", "Hide the toolbar now. Tap the picture to bring it back.", "T"),
+    "quit": ("Quit", "Close LeiaSR Viewer. Your settings are kept.", "Esc"),
+}
+# Added to the bubble while the button is dimmed
+TOOLBAR_WHY_OFF = {
+    "prev": "Open a file first.", "next": "Open a file first.",
+    "play": "For videos and slideshows.", "back": "For videos.", "fwd": "For videos.",
+    "mute": "For videos with sound.",
+    "layout": "Open a file first.", "format": "Open a file first.", "swap": "Open a file first.",
+    "fit": "Open a file first.",
+    "d-": "Only for views made from depth; stereo files keep their own views.",
+    "d+": "Only for views made from depth; stereo files keep their own views.",
+    "f-": "Only for views made from depth; stereo files keep their own views.",
+    "f+": "Only for views made from depth; stereo files keep their own views.",
+    "c-": "Open a file first.", "c+": "Open a file first.", "c0": "Convergence is already 0.",
+    "save": "Open a file first.",
+}
+
+
 # ---- Windows theme ---------------------------------------------------------------------
 dwmapi = ctypes.WinDLL("dwmapi")
 dwmapi.DwmSetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
@@ -242,7 +305,10 @@ class App(core.Viewer):
         super().create_window()
         shell32.DragAcceptFiles(self.hwnd, True)
         toolbar.disable_press_and_hold(self.hwnd)
-        self.toolbar = toolbar.Toolbar(self, self._toolbar_groups())
+        groups = self._toolbar_groups()
+        for b in (b for g in groups for b in g):
+            b.tip, b.why_off = TOOLBAR_TIPS[b.key], TOOLBAR_WHY_OFF.get(b.key)
+        self.toolbar = toolbar.Toolbar(self, groups)
         self.toolbar.create()
         self.toolbar.pinned = self.settings.get("toolbar_pinned", False)
         self.apply_theme()

@@ -40,6 +40,8 @@ Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run 
 
 **Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. Every command below has a button with an icon and a label. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
 
+To find out what a button does, rest the mouse on it, or touch and hold it with a finger. A bubble explains the button and names its keyboard key. On a dimmed button, the bubble also says why it is dimmed. Touching and holding a button only shows its bubble and does not run the button, except for the stepping buttons, which keep stepping while the bubble is shown.
+
 ![The touch toolbar: file, slideshow, video, view, 3D and app buttons, with a status line underneath](docs/images/toolbar.png)
 
 | Key | |
