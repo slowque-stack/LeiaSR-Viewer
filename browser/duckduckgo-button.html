@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LeiaSR Viewer button for DuckDuckGo and other browsers</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; color: #202124; }
+  a.button { display: inline-block; padding: 10px 18px; border-radius: 8px; background: #1a73e8; color: #fff;
+             text-decoration: none; font-weight: 600; cursor: grab; }
+  textarea { width: 100%; height: 110px; font: 12px monospace; }
+  li { margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>Open in LeiaSR Viewer: a bookmark button</h1>
+<p>For browsers that can't add the LeiaSR Viewer extension, such as DuckDuckGo. The button sends the video
+playing on the page, or its biggest picture, to LeiaSR Viewer. Start LeiaSR Viewer once first, so Windows
+knows it opens <code>leiasr://</code> links.</p>
+<p><a class="button" href="javascript:(()=&gt;{const R=u=&gt;u&amp;&amp;!/^(blob|data):/.test(u)?u:&#x27;&#x27;;const A=e=&gt;{const r=e.getBoundingClientRect();return r.width*r.height};let u=&#x27;&#x27;;if(/^(image|video)\//.test(document.contentType||&#x27;&#x27;))u=location.href;else{const v=[...document.querySelectorAll(&#x27;video&#x27;)].map(v=&gt;({v,u:R(v.currentSrc)||R(v.src)})).filter(x=&gt;x.u&amp;&amp;A(x.v)&gt;0).sort((a,b)=&gt;(b.v.paused?0:1)-(a.v.paused?0:1)||A(b.v)-A(a.v));if(v.length)u=v[0].u;else{const i=[...document.images].filter(i=&gt;R(i.currentSrc||i.src)&amp;&amp;i.naturalWidth&gt;=200&amp;&amp;i.naturalHeight&gt;=200&amp;&amp;A(i)&gt;0).sort((a,b)=&gt;A(b)-A(a));if(i.length)u=i[0].currentSrc||i[0].src}}if(!u){alert(&#x27;LeiaSR Viewer: no picture or video found on this page. Right-click one, choose Copy image address, and paste it in the viewer with Ctrl+V.&#x27;);return}location.href=&#x27;leiasr://open/?url=&#x27;+encodeURIComponent(u)+&#x27;&amp;ref=&#x27;+encodeURIComponent(location.href)+&#x27;&amp;do=open&#x27;})()">Open in LeiaSR Viewer</a></p>
+<h2>Add it</h2>
+<ol>
+  <li>Show the bookmarks bar (DuckDuckGo: <b>Settings &gt; Appearance &gt; Show bookmarks bar</b>, or Ctrl+Shift+B).</li>
+  <li>Drag the blue button above onto the bookmarks bar.</li>
+  <li>If the browser won't take it: bookmark any page, edit the bookmark, name it <i>Open in LeiaSR Viewer</i>
+      and paste the text below as its address.</li>
+</ol>
+<textarea readonly onclick="this.select()">javascript:(()=&gt;{const R=u=&gt;u&amp;&amp;!/^(blob|data):/.test(u)?u:'';const A=e=&gt;{const r=e.getBoundingClientRect();return r.width*r.height};let u='';if(/^(image|video)\//.test(document.contentType||''))u=location.href;else{const v=[...document.querySelectorAll('video')].map(v=&gt;({v,u:R(v.currentSrc)||R(v.src)})).filter(x=&gt;x.u&amp;&amp;A(x.v)&gt;0).sort((a,b)=&gt;(b.v.paused?0:1)-(a.v.paused?0:1)||A(b.v)-A(a.v));if(v.length)u=v[0].u;else{const i=[...document.images].filter(i=&gt;R(i.currentSrc||i.src)&amp;&amp;i.naturalWidth&gt;=200&amp;&amp;i.naturalHeight&gt;=200&amp;&amp;A(i)&gt;0).sort((a,b)=&gt;A(b)-A(a));if(i.length)u=i[0].currentSrc||i[0].src}}if(!u){alert('LeiaSR Viewer: no picture or video found on this page. Right-click one, choose Copy image address, and paste it in the viewer with Ctrl+V.');return}location.href='leiasr://open/?url='+encodeURIComponent(u)+'&amp;ref='+encodeURIComponent(location.href)+'&amp;do=open'})()</textarea>
+<h2>Use it</h2>
+<p>On a page with a picture or video, click the bookmark. The browser asks whether to open LeiaSR Viewer:
+tick <b>Always allow</b> if it offers that, then <b>Open</b>.</p>
+<p>If nothing is found, or the button can't run on the page: right-click the picture, choose
+<b>Copy image address</b> (or <b>Copy link address</b>), and press <b>Ctrl+V</b> in LeiaSR Viewer.</p>
+</body>
+</html>

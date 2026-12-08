@@ -21,5 +21,6 @@ $out = "dist\LeiaSR Viewer"
 New-Item -ItemType Directory -Force "$out\models" | Out-Null
 Copy-Item $model "$out\models\" -Force
 Copy-Item README.md, LICENSE, THIRD_PARTY.md $out -Force
+Copy-Item browser "$out\" -Recurse -Force  # the browser extension and the bookmark button
 Compress-Archive -Path $out -DestinationPath "dist\LeiaSR-Viewer-portable.zip" -Force
 Write-Host "Built $out and dist\LeiaSR-Viewer-portable.zip"

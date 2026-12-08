@@ -93,6 +93,22 @@ Settings (fit, convergence, swap, 3D strength, focus, fullscreen, always on top,
 
 If a link is on the clipboard, the box is already filled in; **Paste** fills it in too, and **Keyboard** brings up the touch keyboard. Pasting a link with **Ctrl+V** opens it straight away. The box remembers your last links. Live sources show `LIVE` and the time watched in the title bar; `Space` freezes the picture. Live sound is not played.
 
+## From the browser
+
+Send a picture, video or stream from a web page to the viewer without copying links.
+
+**Chrome, Edge, Brave and other Chromium browsers: the extension.** It comes in the `browser\chrome-extension` folder next to `LeiaSR Viewer.exe`.
+
+1. Run LeiaSR Viewer once. Each start tells Windows that it opens `leiasr://` links, so moving the folder is fine.
+2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked** and pick the `browser\chrome-extension` folder.
+3. On a web page, right-click a picture, a video or a link and choose **Open in LeiaSR Viewer**, or **Add to the LeiaSR Viewer play list**. The extension's toolbar button sends the page's video, or its biggest picture.
+
+The first time on each site the browser asks whether to open LeiaSR Viewer; tick **Always allow** and choose **Open**. If the viewer is already open, the picture opens in that window; otherwise the viewer starts. A picture whose link goes to a bigger one (a thumbnail) opens the bigger one. Files added to the play list from the browser are kept in `Downloads\LeiaSR Viewer`, since ordinary downloads are cleared after a day.
+
+**DuckDuckGo and other browsers without the extension: the bookmark button.** DuckDuckGo for Windows only accepts a few password-manager extensions. Open `browser\duckduckgo-button.html` in the browser and drag its button onto the bookmarks bar. Clicking it sends the page's video or biggest picture, like the extension's toolbar button. Where neither works, right-click the picture, choose *Copy image address* and press **Ctrl+V** in the viewer.
+
+Videos that a site's player streams in pieces (YouTube, Netflix and most video sites) have no single file to open, and the extension says so. For safety, a web page can only send web links and network streams this way, never a camera, a scanner or a file on your PC. `"LeiaSR Viewer.exe" --unregister` removes the `leiasr://` link handler.
+
 ## Record in 3D
 
 **R** (or **Record** on the toolbar) records what the viewer shows, with the 3D settings you see (swap, convergence, 3D strength, focus), until you press **R** or **Stop rec** again. It works for anything on screen: a camera, a stream, a video, or pictures and a slideshow. Pictures and pauses keep their real length. Choose:

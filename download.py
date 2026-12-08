@@ -18,6 +18,8 @@ import media
 USER_AGENT = "LeiaSR-Viewer"
 FOLDER = os.path.join(tempfile.gettempdir(), "LeiaSR Viewer", "Downloads")
 KEEP_SECONDS = 86400  # downloads older than a day are cleared
+# files added to the play list from a browser are kept here, since FOLDER is cleared
+KEEP_FOLDER = os.path.join(os.path.expanduser("~"), "Downloads", "LeiaSR Viewer")
 TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
          "image/bmp": ".bmp", "image/tiff": ".tif", "image/heic": ".heic", "image/avif": ".avif",
          "image/x-mpo": ".mpo", "image/mpo": ".mpo", "video/mp4": ".mp4", "video/webm": ".webm",
@@ -43,6 +45,23 @@ STREAM_TYPES = ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio
 
 def is_url(text):
     return bool(re.match(r"(?i)^https?://\S+$", (text or "").strip()))
+
+
+def keep(path):
+    """Copy a download into KEEP_FOLDER so it outlives the temporary folder; returns the copy.
+    The same file kept earlier is reused rather than copied again."""
+    import filecmp
+    os.makedirs(KEEP_FOLDER, exist_ok=True)
+    stem, ext = os.path.splitext(os.path.basename(path))
+    n = 1
+    while True:
+        dest = os.path.join(KEEP_FOLDER, stem + ("" if n == 1 else " (%d)" % n) + ext)
+        if not os.path.exists(dest):
+            shutil.copy2(path, dest)
+            return dest
+        if filecmp.cmp(dest, path, shallow=False):
+            return dest
+        n += 1
 
 
 def _clean_old():
@@ -76,13 +95,17 @@ def _name(url, content_type):
     return stem + ext.lower()
 
 
-def fetch(url, progress=None, cancelled=lambda: False):
-    """Download url; returns the file's path. progress(done_bytes, total_bytes or 0)."""
+def fetch(url, progress=None, cancelled=lambda: False, referer=""):
+    """Download url; returns the file's path. progress(done_bytes, total_bytes or 0).
+    referer: the page the link came from, which some sites ask for before they serve a picture."""
     if not is_url(url):
         raise NotMedia("only http:// and https:// links can be opened")
     os.makedirs(FOLDER, exist_ok=True)
     _clean_old()
-    req = urllib.request.Request(url.strip(), headers={"User-Agent": USER_AGENT})
+    headers = {"User-Agent": USER_AGENT}
+    if referer and is_url(referer):
+        headers["Referer"] = referer
+    req = urllib.request.Request(url.strip(), headers=headers)
     with urllib.request.urlopen(req, timeout=30) as resp:
         if resp.headers.get_content_type() in STREAM_TYPES:
             raise IsStream()

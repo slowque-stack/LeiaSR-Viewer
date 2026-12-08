@@ -18,10 +18,27 @@ import time
 import traceback
 
 APP_NAME = "LeiaSR Viewer"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA", APP_DIR), APP_NAME)
+
+
+def _pass_link_on():
+    """Started by a leiasr:// link from the browser while a viewer is open: hand the link to
+    that viewer and quit, before anything slow (or the running viewer's log) is touched."""
+    link = next((a for a in sys.argv[1:] if a.lower().startswith("leiasr:")), None)
+    if not link:
+        return
+    import weblink
+    try:
+        if weblink.forward(weblink.parse(link, check=False)):
+            sys.exit(0)
+    except ValueError:
+        pass
+
+
+_pass_link_on()
 os.makedirs(DATA_DIR, exist_ok=True)
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 # the batch converter is a second process: it keeps its own log
@@ -49,6 +66,7 @@ import download  # noqa: E402
 import panels  # noqa: E402
 import live  # noqa: E402
 import record  # noqa: E402
+import weblink  # noqa: E402
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -62,6 +80,7 @@ shell32.DragQueryFileW.restype = wt.UINT
 shell32.DragFinish.argtypes = [wt.HANDLE]
 user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
+user32.IsIconic.argtypes = [wt.HWND]
 VK_CONTROL, VK_F1 = 0x11, 0x70
 HISTORY_MAX, HISTORY_SHOWN = 30, 20  # files kept in the history, and listed in its menu
 user32.CreatePopupMenu.restype = wt.HMENU
@@ -483,6 +502,12 @@ class App(core.Viewer):
         if msg == WM_SETTINGCHANGE and lp and ctypes.wstring_at(lp) == "ImmersiveColorSet":
             if self.theme != ("dark" if system_dark() else "light"):
                 self.apply_theme()
+            return 0
+        if msg == weblink.WM_COPYDATA:  # a leiasr:// link from the browser, passed on by a second start
+            item = weblink.received(lp) if lp else None
+            if item:
+                self.inbox.put(dict(item, cmd="web"))
+                return 1
             return 0
         if msg == core.WM_EXITSIZEMOVE or (msg == core.WM_SIZE and not self.in_sizemove):
             if self.card_args:  # redraw the card at the new window shape
@@ -1056,8 +1081,21 @@ class App(core.Viewer):
             pass
         self.panels.open_url_dialog(prefill)
 
-    def open_url(self, url):
-        """Download a picture or video from a direct link, then open it. Stream links play live."""
+    def open_web(self, item):
+        """A link sent from the browser (leiasr://): open it, or add it to the play list."""
+        if user32.IsIconic(self.hwnd):
+            user32.ShowWindow(self.hwnd, 9)  # SW_RESTORE
+        if item["do"] == "playlist" and not live.is_stream_url(item["url"]):
+            self.open_url(item["url"], item.get("ref", ""), then="playlist")
+        else:
+            if item["do"] == "playlist":
+                self.show_note("a live stream can't go in the play list; playing it instead", 6)
+            self.open_url(item["url"], item.get("ref", ""))
+            self.bring_to_front()
+
+    def open_url(self, url, referer="", then="open"):
+        """Download a picture or video from a direct link, then open it (or add it to the play
+        list). Stream links play live."""
         url = url.strip()
         if live.is_stream_url(url):
             self.open_live(url)
@@ -1078,8 +1116,10 @@ class App(core.Viewer):
 
         def work():
             try:
-                path = download.fetch(url, progress, lambda: self.dl_token != token)
-                self.inbox.put({"cmd": "dl_done", "dl": token, "path": path})
+                path = download.fetch(url, progress, lambda: self.dl_token != token, referer)
+                if then == "playlist":  # the download folder is cleared after a day
+                    path = download.keep(path)
+                self.inbox.put({"cmd": "dl_done", "dl": token, "path": path, "then": then})
             except download.Cancelled:
                 pass
             except download.IsStream:
@@ -1343,7 +1383,12 @@ class App(core.Viewer):
         elif cmd == "dl_done":
             if msg["dl"] == self.dl_token:
                 self.show_note("", 0.1)
-                self.open(msg["path"])
+                if msg.get("then") == "playlist":
+                    self.add_to_playlist([msg["path"]])
+                else:
+                    self.open(msg["path"])
+        elif cmd == "web":
+            self.open_web(msg)
         elif cmd == "dl_live":  # the link turned out to be a live stream
             if msg["dl"] == self.dl_token:
                 self.show_note("", 0.1)
@@ -1386,7 +1431,11 @@ class App(core.Viewer):
                                "software for your 3D monitor and make sure the Simulated Reality "
                                "Service is running." % e)
         self.sr.set_input(self.fbo, self.tex)
-        if initial_path and live.is_source(initial_path):  # camera:Name, or a stream link
+        web = getattr(self, "first_web", None)
+        if web:
+            self.show_help()
+            self.open_web(web)
+        elif initial_path and live.is_source(initial_path):  # camera:Name, or a stream link
             self.open_live(initial_path)
         elif initial_path and download.is_url(initial_path):
             self.show_help()
@@ -1486,6 +1535,9 @@ def main():
     ap.add_argument("--windowed", action="store_true")
     ap.add_argument("--slideshow", action="store_true", help="start a slideshow of the file's folder")
     ap.add_argument("--batch", action="store_true", help="open the batch converter window")
+    ap.add_argument("--register", action="store_true",
+                    help="let browsers open leiasr:// links with this viewer (done at every start of the app)")
+    ap.add_argument("--unregister", action="store_true", help="remove the leiasr:// link handler")
     cv = ap.add_argument_group("converting without a window (--convert FORMAT files/folders...)")
     cv.add_argument("--convert", choices=convert.FORMAT_KEYS, metavar="FORMAT",
                     help="output format: " + ", ".join(convert.FORMAT_KEYS))
@@ -1501,6 +1553,31 @@ def main():
     cv.add_argument("--recursive", action="store_true", help="include subfolders")
     cv.add_argument("--overwrite", action="store_true", help="replace existing output files")
     a = ap.parse_args()
+    if a.unregister:
+        weblink.unregister()
+        print("leiasr:// links are no longer handled")
+        return
+    if FROZEN or a.register:  # the portable app keeps the handler pointing at wherever it is now
+        try:
+            exe = sys.executable
+            script = None if FROZEN else os.path.abspath(__file__)
+            if not FROZEN and os.path.basename(exe).lower() == "python.exe":
+                exe = os.path.join(os.path.dirname(exe), "pythonw.exe")
+            weblink.register(weblink.command_for(exe, script), '"%s",0' % sys.executable if FROZEN
+                             else resource("app.ico"))
+        except OSError as e:
+            print("[LeiaSR] could not register leiasr:// links: %s" % e, flush=True)
+        if a.register:
+            print("leiasr:// links now open with " + weblink.registered_command())
+            return
+    web = None
+    if a.file and weblink.is_link(a.file[0]):
+        try:
+            web = weblink.parse(a.file[0])
+        except ValueError as e:
+            message_box("Can't open the link from the browser: %s" % e)
+            return
+        a.file = [web["url"]]
     settings = load_settings()
     if a.convert:
         sys.exit(convert_cli(a))
@@ -1514,7 +1591,10 @@ def main():
                 or download.is_url(a.file[0]) else first_in_folders(a.file[:1]))
     fullscreen = a.fullscreen or (not a.windowed and settings.get("fullscreen", False))
     try:
-        App(a.monitor, fullscreen, settings).run(path, a.slideshow)
+        app = App(a.monitor, fullscreen, settings)
+        if web:  # opened (or added to the play list) as if it came from a running viewer
+            app.first_web, path = web, None
+        app.run(path, a.slideshow)
     except Exception as e:
         traceback.print_exc()
         message_box(str(e) + "\n\nLog: " + LOG)
