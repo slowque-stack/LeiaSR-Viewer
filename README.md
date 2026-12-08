@@ -103,7 +103,15 @@ Send a picture, video or stream from a web page to the viewer without copying li
 2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked** and pick the `browser\chrome-extension` folder.
 3. On a web page, right-click a picture, a video or a link and choose **Open in LeiaSR Viewer**, or **Add to the LeiaSR Viewer play list**. The extension's toolbar button sends the page's video, or its biggest picture.
 
-The first time on each site the browser asks whether to open LeiaSR Viewer; tick **Always allow** and choose **Open**. If the viewer is already open, the picture opens in that window; otherwise the viewer starts. A picture whose link goes to a bigger one (a thumbnail) opens the bigger one. Files added to the play list from the browser are kept in `Downloads\LeiaSR Viewer`, since ordinary downloads are cleared after a day.
+![A web page in Microsoft Edge, right-clicked on a picture: the menu's Open in LeiaSR Viewer entry is open, offering Open in LeiaSR Viewer and Add to the LeiaSR Viewer play list](docs/images/browser_extension.png)
+
+*Right-click a picture: **Open in LeiaSR Viewer** shows it in 3D, **Add to the LeiaSR Viewer play list** keeps it for later (Microsoft Edge; Chrome looks the same).*
+
+The first time on each site the browser asks whether to open LeiaSR Viewer; tick **Always allow** and choose **Open**.
+
+![The browser's prompt: This site is trying to open LeiaSR Viewer.exe, with an Always allow option and the buttons Open and Cancel](docs/images/browser_prompt.png)
+
+If the viewer is already open, the picture opens in that window; otherwise the viewer starts. A picture whose link goes to a bigger one (a thumbnail) opens the bigger one. Files added to the play list from the browser are kept in `Downloads\LeiaSR Viewer`, since ordinary downloads are cleared after a day.
 
 **DuckDuckGo and other browsers without the extension: the bookmark button.** DuckDuckGo for Windows only accepts a few password-manager extensions. Open `browser\duckduckgo-button.html` in the browser and drag its button onto the bookmarks bar. Clicking it sends the page's video or biggest picture, like the extension's toolbar button. Where neither works, right-click the picture, choose *Copy image address* and press **Ctrl+V** in the viewer.
 
