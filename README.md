@@ -97,7 +97,7 @@ If a link is on the clipboard, the box is already filled in; **Paste** fills it 
 
 Send a picture, video or stream from a web page to the viewer without copying links.
 
-**Chrome, Edge, Brave and other Chromium browsers: the extension.** It comes in the `browser\chrome-extension` folder next to `LeiaSR Viewer.exe`.
+**Chrome, Edge, Brave and other Chromium browsers: the extension.** It comes in the `browser\chrome-extension` folder next to `LeiaSR Viewer.exe`. [browser\INSTALL.md](browser/INSTALL.md) walks through installing it step by step, with fixes for common problems.
 
 1. Run LeiaSR Viewer once. Each start tells Windows that it opens `leiasr://` links, so moving the folder is fine.
 2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked** and pick the `browser\chrome-extension` folder.
