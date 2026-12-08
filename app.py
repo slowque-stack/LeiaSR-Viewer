@@ -44,6 +44,7 @@ import leiasr_core as core  # noqa: E402
 import media  # noqa: E402
 import convert  # noqa: E402
 import toolbar  # noqa: E402
+import clipboard  # noqa: E402
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -107,6 +108,7 @@ HELP_LINES = [
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
     ("Save / convert", "E save this file in another 3D format,  B batch convert"),
+    ("Copy / paste", "Ctrl+C copy,  Ctrl+Shift+C copy 3D views,  Ctrl+V paste"),
     ("Toolbar", "Tap or click the picture, or T"),
     ("Help / quit", "F1 / Esc"),
 ]
@@ -125,6 +127,11 @@ TOOLBAR_TIPS = {
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
+    "copy": ("Copy", "Copy this file, and its picture (for a video, the frame on screen). Paste the file "
+             "in File Explorer or a chat, or the picture in a photo editor or document. Ctrl+Shift+C "
+             "copies the two 3D views side by side instead.", "Ctrl+C"),
+    "paste": ("Paste", "Open what you copied: a picture from another program, a picture or video file, a "
+              "folder, or a file path.", "Ctrl+V"),
     "layout": ("Layout", "How the file holds its two views: Auto, 2D → 3D with AI depth, side-by-side, "
                "crossed, top-bottom, bottom-top or image | depth. Tap to step through them when Auto "
                "guesses wrong.", "L"),
@@ -171,7 +178,8 @@ TOOLBAR_WHY_OFF = {
     "f-": "Only for views made from depth; stereo files keep their own views.",
     "f+": "Only for views made from depth; stereo files keep their own views.",
     "c-": "Open a file first.", "c+": "Open a file first.", "c0": "Convergence is already 0.",
-    "save": "Open a file first.",
+    "save": "Open a file first.", "copy": "Open a file first.",
+    "paste": "The clipboard is empty. Copy a picture, a file or a file path first.",
 }
 
 
@@ -215,16 +223,21 @@ def render_card(title, subtitle="", lines=(), w=1920, h=1080, theme="dark"):
 
     im = Image.new("RGB", (w, h), bg)
     dr = ImageDraw.Draw(im)
-    y = h // 2 - 390 if lines else h // 2 - 120
+    f = font(34)
+    # the whole block centred: the key column ends where the value column starts, 60 px apart
+    kw = max((dr.textlength(k, font=f) for k, _ in lines), default=0)
+    vw = max((dr.textlength(v, font=f) for _, v in lines), default=0)
+    x = int((w - kw - 60 - vw) // 2 + kw + 30)
+    total = 90 + (80 if subtitle else 0) + 48 * len(lines)
+    y = (h - total) // 2 + 24 if lines else h // 2 - 120
     dr.text((w // 2, y), title, font=font(84, True), fill=c_title, anchor="mm")
     y += 90
     if subtitle:
         dr.text((w // 2, y), subtitle, font=font(40), fill=c_sub, anchor="mm")
         y += 80
-    f = font(34)
     for k, v in lines:
-        dr.text((w // 2 - 30, y), k, font=f, fill=c_key, anchor="rm")
-        dr.text((w // 2 + 30, y), v, font=f, fill=c_val, anchor="lm")
+        dr.text((x - 30, y), k, font=f, fill=c_key, anchor="rm")
+        dr.text((x + 30, y), v, font=f, fill=c_val, anchor="lm")
         y += 48
     a = np.asarray(im)
     return a
@@ -291,6 +304,9 @@ class App(core.Viewer):
         self.skip_up = False
         self.export_status = ""
         self.export_clear = 0.0  # when to take a finished export's message off the title
+        self.note = ""  # a short message in the title: copied, nothing to paste...
+        self.note_clear = 0.0
+        self.copying = False
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -341,6 +357,8 @@ class App(core.Viewer):
              B("slides", "\uE786", "Slideshow", lambda: self.set_slideshow(not self.slideshow),
                toggled=lambda: self.slideshow),
              B("interval", "\uE916", lambda: "%d s" % self.slide_secs, interval)],
+            [B("copy", "\uE8C8", "Copy", self.copy, lambda: bool(self.path) and not self.card_args),
+             B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
             [B("play", lambda: "\uE768" if not self.playing else "\uE769",
                lambda: "Play" if not self.playing else "Pause", lambda: key(core.VK_SPACE),
                lambda: self.video is not None or self.slideshow),
@@ -470,6 +488,10 @@ class App(core.Viewer):
             self.export_dialog()
         elif vk == ord("B"):
             self.open_batch()
+        elif vk == ord("C") and ctrl:
+            self.copy(stereo=user32.GetKeyState(core.VK_SHIFT) < 0)
+        elif vk == ord("V") and ctrl:
+            self.paste()
         elif vk == VK_F5:
             self.set_slideshow(not self.slideshow)
         elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and self.slideshow:
@@ -509,6 +531,8 @@ class App(core.Viewer):
             status += " | slideshow %d s%s" % (self.slide_secs, "" if self.playing else " paused")
         if self.export_status:
             status += " | " + self.export_status
+        if self.note:
+            status += " | " + self.note
         return "%s%s | %s%s | " % (os.path.basename(self.path), pos, name, status)
 
     # ---- file handling ----------------------------------------------------------------
@@ -715,6 +739,99 @@ class App(core.Viewer):
         except OSError as e:
             message_box("Could not start the batch converter:\n\n%s" % e)
 
+    # ---- clipboard (Ctrl+C / Ctrl+V) --------------------------------------------------
+    def show_note(self, text, secs=6.0):
+        """A short message on the title and the toolbar's status line (the title bar is
+        hidden in fullscreen, so the toolbar comes up to show it). secs=0 keeps it."""
+        self.note = text
+        self.note_clear = time.perf_counter() + secs if secs else 0.0
+        self._title()
+        if self.toolbar:
+            self.toolbar.show()
+
+    def copy(self, stereo=False):
+        """The file and its picture (for a video, the frame on screen), or with stereo the
+        two 3D views side by side as they are shown now."""
+        if not self.path or self.card_args or not self.frames:
+            self.show_note("nothing to copy: open a picture or video first")
+            return
+        if self.copying:
+            return
+        src = {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
+               "par": tuple(self.opts["par"])}
+        opts = convert.default_opts(**{k: self.opts[k] for k in ("depth_strength", "depth_focus", "swap",
+                                                                 "convergence")})
+        opts["ref_w"] = self.eye_w
+        path, video = self.path, media.kind(self.path) == "video"
+        self.copying = True
+        self.show_note("copying…", 0)
+
+        def work():
+            try:
+                if stereo:
+                    items = clipboard.encode_picture(convert.render("sbs", src, opts, None)[0][1])
+                    done = "copied the 3D views side by side"
+                else:
+                    items = clipboard.encode_files([path])
+                    items.update(clipboard.encode_picture(convert.render("2d", src, opts, None)[0][1]))
+                    done = "copied %s%s" % (os.path.basename(path), " and this frame" if video else "")
+                self.inbox.put({"cmd": "clip", "items": items, "done": done})
+            except Exception as e:
+                traceback.print_exc()
+                self.inbox.put({"cmd": "note", "text": "copy failed: %s" % e})
+        threading.Thread(target=work, daemon=True).start()
+
+    def paste(self):
+        """Open what is on the clipboard: a picture, files or a folder, or a file path."""
+        try:
+            got = clipboard.read(self.hwnd)
+        except Exception as e:
+            traceback.print_exc()
+            self.show_note("paste failed: %s" % e)
+            return
+        if got is None:
+            self.show_note("nothing to paste: copy a picture, a file or a file path first")
+            return
+        what, data = got
+        if what == "image":
+            self.open(self.save_pasted(data))
+            return
+        if what == "text":
+            data = [ln.strip().strip('"').strip() for ln in data.splitlines()]
+            data = [os.path.expandvars(p) for p in data if p]
+        paths = [p for p in data if os.path.exists(p)]
+        path = next((p for p in paths if os.path.isfile(p) and media.kind(p)), None) or first_in_folders(paths)
+        if path:
+            self.open(path)
+        elif paths:
+            self.show_note("can't open %s: not a picture or video" % os.path.basename(paths[0].rstrip("\\/")))
+        else:
+            self.show_note("nothing to paste: the clipboard has text, not a picture or a file path")
+
+    @staticmethod
+    def save_pasted(image):
+        """A pasted picture becomes a file, so it can be browsed, saved in 3D and copied.
+        Kept in the temp folder; pastes older than a day are cleared."""
+        import tempfile
+        folder = os.path.join(tempfile.gettempdir(), APP_NAME, "Pasted")
+        os.makedirs(folder, exist_ok=True)
+        for f in os.listdir(folder):
+            p = os.path.join(folder, f)
+            try:
+                if time.time() - os.path.getmtime(p) > 86400:
+                    os.remove(p)
+            except OSError:
+                pass
+        path = os.path.join(folder, time.strftime("pasted %Y-%m-%d %H-%M-%S.png"))
+        n = 2
+        while os.path.exists(path):
+            path = os.path.join(folder, time.strftime("pasted %Y-%m-%d %H-%M-%S") + " (%d).png" % n)
+            n += 1
+        if image.mode not in ("RGB", "RGBA", "L"):
+            image = image.convert("RGBA")
+        image.save(path)
+        return path
+
     # ---- slideshow (F5) ---------------------------------------------------------------
     def set_slideshow(self, on):
         if on and not self.path:
@@ -743,6 +860,10 @@ class App(core.Viewer):
         if self.export_clear and now > self.export_clear:
             self.export_clear = 0.0
             self.export_status = ""
+            self._title()
+        if self.note_clear and now > self.note_clear:
+            self.note_clear = 0.0
+            self.note = ""
             self._title()
         super().step()
 
@@ -779,6 +900,17 @@ class App(core.Viewer):
         elif cmd == "export_done":
             self.export = None
             self.export_clear = time.perf_counter() + 8.0
+        elif cmd == "clip":  # a copy made ready on a worker thread; the clipboard wants the window's thread
+            self.copying = False
+            try:
+                clipboard.write(self.hwnd, msg["items"])
+                self.show_note(msg["done"])
+            except Exception as e:
+                traceback.print_exc()
+                self.show_note("copy failed: %s" % e)
+        elif cmd == "note":
+            self.copying = False
+            self.show_note(msg["text"])
         elif cmd == "status":
             self.status = msg["text"]
             self._title()

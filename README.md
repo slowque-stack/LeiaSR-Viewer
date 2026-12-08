@@ -5,6 +5,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 Small on the GPU, through DirectML. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
+- **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
 ![A 2D picture and the depth map the viewer generates for it](docs/images/ai_depth.png)
@@ -36,7 +37,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Use
 
-Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder.
+Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, paste it with **Ctrl+V**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder.
 
 **Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. Every command below has a button with an icon and a label. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
 
@@ -52,6 +53,9 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `F5` | Slideshow of the folder: start / stop. `+` / `-` change the seconds per picture; `Space` pauses. Videos play through once. `Esc` ends the slideshow |
 | `E` | Save the file on screen in another 3D format |
 | `B` | Batch convert: many files or folders at once |
+| `Ctrl+C` | Copy the file and its picture (for a video, the frame on screen) |
+| `Ctrl+Shift+C` | Copy the two 3D views side by side, as they are shown now |
+| `Ctrl+V` | Paste: open a copied picture, file, folder or file path |
 | `F11`, double-click | Fullscreen ↔ window (3D works in both) |
 | `L` | Layout: Auto → 2D→3D (AI depth) → SBS → SBS crossed → top-bottom → bottom-top → image\|depth |
 | `H` | Format: Auto → Half (each view squeezed to half width / height, e.g. HSBS) → Full. Kept for the next files |
@@ -67,6 +71,12 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
 Settings (fit, convergence, swap, 3D strength, focus, fullscreen, last folder, slideshow seconds, export and batch choices) are kept in `%APPDATA%\LeiaSR Viewer\settings.json`. If something goes wrong, `%APPDATA%\LeiaSR Viewer\viewer.log` has the details.
+
+## Copy and paste
+
+**Ctrl+C** (or **Copy** on the toolbar) copies the file on screen together with its picture. Paste it in File Explorer, an e-mail or a chat to share the file itself, or in a photo editor or document to get the picture. For a video, the picture is the frame on screen. **Ctrl+Shift+C** copies the two 3D views side by side instead, made with the settings you see: swap, convergence, 3D strength and focus. A 2D photo gets its AI depth views this way.
+
+**Ctrl+V** (or **Paste**) opens what is on the clipboard: a picture copied from a browser, a screenshot or a photo editor, a picture or video file copied in File Explorer, a folder, or a file path copied as text. A pasted picture is kept as a PNG in `%TEMP%\LeiaSR Viewer\Pasted` for a day. Use **E** to save it somewhere for good, in 2D or in 3D.
 
 ## Saving in another format and batch converting
 
