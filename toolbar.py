@@ -438,6 +438,18 @@ class Toolbar:
                 return i
         return None
 
+    def button_rect(self, key):
+        """A button's rectangle in screen pixels, or None while the toolbar is hidden."""
+        if not self.visible or not self.hwnd:
+            return None
+        r = wt.RECT()
+        user32.GetWindowRect(self.hwnd, ctypes.byref(r))
+        for b in self.buttons:
+            if b.key == key and b.rect:
+                x0, y0, x1, y1 = b.rect
+                return r.left + x0, r.top + y0, r.left + x1, r.top + y1
+        return None
+
     def _hit_xy(self, x, y):
         for i, b in enumerate(self.buttons):
             x0, y0, x1, y1 = b.rect

@@ -1,8 +1,8 @@
 """
 Captures the README screenshots from the running app on the 3D monitor:
 viewer_window.png (sample scene, AI depth, touch toolbar shown), toolbar.png (the toolbar
-with the help bubble of Save as), weave_detail.png (3x crop of the interlace), help_screen.png
-(F1), and ai_depth.png (the sample beside the depth map the app makes). Your view settings are
+with the help bubble of Save as), weave_detail.png (3x crop of the interlace), playlist.png
+(the play list window), help_screen.png (F1), and ai_depth.png (the sample beside the depth map the app makes). Your view settings are
 set to neutral values for the captures and put back afterwards.
 
     .venv\\Scripts\\python docs\\capture.py ["dist\\LeiaSR Viewer\\LeiaSR Viewer.exe"]
@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -34,7 +35,8 @@ user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
 user32.IsWindowVisible.argtypes = [wt.HWND]
 user32.GetDpiForWindow.argtypes = [wt.HWND]
 user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
-WM_KEYDOWN, WM_CLOSE, VK_F1, VK_T = 0x0100, 0x0010, 0x70, 0x54
+WM_KEYDOWN, WM_CLOSE, VK_F1, VK_F5, VK_T = 0x0100, 0x0010, 0x70, 0x74, 0x54
+PLAYLIST = ["sample_scene.png", "ai_depth.png", "weave_detail.png", "help_screen.png"]
 
 
 def window_rect(hwnd):
@@ -100,7 +102,12 @@ def main():
 def capture():
     exe = sys.argv[1] if len(sys.argv) > 1 else None
     cmd = [exe] if exe else [sys.executable, os.path.join(ROOT, "app.py")]
-    proc = subprocess.Popen(cmd + ["--windowed", SAMPLE], cwd=ROOT)
+    # opened from a play list of the sample pictures, so the play list window shows them, with the
+    # sample marked as the one on screen
+    m3u = os.path.join(tempfile.gettempdir(), "LeiaSR Viewer capture.m3u8")
+    with open(m3u, "w", encoding="utf-8") as f:
+        f.write("#EXTM3U\n" + "".join(os.path.join(IMAGES, n) + "\n" for n in PLAYLIST))
+    proc = subprocess.Popen(cmd + ["--windowed", m3u], cwd=ROOT)
     hwnd = None
     for _ in range(60):
         time.sleep(0.5)
@@ -109,6 +116,19 @@ def capture():
             break
     if not hwnd:
         raise SystemExit("viewer window not found")
+    buf = ctypes.create_unicode_buffer(512)
+    for _ in range(120):  # the play list starts a slideshow once it is open: stay on the sample
+        user32.GetWindowTextW(hwnd, buf, 512)
+        if "slideshow" in buf.value:
+            user32.PostMessageW(hwnd, WM_KEYDOWN, VK_F5, 0)
+            break
+        time.sleep(0.25)
+    else:
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        raise SystemExit("the viewer did not start the play list: " + buf.value)
+    # Above every other window for the captures: Windows may not let it come to the front
+    # while you work in another program. (The app's own On top setting stays off.)
+    user32.SetWindowPos(hwnd, wt.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
     time.sleep(10)  # depth model load + the lens switching on; the toolbar has hidden itself
     toolbar = user32.FindWindowW("LeiaSRViewerToolbar", None)
     shot = grab(hwnd)  # clean frame for the weave close-up
@@ -136,6 +156,29 @@ def capture():
     user32.GetWindowRect(user32.FindWindowW("LeiaSRViewerBubble", None), ctypes.byref(b))
     ImageGrab.grab(bbox=(r.left + inset, r.top + inset, r.right - inset, b.bottom + 12),
                    all_screens=True).save(os.path.join(IMAGES, "toolbar.png"), optimize=True)
+    # the play list window, from its toolbar button
+    x, y = button_center(hwnd, r, "playlist")
+    user32.SetCursorPos(x, y)
+    time.sleep(0.3)
+    user32.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(0.05)
+    user32.mouse_event(4, 0, 0, 0, 0)
+    pl = None
+    for _ in range(30):
+        time.sleep(0.2)
+        pl = user32.FindWindowW(None, "Play list - LeiaSR Viewer")
+        if pl and user32.IsWindowVisible(pl):
+            break
+    if pl:
+        user32.SetCursorPos(old.x, old.y)
+        time.sleep(1.5)
+        # the window as drawn, without the invisible resize borders around it
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wt.HWND(pl), 9, ctypes.byref(b), ctypes.sizeof(b))
+        ImageGrab.grab(bbox=(b.left, b.top, b.right, b.bottom),
+                       all_screens=True).save(os.path.join(IMAGES, "playlist.png"), optimize=True)
+        user32.PostMessageW(pl, WM_CLOSE, 0, 0)  # the window only hides
+    else:
+        print("the play list window did not show")
     user32.SetCursorPos(old.x, old.y)
     time.sleep(0.5)
     user32.PostMessageW(hwnd, WM_KEYDOWN, VK_T, 0)  # hidden again, so it doesn't cover the help
@@ -144,6 +187,7 @@ def capture():
     grab(hwnd).save(os.path.join(IMAGES, "help_screen.png"), optimize=True)
     user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
     proc.wait(15)
+    os.remove(m3u)
 
     # the depth map the app generates for the sample, beside it
     sys.path.insert(0, ROOT)

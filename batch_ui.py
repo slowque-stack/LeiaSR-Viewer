@@ -356,5 +356,7 @@ def run(inputs, settings, settings_path, estimator, app_name, icon=None):
             root.iconbitmap(icon)
         except tk.TclError:
             pass
+    if settings.get("on_top"):  # the viewer stays on top: this window must too, or it is hidden
+        root.attributes("-topmost", True)
     BatchWindow(root, inputs, settings, settings_path, estimator, app_name)
     root.mainloop()

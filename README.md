@@ -37,7 +37,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Use
 
-Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, paste it with **Ctrl+V**, or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder.
+Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, paste it with **Ctrl+V**, open a link, a camera, a live stream or a scanner with **Ctrl+U**, pick it from the **History** (`Ctrl+H`) or the **Play list** (`Ctrl+L`), or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder, and `"LeiaSR Viewer.exe" "camera:My Webcam"` or `"LeiaSR Viewer.exe" rtsp://…` starts with a camera or a stream.
 
 **Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. Every command below has a button with an icon and a label. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
 
@@ -49,14 +49,20 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 |---|---|
 | `T` | Show / hide the toolbar |
 | `O` | Open a file |
-| `N` / `P`, mouse wheel | Next / previous file in the folder |
+| `Ctrl+U` | Link or live: a picture or video from a link, a live stream, a camera, or a scan |
+| `Ctrl+H` | History: reopen a recent file, or clear the list |
+| `Ctrl+L` | Play list: show / hide its window |
+| `Insert` | Add the file on screen to the play list |
+| `N` / `P`, mouse wheel | Next / previous file in the folder, or in the play list while it plays |
 | `F5` | Slideshow of the folder: start / stop. `+` / `-` change the seconds per picture; `Space` pauses. Videos play through once. `Esc` ends the slideshow |
 | `E` | Save the file on screen in another 3D format |
 | `B` | Batch convert: many files or folders at once |
+| `R` | Record what you see, in 3D, to a video file or a live stream; `R` again stops |
 | `Ctrl+C` | Copy the file and its picture (for a video, the frame on screen) |
 | `Ctrl+Shift+C` | Copy the two 3D views side by side, as they are shown now |
 | `Ctrl+V` | Paste: open a copied picture, file, folder or file path |
 | `F11`, double-click | Fullscreen ↔ window (3D works in both) |
+| `A` | Always on top of other windows: on / off |
 | `L` | Layout: Auto → 2D→3D (AI depth) → SBS → SBS crossed → top-bottom → bottom-top → image\|depth |
 | `H` | Format: Auto → Half (each view squeezed to half width / height, e.g. HSBS) → Full. Kept for the next files |
 | `S` | Swap eyes |
@@ -70,7 +76,45 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
-Settings (fit, convergence, swap, 3D strength, focus, fullscreen, last folder, slideshow seconds, export and batch choices) are kept in `%APPDATA%\LeiaSR Viewer\settings.json`. If something goes wrong, `%APPDATA%\LeiaSR Viewer\viewer.log` has the details.
+**History** (`Ctrl+H`, or **History** on the toolbar) lists the files you opened lately, newest first, with the current one ticked. Opening, dropping or pasting a file adds it. Moving through a folder with Next / Previous or a slideshow updates that entry instead of adding every file, so the list shows where you left each folder. **Clear history** at the end of the list empties it.
+
+**On top** (`A`) keeps the viewer above other windows, for example to watch a video while you work in another program.
+
+Settings (fit, convergence, swap, 3D strength, focus, fullscreen, always on top, last folder, history, play list, recent links, last camera, recording format, folder and stream addresses, slideshow seconds, export and batch choices) are kept in `%APPDATA%\LeiaSR Viewer\settings.json`. If something goes wrong, `%APPDATA%\LeiaSR Viewer\viewer.log` has the details.
+
+## Links, cameras, streams and scanners
+
+**Ctrl+U** (or **Link / live** on the toolbar) opens one dialog for everything that is not a file on this PC:
+
+- **A link to a file.** It shows the picture or video the link points to. The link must lead to the file itself, such as `https://example.com/photo.jpg` or `…/clip.mp4`: in a browser, right-click the picture and choose *Copy image address*. Web pages and video sites such as YouTube do not work, and the viewer says so. The title bar shows the download's progress. Downloads are kept in `%TEMP%\LeiaSR Viewer\Downloads` for a day, so opening the same link again is instant; press **E** to keep one for good.
+- **A live stream.** `rtsp://` (IP cameras), `rtmp://`, `srt://`, `udp://`, `tcp://`, or an `http(s)://` link to an HLS stream (`.m3u8`) or an MJPEG camera. It plays live, always showing the newest picture so the delay stays short. If the stream drops, the viewer reconnects by itself and says so in the title bar.
+- **A camera.** Pick it and press **Show camera**. A 3D camera that sends both views side by side is detected; a normal webcam gets its 3D from AI depth, frame by frame. Press `L` to choose the layout yourself, as for files.
+- **A scanner.** **Scan…** opens Windows' own scan dialog (pick the scanner, preview, scan). The scanned picture opens like a file, in 3D from AI depth; scans are kept in `%TEMP%\LeiaSR Viewer\Scans` for a day, so press **E** to keep one.
+
+If a link is on the clipboard, the box is already filled in; **Paste** fills it in too, and **Keyboard** brings up the touch keyboard. Pasting a link with **Ctrl+V** opens it straight away. The box remembers your last links. Live sources show `LIVE` and the time watched in the title bar; `Space` freezes the picture. Live sound is not played.
+
+## Record in 3D
+
+**R** (or **Record** on the toolbar) records what the viewer shows, with the 3D settings you see (swap, convergence, 3D strength, focus), until you press **R** or **Stop rec** again. It works for anything on screen: a camera, a stream, a video, or pictures and a slideshow. Pictures and pauses keep their real length. Choose:
+
+- **3D format:** side-by-side (full or half width, or crossed), top-bottom (full or half height), red-cyan anaglyph, image | depth, or 2D.
+- **Save to a file:** an `.mp4` or `.mkv` video, by default in your Videos folder.
+- **Stream to:** an address that receives the 3D video live: `rtmp://server/live/stream-key` for YouTube, Twitch, OBS or a media server, `srt://host:port`, `udp://host:port` or `tcp://host:port` to watch it in VLC or ffplay on another PC (for example `udp://192.168.1.20:5000`, opened there as `udp://@:5000`), or `rtsp://` to a server that accepts it.
+
+The title bar shows `● REC` with the time and where it goes. Recording uses the graphics card's video encoder when there is one (NVIDIA, AMD or Intel), so it keeps up with live sources. Views made from depth are drawn on the processor for recording, at a little less detail than on screen, at about 8 frames a second while a camera also gets its AI depth live (measured with an NVIDIA GPU); stereo sources record at their own frame rate. Sound is not recorded.
+
+## Play list
+
+The play list is your own list of pictures and videos, from any folders, in the order you choose. **Ctrl+L** (or **Play list** on the toolbar) opens its window:
+
+- **Add this file** (or `Insert` in the viewer), **Add files…** and **Add folder…** add to the end. A file that is already in the list is not added twice.
+- **Move up**, **Move down**, or drag a row to change the order. **Remove** (or `Delete`) takes out the selected rows; **Clear** empties the list after asking.
+- **Play** starts a slideshow from the selected row, or from the top. Double-click a row to show just that file. While the list plays, Next / Previous and the slideshow go through the list, the title bar shows `[2/9 in the play list]`, and the row on screen is highlighted. Opening a file some other way goes back to browsing its folder.
+- **Save list…** writes an `.m3u8` file, and **Open list…** loads one. Opening, dropping or pasting an `.m3u` or `.m3u8` file plays it. Files that are no longer there are shown in grey.
+
+The play list is kept between sessions.
+
+![The play list window: four pictures with their folders, the one on screen in bold on a blue row, and the buttons Play, Add this file, Add files, Add folder, Move up, Move down, Remove, Clear, Open list and Save list](docs/images/playlist.png)
 
 ## Copy and paste
 

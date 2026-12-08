@@ -856,7 +856,11 @@ class Viewer:
                                                             "on" if o["swap"] else "off")
         if self.mode == "depth":
             t += " | depth=%.2f%% focus=%.2f" % (o["depth_strength"], o["depth_focus"])
-        if self.video:
+        if self.video and getattr(self.video, "live", False):
+            s = int(self.video.shown)
+            t += " | LIVE %d:%02d%s%s" % (s // 60, s % 60, "" if self.playing else " paused",
+                                          (" | " + self.video.error) if self.video.error else "")
+        elif self.video:
             s, d = int(self.video.shown), int(self.video.duration)
             t += " | %d:%02d / %d:%02d%s%s" % (s // 60, s % 60, d // 60, d % 60, "" if self.playing else " paused",
                                                self._volume_label())
@@ -971,7 +975,10 @@ class Viewer:
                 self.video.close()
                 self.video = None
             self.mode = msg.get("mode", "stereo")
-            if "video" in msg:
+            if "live" in msg:  # a camera or stream, already connected (live.LiveSource)
+                self.video = msg["live"]
+                self.frames = []
+            elif "video" in msg:
                 self.video = VideoSource(msg["video"], msg["layout"], msg.get("depth_invert", False),
                                          msg.get("temp", False), msg.get("frame_fn"))
                 self.volume = float(msg.get("volume", self.volume))

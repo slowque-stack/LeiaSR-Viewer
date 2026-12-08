@@ -18,7 +18,7 @@ import time
 import traceback
 
 APP_NAME = "LeiaSR Viewer"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA", APP_DIR), APP_NAME)
@@ -45,6 +45,10 @@ import media  # noqa: E402
 import convert  # noqa: E402
 import toolbar  # noqa: E402
 import clipboard  # noqa: E402
+import download  # noqa: E402
+import panels  # noqa: E402
+import live  # noqa: E402
+import record  # noqa: E402
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -59,6 +63,13 @@ shell32.DragFinish.argtypes = [wt.HANDLE]
 user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
 VK_CONTROL, VK_F1 = 0x11, 0x70
+HISTORY_MAX, HISTORY_SHOWN = 30, 20  # files kept in the history, and listed in its menu
+user32.CreatePopupMenu.restype = wt.HMENU
+user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
+user32.TrackPopupMenu.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, ctypes.c_void_p]
+user32.DestroyMenu.argtypes = [wt.HMENU]
+MF_STRING, MF_GRAYED, MF_CHECKED, MF_SEPARATOR = 0x0, 0x1, 0x8, 0x800
+TPM_RETURNCMD, TPM_NONOTIFY = 0x0100, 0x0080
 
 
 class OPENFILENAMEW(ctypes.Structure):
@@ -79,7 +90,8 @@ SLIDE_SECONDS = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60]
 
 
 def message_box(text, error=True):
-    user32.MessageBoxW(None, text, APP_NAME, 0x10 if error else 0x40)
+    # MB_TOPMOST: not hidden behind the viewer when it is always on top
+    user32.MessageBoxW(None, text, APP_NAME, (0x10 if error else 0x40) | 0x40000)
 
 
 def resource(*parts):
@@ -95,9 +107,9 @@ def resource(*parts):
 FORMATS = ["auto", "half", "full"]  # stereo views squeezed to half width/height, or full size
 
 HELP_LINES = [
-    ("Open", "Drop a file on this window, or press O"),
+    ("Open", "Drop a file,  O open,  Ctrl+U link or camera,  Ctrl+H history"),
     ("Next / previous file", "N / P   (or mouse wheel)"),
-    ("Fullscreen", "F11 or double-click"),
+    ("Window", "F11 or double-click full screen,  A always on top"),
     ("Layout", "L cycles Auto, 2D\u21923D, SBS, crossed, top-bottom, image|depth"),
     ("Format", "H cycles Auto, Half (squeezed views), Full"),
     ("Swap eyes", "S"),
@@ -107,7 +119,8 @@ HELP_LINES = [
     ("Fit", "F  (contain / cover / stretch)"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
-    ("Save / convert", "E save this file in another 3D format,  B batch convert"),
+    ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
+    ("Save / record", "E save in another 3D format,  B batch convert,  R record"),
     ("Copy / paste", "Ctrl+C copy,  Ctrl+Shift+C copy 3D views,  Ctrl+V paste"),
     ("Toolbar", "Tap or click the picture, or T"),
     ("Help / quit", "F1 / Esc"),
@@ -127,6 +140,18 @@ TOOLBAR_TIPS = {
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
+    "url": ("Link or live", "Open a picture or video from a link, a live stream (RTSP, RTMP, SRT, UDP, HLS, "
+            "MJPEG), a camera, or scan a picture. A link you copied is filled in; pasting a link with "
+            "Ctrl+V opens it too.", "Ctrl+U"),
+    "record": ("Record", "Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a "
+               "video file or to a live stream (RTMP, SRT, UDP). Press again to stop.", "R"),
+    "playlist": ("Play list", "Show or hide the play list: your own list of pictures and videos from any "
+                 "folders, in the order you choose. Play shows it as a slideshow; Save list keeps it as an "
+                 ".m3u8 file. Lit while next and previous go through the list.", "Ctrl+L,  Insert adds this file"),
+    "history": ("History", "The files you opened lately, newest first: tap one to open it again. "
+                "Clear history at the end of the list empties it.", "Ctrl+H"),
+    "ontop": ("Always on top", "Keep the viewer above other windows, even when you work in another "
+              "program. Tap again to turn it off. Kept for next time.", "A"),
     "copy": ("Copy", "Copy this file, and its picture (for a video, the frame on screen). Paste the file "
              "in File Explorer or a chat, or the picture in a photo editor or document. Ctrl+Shift+C "
              "copies the two 3D views side by side instead.", "Ctrl+C"),
@@ -178,7 +203,8 @@ TOOLBAR_WHY_OFF = {
     "f-": "Only for views made from depth; stereo files keep their own views.",
     "f+": "Only for views made from depth; stereo files keep their own views.",
     "c-": "Open a file first.", "c+": "Open a file first.", "c0": "Convergence is already 0.",
-    "save": "Open a file first.", "copy": "Open a file first.",
+    "save": "Open a file first. For a camera or stream, use Record.", "copy": "Open a file first.",
+    "record": "Open a picture, video, camera or stream first.",
     "paste": "The clipboard is empty. Copy a picture, a file or a file path first.",
 }
 
@@ -307,6 +333,19 @@ class App(core.Viewer):
         self.note = ""  # a short message in the title: copied, nothing to paste...
         self.note_clear = 0.0
         self.copying = False
+        self.on_top = bool(settings.get("on_top", False))  # A: always on top of other windows
+        self.history = [p for p in settings.get("history", []) if isinstance(p, str)][:HISTORY_MAX]
+        self.playlist = [p for p in settings.get("playlist", []) if isinstance(p, str)]  # Ctrl+L
+        self.in_playlist = False  # next / previous and the slideshow go through the play list
+        self.pl_gap = None  # where the file on screen was, when it is removed from the play list
+        self.recent_urls = [u for u in settings.get("recent_urls", []) if isinstance(u, str)][:10]
+        self.dl_token = 0  # the download in progress; a newer open cancels it
+        self.live = None  # the camera or stream on screen ("camera:Name" or its link), instead of a file
+        self.recorder = None  # Record (R): what is shown, in 3D, to a file or a stream
+        self.rec_key = None  # the picture and settings last sent to the recorder
+        self.rec_s = -1
+        self.rec_targets = [u for u in settings.get("record_targets", []) if isinstance(u, str)][:10]
+        self.panels = None
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -326,15 +365,35 @@ class App(core.Viewer):
             b.tip, b.why_off = TOOLBAR_TIPS[b.key], TOOLBAR_WHY_OFF.get(b.key)
         self.toolbar = toolbar.Toolbar(self, groups)
         self.toolbar.create()
+        self.panels = panels.Panels(self, APP_NAME, resource("app.ico"))
         self.toolbar.pinned = self.settings.get("toolbar_pinned", False)
         self.apply_theme()
+        if self.on_top:
+            self._apply_on_top()
+
+    # ---- always on top (A) ------------------------------------------------------------
+    def _apply_on_top(self):
+        flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        user32.SetWindowPos(self.hwnd, wt.HWND(-1 if self.on_top else -2), 0, 0, 0, 0, flags)
+
+    def set_on_top(self, on):
+        self.on_top = on
+        self.settings["on_top"] = on
+        self._apply_on_top()
+        self.show_note("always on top" if on else "not on top any more")
+
+    def bring_to_front(self):
+        super().bring_to_front()  # passes through topmost and back to normal
+        if getattr(self, "on_top", False):
+            self._apply_on_top()
 
     # ---- touch toolbar ----------------------------------------------------------------
     def _toolbar_groups(self):
         B, key = toolbar.Button, self._key
         has_file = lambda: bool(self.path)  # noqa: E731
-        has_video = lambda: self.video is not None  # noqa: E731
-        is_depth = lambda: bool(self.path) and self.mode == "depth"  # noqa: E731
+        has_view = lambda: bool(self.path or self.live)  # noqa: E731
+        has_video = lambda: self.video is not None and not getattr(self.video, "live", False)  # noqa: E731
+        is_depth = lambda: has_view() and self.mode == "depth"  # noqa: E731
 
         def interval():
             steps = [s for s in SLIDE_SECONDS if s >= 3]
@@ -352,12 +411,16 @@ class App(core.Viewer):
 
         return [
             [B("open", "\uE8E5", "Open", self.open_dialog),
+             B("url", "\uE774", "Link / live", self.open_url_dialog),
+             B("history", "\uE81C", "History", lambda: self.history_menu(self._history_anchor())),
              B("prev", "\uE892", "Previous", lambda: self.step_file(-1), has_file),
              B("next", "\uE893", "Next", lambda: self.step_file(1), has_file),
              B("slides", "\uE786", "Slideshow", lambda: self.set_slideshow(not self.slideshow),
                toggled=lambda: self.slideshow),
-             B("interval", "\uE916", lambda: "%d s" % self.slide_secs, interval)],
-            [B("copy", "\uE8C8", "Copy", self.copy, lambda: bool(self.path) and not self.card_args),
+             B("interval", "\uE916", lambda: "%d s" % self.slide_secs, interval),
+             B("playlist", "\uE90B", "Play list", lambda: self.panels.toggle_playlist(),
+               toggled=lambda: self.in_playlist)],
+            [B("copy", "\uE8C8", "Copy", self.copy, lambda: has_view() and not self.card_args),
              B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
             [B("play", lambda: "\uE768" if not self.playing else "\uE769",
                lambda: "Play" if not self.playing else "Pause", lambda: key(core.VK_SPACE),
@@ -367,22 +430,26 @@ class App(core.Viewer):
              B("mute", lambda: "\uE74F" if self.muted else "\uE767", lambda: "Muted" if self.muted else "Sound",
                lambda: key(core.VK_M), lambda: self.video is not None and self.video.audio is not None,
                lambda: self.muted)],
-            [B("layout", "\uE80A", "Layout", lambda: key(ord("L")), has_file),
+            [B("layout", "\uE80A", "Layout", lambda: key(ord("L")), has_view),
              B("format", "\uE799", lambda: {"auto": "Auto size", "half": "Half size", "full": "Full size"}[self.format_choice],
-               lambda: key(ord("H")), has_file),
-             B("swap", "\uE8AB", "Swap eyes", lambda: key(ord("S")), has_file, lambda: self.opts["swap"]),
-             B("fit", "\uE9A6", lambda: self.opts["fit"].capitalize(), lambda: key(ord("F")), has_file)],
+               lambda: key(ord("H")), has_view),
+             B("swap", "\uE8AB", "Swap eyes", lambda: key(ord("S")), has_view, lambda: self.opts["swap"]),
+             B("fit", "\uE9A6", lambda: self.opts["fit"].capitalize(), lambda: key(ord("F")), has_view)],
             [B("d-", "\uE738", "3D −", lambda: key(core.VK_DOWN), is_depth, repeat=True),
              B("d+", "\uE710", "3D +", lambda: key(core.VK_UP), is_depth, repeat=True),
              B("f-", "\uE70D", "Focus −", lambda: key(core.VK_NEXT), is_depth, repeat=True),
              B("f+", "\uE70E", "Focus +", lambda: key(core.VK_PRIOR), is_depth, repeat=True),
-             B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), has_file, repeat=True),
-             B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), has_file, repeat=True),
-             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: bool(self.path) and self.opts["convergence"] != 0)],
+             B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), has_view, repeat=True),
+             B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), has_view, repeat=True),
+             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: has_view() and self.opts["convergence"] != 0)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
+             B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
+               lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
+               lambda: bool(self.recorder) or (has_view() and not self.card_args), lambda: self.recorder is not None),
              B("batch", "\uE8F1", "Batch", self.open_batch),
              B("full", lambda: "\uE73F" if self.fullscreen else "\uE740",
                lambda: "Window" if self.fullscreen else "Full screen", lambda: self.set_fullscreen(not self.fullscreen)),
+             B("ontop", "", "On top", lambda: self.set_on_top(not self.on_top), toggled=lambda: self.on_top),
              B("help", "\uE897", "Help", lambda: key(VK_F1)),
              B("pin", lambda: "\uE77A" if self.toolbar.pinned else "\uE718",
                lambda: "Pinned" if self.toolbar.pinned else "Pin", pin, toggled=lambda: self.toolbar.pinned),
@@ -428,7 +495,7 @@ class App(core.Viewer):
                 shell32.DragQueryFileW(wp, i, buf, 32768)
                 paths.append(buf.value)
             shell32.DragFinish(wp)
-            path = next((p for p in paths if media.kind(p)), None) or first_in_folders(paths)
+            path = next((p for p in paths if media.kind(p) or panels.is_playlist(p)), None) or first_in_folders(paths)
             if path:
                 self.open(path)
             elif paths:
@@ -474,10 +541,25 @@ class App(core.Viewer):
             self.step_file(1)
         elif vk == ord("P") or (vk == core.VK_LEFT and ctrl):
             self.step_file(-1)
+        elif vk == ord("L") and ctrl:
+            self.panels.toggle_playlist()
+        elif vk == ord("U") and ctrl:
+            self.open_url_dialog()
+        elif vk == 0x2D:  # Insert
+            if self.live:
+                self.show_note("a camera or stream can't go in the play list")
+            else:
+                self.add_to_playlist([self.path] if self.path else [])
+        elif vk == ord("R") and not ctrl:
+            self.toggle_record()
         elif vk == ord("L"):
             i = media.LAYOUTS.index(self.layout_choice)
             self.layout_choice = media.LAYOUTS[(i + 1) % len(media.LAYOUTS)]
             self.reload()
+        elif vk == ord("H") and ctrl:
+            self.history_menu(self._history_anchor())
+        elif vk == ord("A"):
+            self.set_on_top(not self.on_top)
         elif vk == ord("H"):
             self.format_choice = FORMATS[(FORMATS.index(self.format_choice) + 1) % len(FORMATS)]
             self.settings["format"] = self.format_choice
@@ -503,7 +585,7 @@ class App(core.Viewer):
         elif vk == core.VK_ESCAPE and self.slideshow:
             self.set_slideshow(False)  # Esc ends the slideshow first, then quits
         elif vk in (VK_F1, 0xBF):  # F1, /?
-            if self.help_shown and self.path:
+            if self.help_shown and (self.path or self.live):
                 self.reload()
             else:
                 self.show_help()
@@ -513,8 +595,8 @@ class App(core.Viewer):
             super()._key(vk)
 
     def _title_prefix(self):
-        if not self.path:
-            return APP_NAME + " | "
+        if not self.path and not self.live:
+            return APP_NAME + " | " + self._rec_status()
         lay, half = self.resolved
         name = media.LAYOUT_NAMES.get(lay, lay)
         if self.layout_choice == "auto" and lay:
@@ -525,7 +607,8 @@ class App(core.Viewer):
                 name += " (auto)"
         pos = ""
         if len(self.files) > 1 and self.path in self.files:
-            pos = " [%d/%d]" % (self.files.index(self.path) + 1, len(self.files))
+            pos = " [%d/%d%s]" % (self.files.index(self.path) + 1, len(self.files),
+                                  " in the play list" if self.in_playlist else "")
         status = (" | " + self.status) if self.status else ""
         if self.slideshow:
             status += " | slideshow %d s%s" % (self.slide_secs, "" if self.playing else " paused")
@@ -533,12 +616,20 @@ class App(core.Viewer):
             status += " | " + self.export_status
         if self.note:
             status += " | " + self.note
-        return "%s%s | %s%s | " % (os.path.basename(self.path), pos, name, status)
+        status += self._rec_status()
+        shown = os.path.basename(self.path) if self.path else live.describe(self.live)
+        return "%s%s | %s%s | " % (shown, pos, name, status)
+
+    def _rec_status(self):
+        if not self.recorder:
+            return ""
+        s = int(self.recorder.seconds())
+        return " | \u25cf REC %d:%02d to %s" % (s // 60, s % 60, self.recorder.name)
 
     # ---- file handling ----------------------------------------------------------------
     def open_dialog(self):
         exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT))
-        flt = "Pictures and videos\0%s\0Pictures\0%s\0Videos\0%s\0All files\0*.*\0\0" % (
+        flt = "Pictures and videos\0%s\0Pictures\0%s\0Videos\0%s\0Play lists\0*.m3u8;*.m3u\0All files\0*.*\0\0" % (
             exts, ";".join("*" + e for e in sorted(media.IMAGE_EXT)),
             ";".join("*" + e for e in sorted(media.VIDEO_EXT)))
         buf = ctypes.create_unicode_buffer(32768)
@@ -570,26 +661,42 @@ class App(core.Viewer):
         try:
             i = files.index(self.path)
         except ValueError:
+            gap = self.pl_gap if self.in_playlist else None
+            if gap is not None:  # the file on screen was taken out of the play list: carry on from there
+                self.open(files[(gap if d > 0 else gap - 1) % len(files)], keep_list=True, front=False)
+                return
             i = 0
         self.open(files[(i + d) % len(files)], keep_list=True, front=False)
 
     def open(self, path, keep_list=False, front=True):
         path = os.path.abspath(path)
+        if panels.is_playlist(path):  # an .m3u / .m3u8 file: load it and play it
+            self.load_playlist(path, play=True)
+            return
+        self.dl_token += 1  # a download still running is no longer wanted
+        self.live = None
+        self._remember(path, stepping=keep_list)
         if not keep_list or path not in self.files:
             self.files = media.folder_files(path)
+            self.in_playlist = False
         self.path = path
         self.settings["last_dir"] = os.path.dirname(path)
         self.reload(front)
+        if self.panels:  # the play list marks the file on screen
+            self.panels.refresh()
 
     def reload(self, front=False):
-        if not self.path:
+        if not self.path and not self.live:
             self.show_help()
             return
         self.help_shown = False
         self.slide_ready = False
         self.load_token += 1
-        token, path = self.load_token, self.path
-        self.status = "loading\u2026"
+        token, path = self.load_token, self.path or self.live
+        if self.video is not None and getattr(self.video, "live", False):
+            self.video.close()  # a camera opens only once: free it for the new connection
+            self.video = None
+        self.status = "connecting\u2026" if self.live else "loading\u2026"
         self._title()
         threading.Thread(target=self._load, args=(token, path, self.layout_choice,
                                                     {"half": True, "full": False}.get(self.format_choice), front),
@@ -606,13 +713,19 @@ class App(core.Viewer):
             self._post(token, msg)
         except Exception as e:
             traceback.print_exc()
-            self._post(token, {"cmd": "card", "title": "Can't open this file",
-                               "subtitle": "%s: %s" % (os.path.basename(path), e)})
+            if live.is_source(path):
+                self._post(token, {"cmd": "card", "title": "Can't open this live source",
+                                   "subtitle": "%s: %s" % (live.describe(path), e)})
+            else:
+                self._post(token, {"cmd": "card", "title": "Can't open this file",
+                                   "subtitle": "%s: %s" % (os.path.basename(path), e)})
 
     def _status(self, token, text):
         self._post(token, {"cmd": "status", "text": text})
 
     def _build(self, token, path, choice, half_choice):
+        if live.is_source(path):
+            return self._build_live(token, path, choice, half_choice)
         k = media.kind(path)
         if k is None:
             raise RuntimeError("not a picture or video")
@@ -637,8 +750,140 @@ class App(core.Viewer):
                   (time.perf_counter() - t) * 1000, self.estimator.device), flush=True)
         return msg
 
+    def _build_live(self, token, source, choice, half_choice):
+        """A camera or stream: its layout comes from the first picture, as for a video file."""
+        src = live.LiveSource(source)
+        try:
+            first = src.first_frame(25.0)
+            lay, half = choice, False
+            if choice == "auto":
+                import cv2
+                lay, half = media.detect_layout(cv2.cvtColor(first, cv2.COLOR_BGR2RGB))
+            if half_choice is not None:
+                half = half_choice
+            half = half and lay not in ("2d", "depth")
+            layout = "sbs" if lay == "2d" else lay
+            msg = {"cmd": "show", "path": None, "live": src, "layout": layout,
+                   "mode": "depth" if lay in ("2d", "depth") else "stereo",
+                   "par": media.par_for(lay, half), "resolved": (lay, half)}
+            if lay == "2d":
+                self._status(token, "starting AI depth\u2026")
+                import depth
+                est = self.depth_estimator()
+                src.start(depth.VideoDepth(est))
+                msg["device"] = est.device
+            else:
+                src.start(live.split_fn(layout))
+            return msg
+        except BaseException:
+            src.close()
+            raise
+
+    # ---- live: cameras, streams, scanners (Ctrl+U) --------------------------------------
+    def open_live(self, source):
+        """Show a camera ("camera:Name") or a stream link live."""
+        self.dl_token += 1
+        if self.slideshow:
+            self.set_slideshow(False)
+        if not source.startswith(live.CAMERA_PREFIX):
+            self.recent_urls = ([source] + [u for u in self.recent_urls if u != source])[:10]
+            self.settings["recent_urls"] = self.recent_urls
+        else:
+            self.settings["last_camera"] = source[len(live.CAMERA_PREFIX):]
+        self.live, self.path = source, None
+        self.files, self.in_playlist = [], False
+        self.reload(front=True)
+        if self.panels:
+            self.panels.refresh()
+
+    def scan(self):
+        """Windows' scan dialog; the scanned picture opens like a file."""
+        self.dl_token += 1
+        token = self.dl_token
+        self.show_note("scanning: choose the scanner and press Scan in the Windows dialog", 0)
+
+        def work():
+            try:
+                path = live.scan()
+                self.inbox.put({"cmd": "dl_done", "dl": token, "path": path})
+            except live.ScanCancelled:
+                self.inbox.put({"cmd": "dl_note", "dl": token, "text": "scan cancelled", "secs": 4})
+            except Exception as e:
+                traceback.print_exc()
+                self.inbox.put({"cmd": "dl_note", "dl": token, "text": "can't scan: %s" % e, "secs": 12})
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---- record (R) -------------------------------------------------------------------
+    def toggle_record(self):
+        if self.recorder:
+            self.stop_record()
+        elif not self.live and (not self.path or self.card_args or not self.frames):
+            self.show_note("nothing to record: open a picture, video, camera or stream first")
+        else:
+            self.panels.record_dialog()
+
+    def start_record(self, target, fmt):
+        est_box = []
+
+        def depth_fn(img):  # image | depth of a stereo source needs AI depth of its left view
+            if not est_box:
+                import depth
+                est_box.append(depth.VideoDepth(self.depth_estimator()))
+            return est_box[0].depth(img)
+        if record.is_stream_target(target):
+            self.rec_targets = ([target] + [u for u in self.rec_targets if u != target])[:10]
+            self.settings["record_targets"] = self.rec_targets
+        self.settings["record_format"] = fmt
+        self.recorder = record.Recorder(target, fmt, depth_fn)
+        self.rec_key, self.rec_s = None, -1
+        self.show_note("recording: press R to stop", 4)
+
+    def stop_record(self, why=""):
+        r, self.recorder = self.recorder, None
+        if r is None:
+            return
+        r.stop()
+        self.rec_done = r
+        self.show_note(why or "finishing the recording\u2026", 0 if not why else 12)
+
+    def _record_step(self):
+        r = self.recorder
+        if r is not None:
+            if r.error:
+                self.stop_record("recording stopped: %s" % r.error)
+                message_box("Recording to %s stopped:\n\n%s" % (r.name, r.error))
+            elif self.frames and not self.card_args:
+                frame = self.frames[self.frame_i % len(self.frames)]
+                o = self.opts
+                key = (id(frame), self.mode, o["depth_strength"], o["depth_focus"], o["swap"], o["convergence"])
+                if key != self.rec_key:
+                    self.rec_key = key
+                    opts = convert.default_opts(depth_strength=o["depth_strength"], depth_focus=o["depth_focus"],
+                                                swap=o["swap"], convergence=o["convergence"])
+                    opts["ref_w"] = self.eye_w
+                    r.push({"frames": [frame], "mode": self.mode, "par": tuple(o["par"])}, opts,
+                           640 if self.video else 1280)
+            s = int(r.seconds())
+            if s != self.rec_s:
+                self.rec_s = s
+                self._title()
+        done = getattr(self, "rec_done", None)
+        if done is not None and done.done:
+            self.rec_done = None
+            if done.error:
+                self.show_note("recording failed: %s" % done.error, 12)
+            elif done.stream:
+                self.show_note("stream to %s ended (%d frames)" % (done.name, done.frames), 8)
+            else:
+                print("[LeiaSR] recorded %s: %d frames, %d dropped, %s" % (done.target, done.frames, done.dropped,
+                                                                          done.codec), flush=True)
+                self.show_note("saved %s" % done.name, 10)
+
     # ---- export (E) and batch convert (B) ----------------------------------------------
     def export_dialog(self):
+        if self.live:
+            self.show_note("a camera or stream is saved with Record (R)")
+            return
         if not self.path:
             self.show_card("Nothing to save yet", "Open a picture or video first (O), then press E.")
             return
@@ -739,6 +984,170 @@ class App(core.Viewer):
         except OSError as e:
             message_box("Could not start the batch converter:\n\n%s" % e)
 
+    # ---- history (Ctrl+H) -------------------------------------------------------------
+    def _remember(self, path, stepping=False):
+        """Most recent first. Next / previous and slideshows move through a folder: they
+        update that visit's entry, so the list keeps where you were, not every file passed."""
+        key = os.path.normcase(path)
+        h = [p for p in self.history if os.path.normcase(p) != key]
+        if stepping and h and os.path.normcase(os.path.dirname(h[0])) == os.path.normcase(os.path.dirname(path)):
+            h.pop(0)
+        self.history = ([path] + h)[:HISTORY_MAX]
+        self.settings["history"] = self.history
+
+    def history_menu(self, anchor=None):
+        """The recent files as a menu (it works with touch too), with Clear history at the end.
+        anchor: screen point for the menu's top-left corner."""
+        shown = [p for p in self.history if os.path.isfile(p)][:HISTORY_SHOWN]
+        menu = user32.CreatePopupMenu()
+        cur = os.path.normcase(self.path or "")
+        for i, p in enumerate(shown):
+            folder = os.path.basename(os.path.dirname(p)) or os.path.dirname(p)
+            text = "%s\t%s" % (os.path.basename(p).replace("&", "&&"), folder.replace("&", "&&"))
+            flags = MF_STRING | (MF_CHECKED if os.path.normcase(p) == cur else 0)
+            user32.AppendMenuW(menu, flags, i + 1, text)
+        if not shown:
+            user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, "No files opened yet")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, MF_STRING | (0 if self.history else MF_GRAYED), 1000, "Clear history")
+        if anchor is None:
+            o = wt.POINT(0, 0)
+            user32.ClientToScreen(self.hwnd, ctypes.byref(o))
+            anchor = (o.x + int(40 * self.toolbar.scale()), o.y + int(40 * self.toolbar.scale()))
+        user32.SetForegroundWindow(self.hwnd)  # or the menu does not close when you tap elsewhere
+        user32.SetTimer(self.hwnd, 1, 15, None)  # the menu runs its own message loop: keep weaving
+        try:
+            pick = user32.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, int(anchor[0]), int(anchor[1]),
+                                         0, self.hwnd, None)
+        finally:
+            user32.KillTimer(self.hwnd, 1)
+            user32.DestroyMenu(menu)
+            user32.PostMessageW(self.hwnd, 0, 0, 0)  # WM_NULL, as TrackPopupMenu asks
+        if pick == 1000:
+            self.clear_history()
+        elif 1 <= pick <= len(shown):
+            self.open(shown[pick - 1])
+
+    def clear_history(self):
+        n = len(self.history)
+        if user32.MessageBoxW(self.hwnd, "Clear the list of %d recent file%s?" % (n, "" if n == 1 else "s"),
+                              APP_NAME, 0x24) != 6:  # MB_YESNO | MB_ICONQUESTION -> IDYES
+            return
+        self.history = []
+        self.settings["history"] = []
+        self.save_state()
+        self.show_note("history cleared")
+
+    def _history_anchor(self):
+        """Under the toolbar's History button when it is showing."""
+        r = self.toolbar.button_rect("history") if self.toolbar else None
+        return (r[0], r[3]) if r else None
+
+    # ---- open URL (Ctrl+U) -------------------------------------------------------------
+    def open_url_dialog(self):
+        """Asks for a link; one on the clipboard is filled in (handy on a tablet)."""
+        prefill = ""
+        try:
+            got = clipboard.read(self.hwnd)
+            if got and got[0] == "text":
+                prefill = next((ln.strip() for ln in got[1].splitlines()
+                                if download.is_url(ln) or live.is_stream_url(ln.strip())), "")
+        except Exception:
+            pass
+        self.panels.open_url_dialog(prefill)
+
+    def open_url(self, url):
+        """Download a picture or video from a direct link, then open it. Stream links play live."""
+        url = url.strip()
+        if live.is_stream_url(url):
+            self.open_live(url)
+            return
+        self.recent_urls = ([url] + [u for u in self.recent_urls if u != url])[:10]
+        self.settings["recent_urls"] = self.recent_urls
+        self.dl_token += 1
+        token = self.dl_token
+        name = os.path.basename(url.split("?")[0].rstrip("/")) or url
+        self.show_note("downloading %s\u2026" % name, 0)
+
+        def note(text, secs=0):
+            self.inbox.put({"cmd": "dl_note", "dl": token, "text": text, "secs": secs})
+
+        def progress(done, total):
+            mb = done / 1048576.0
+            note("downloading %s %s" % (name, "%d%%" % (done * 100 // total) if total else "%.1f MB" % mb))
+
+        def work():
+            try:
+                path = download.fetch(url, progress, lambda: self.dl_token != token)
+                self.inbox.put({"cmd": "dl_done", "dl": token, "path": path})
+            except download.Cancelled:
+                pass
+            except download.IsStream:
+                self.inbox.put({"cmd": "dl_live", "dl": token, "url": url})
+            except download.NotMedia as e:
+                note("can't open the link: %s" % e, 12)
+            except Exception as e:
+                traceback.print_exc()
+                note("download failed: %s" % e, 12)
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---- play list (Ctrl+L) -----------------------------------------------------------
+    def playlist_changed(self, gap=None):
+        self.settings["playlist"] = self.playlist
+        self.pl_gap = gap
+        if self.in_playlist:
+            self.files = list(self.playlist)
+            if not self.files:
+                self.in_playlist = False
+        self._title()
+        if self.panels:
+            self.panels.refresh()
+
+    def add_to_playlist(self, paths):
+        have = {os.path.normcase(p) for p in self.playlist}
+        new = []
+        for p in paths:
+            if os.path.normcase(p) not in have and media.kind(p):
+                have.add(os.path.normcase(p))
+                new.append(p)
+        self.playlist.extend(new)
+        self.playlist_changed()
+        if len(paths) == 1 and not new:
+            self.show_note("%s is already in the play list" % os.path.basename(paths[0]))
+        elif new:
+            self.show_note("added %s to the play list (%d)" % (
+                os.path.basename(new[0]) if len(new) == 1 else "%d files" % len(new), len(self.playlist)))
+
+    def play_playlist(self, i=0, slideshow=True):
+        """Show entry i with next / previous (and the slideshow) going through the play list."""
+        if not self.playlist:
+            self.show_note("the play list is empty")
+            return
+        i = max(0, min(i, len(self.playlist) - 1))
+        self.files = list(self.playlist)
+        self.in_playlist = True
+        self.open(self.playlist[i], keep_list=True)
+        if slideshow:
+            self.set_slideshow(True)
+        if self.panels:
+            self.panels.refresh()
+
+    def load_playlist(self, path, play=False):
+        try:
+            files = panels.read_m3u(path)
+        except OSError as e:
+            self.show_note("can't read %s: %s" % (os.path.basename(path), e))
+            return
+        if not files:
+            self.show_note("%s lists no pictures or videos found on this PC" % os.path.basename(path))
+            return
+        self.playlist[:] = files
+        self.settings["playlist_dir"] = os.path.dirname(path)
+        self.playlist_changed()
+        self.show_note("play list %s: %d files" % (os.path.basename(path), len(files)))
+        if play:
+            self.play_playlist(0, slideshow=True)
+
     # ---- clipboard (Ctrl+C / Ctrl+V) --------------------------------------------------
     def show_note(self, text, secs=6.0):
         """A short message on the title and the toolbar's status line (the title bar is
@@ -752,7 +1161,7 @@ class App(core.Viewer):
     def copy(self, stereo=False):
         """The file and its picture (for a video, the frame on screen), or with stereo the
         two 3D views side by side as they are shown now."""
-        if not self.path or self.card_args or not self.frames:
+        if not (self.path or self.live) or self.card_args or not self.frames:
             self.show_note("nothing to copy: open a picture or video first")
             return
         if self.copying:
@@ -762,7 +1171,7 @@ class App(core.Viewer):
         opts = convert.default_opts(**{k: self.opts[k] for k in ("depth_strength", "depth_focus", "swap",
                                                                  "convergence")})
         opts["ref_w"] = self.eye_w
-        path, video = self.path, media.kind(self.path) == "video"
+        path, video = self.path, bool(self.path) and media.kind(self.path) == "video"
         self.copying = True
         self.show_note("copying…", 0)
 
@@ -771,6 +1180,9 @@ class App(core.Viewer):
                 if stereo:
                     items = clipboard.encode_picture(convert.render("sbs", src, opts, None)[0][1])
                     done = "copied the 3D views side by side"
+                elif path is None:  # a camera or stream: just the picture
+                    items = clipboard.encode_picture(convert.render("2d", src, opts, None)[0][1])
+                    done = "copied this picture"
                 else:
                     items = clipboard.encode_files([path])
                     items.update(clipboard.encode_picture(convert.render("2d", src, opts, None)[0][1]))
@@ -798,9 +1210,14 @@ class App(core.Viewer):
             return
         if what == "text":
             data = [ln.strip().strip('"').strip() for ln in data.splitlines()]
+            url = next((ln for ln in data if download.is_url(ln) or live.is_stream_url(ln)), None)
+            if url:
+                self.open_url(url)
+                return
             data = [os.path.expandvars(p) for p in data if p]
         paths = [p for p in data if os.path.exists(p)]
-        path = next((p for p in paths if os.path.isfile(p) and media.kind(p)), None) or first_in_folders(paths)
+        path = next((p for p in paths if os.path.isfile(p) and (media.kind(p) or panels.is_playlist(p))),
+                    None) or first_in_folders(paths)
         if path:
             self.open(path)
         elif paths:
@@ -861,11 +1278,18 @@ class App(core.Viewer):
             self.export_clear = 0.0
             self.export_status = ""
             self._title()
+        if self.panels:
+            self.panels.pump()
         if self.note_clear and now > self.note_clear:
             self.note_clear = 0.0
             self.note = ""
             self._title()
+        v = self.video
+        if v is not None and getattr(v, "live", False) and v.error != getattr(self, "live_error", ""):
+            self.live_error = v.error  # lost, reconnecting, back
+            self._title()
         super().step()
+        self._record_step()
 
     # ---- messages ---------------------------------------------------------------------
     def show_card(self, title, subtitle="", lines=()):
@@ -892,6 +1316,8 @@ class App(core.Viewer):
 
     def handle(self, msg):
         if msg.get("token") not in (None, self.load_token):
+            if msg.get("live"):
+                msg["live"].close()
             return  # superseded by a newer file
         cmd = msg.get("cmd")
         if cmd == "export":
@@ -911,6 +1337,17 @@ class App(core.Viewer):
         elif cmd == "note":
             self.copying = False
             self.show_note(msg["text"])
+        elif cmd == "dl_note":
+            if msg["dl"] == self.dl_token:
+                self.show_note(msg["text"], msg.get("secs", 0))
+        elif cmd == "dl_done":
+            if msg["dl"] == self.dl_token:
+                self.show_note("", 0.1)
+                self.open(msg["path"])
+        elif cmd == "dl_live":  # the link turned out to be a live stream
+            if msg["dl"] == self.dl_token:
+                self.show_note("", 0.1)
+                self.open_live(msg["url"])
         elif cmd == "status":
             self.status = msg["text"]
             self._title()
@@ -949,7 +1386,12 @@ class App(core.Viewer):
                                "software for your 3D monitor and make sure the Simulated Reality "
                                "Service is running." % e)
         self.sr.set_input(self.fbo, self.tex)
-        if initial_path:
+        if initial_path and live.is_source(initial_path):  # camera:Name, or a stream link
+            self.open_live(initial_path)
+        elif initial_path and download.is_url(initial_path):
+            self.show_help()
+            self.open_url(initial_path)
+        elif initial_path:
             self.open(initial_path)
             if slideshow:
                 self.set_slideshow(True)
@@ -967,15 +1409,30 @@ class App(core.Viewer):
                 self.step()
         finally:
             self.save_state()
+            if self.recorder or getattr(self, "rec_done", None):  # finish the file properly
+                r = self.recorder or self.rec_done
+                self.stop_record()
+                r.thread.join(15.0)
             if self.export:  # stop it and let it delete its half-written file
                 self.export.cancel.set()
                 self.export_thread.join(5.0)
             if self.video:
                 self.video.close()
+            if self.panels:
+                self.panels.close()
+            # Settings are saved and recordings finished. Releasing the 3D runtime has been seen
+            # to hang inside the LeiaSR SDK; don't leave a process without a window behind.
+            threading.Thread(target=_exit_watchdog, args=(8.0,), daemon=True).start()
             self.sr.stop()
             core.opengl32.wglMakeCurrent(None, None)
             core.opengl32.wglDeleteContext(self.hglrc)
             user32.DestroyWindow(self.hwnd)
+
+
+def _exit_watchdog(secs):
+    time.sleep(secs)
+    print("[LeiaSR] the 3D runtime did not shut down within %d s; ending the process" % secs, flush=True)
+    os._exit(0)
 
 
 def convert_cli(a):
@@ -1022,7 +1479,8 @@ def _shared_estimator():
 
 def main():
     ap = argparse.ArgumentParser(prog=APP_NAME)
-    ap.add_argument("file", nargs="*", help="picture, video or folder to open (or to convert)")
+    ap.add_argument("file", nargs="*",
+                    help="picture, video, folder, play list, link or camera:Name to open (or files to convert)")
     ap.add_argument("--monitor", type=int, default=-1, help="display index (-1 = primary)")
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--windowed", action="store_true")
@@ -1052,7 +1510,8 @@ def main():
         return
     path = None
     if a.file:
-        path = a.file[0] if media.kind(a.file[0]) else first_in_folders(a.file[:1])
+        path = (a.file[0] if media.kind(a.file[0]) or panels.is_playlist(a.file[0]) or live.is_source(a.file[0])
+                or download.is_url(a.file[0]) else first_in_folders(a.file[:1]))
     fullscreen = a.fullscreen or (not a.windowed and settings.get("fullscreen", False))
     try:
         App(a.monitor, fullscreen, settings).run(path, a.slideshow)
