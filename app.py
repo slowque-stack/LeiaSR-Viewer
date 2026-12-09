@@ -48,6 +48,25 @@ if FROZEN or sys.stdout is None:  # windowed exe: no console, keep a log instead
     sys.stdout = sys.stderr = open(LOG, "w", encoding="utf-8", buffering=1)
 
 import numpy as np  # noqa: E402
+import scene  # noqa: E402  (no OpenGL until a scene is drawn)
+
+
+def _pick_gpu():
+    """SHARP scenes need a fast GPU to draw about a million splats per eye. On a PC whose 3D monitor
+    hangs off the integrated GPU (Intel) while an NVIDIA card does the heavy work, OpenGL would run on
+    the integrated one; this asks NVIDIA's driver for its GPU instead, and Windows shows the frames on
+    the monitor. "opengl_gpu" in settings.json: "auto" (when SHARP is set up), "nvidia" or "default"."""
+    try:
+        with open(SETTINGS, encoding="utf-8") as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        s = {}
+    choice = s.get("opengl_gpu", "auto")
+    if choice == "nvidia" or (choice == "auto" and scene.find_config(s)):
+        os.environ.setdefault("SHIM_MCCOMPAT", "0x800000001")  # NVIDIA Optimus: prefer the NVIDIA GPU
+
+
+_pick_gpu()
 
 # Load ONNX Runtime before the LeiaSR runtime. LeiaSR's folder ships an old (14.16) MSVC
 # runtime; once that msvcp140.dll is in the process, onnxruntime fails to initialise.
@@ -137,6 +156,7 @@ HELP_LINES = [
     ("3D strength (depth)", "\u2191 / \u2193  (Shift \u00d710)"),
     ("Depth focus", "PgUp / PgDn"),
     ("AI depth model", "D  (Small / Large, Large is downloaded once)"),
+    ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
@@ -200,6 +220,11 @@ TOOLBAR_TIPS = {
     "c+": ("Convergence: bring forward", "Shift the two views so the whole picture comes out towards you. "
            "Hold to keep stepping.", "→   (Shift: ×5)"),
     "c0": ("Reset convergence", "Put convergence back to 0.", "0"),
+    "scene": ("3D scene (Apple SHARP)", "For 2D photos: Apple SHARP turns the photo into a real 3D scene, "
+              "and each eye sees it from where it is. Move your head to look around the objects a little; "
+              "the sides the photo doesn't show can't be seen. Needs SHARP set up (Stereo3D Studio's is found "
+              "on its own) and an NVIDIA GPU. The first look at a photo takes a few seconds; it is kept for "
+              "next time.", "G,  K look-around on / off"),
     "model": ("AI depth model", "The model that makes depth for 2D photos and videos. Small is fast and "
               "comes with the app. Large gives finer, more detailed depth but is several times slower, "
               "and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for "
@@ -227,6 +252,7 @@ TOOLBAR_WHY_OFF = {
     "d+": "Only for views made from depth; stereo files keep their own views.",
     "f-": "Only for views made from depth; stereo files keep their own views.",
     "f+": "Only for views made from depth; stereo files keep their own views.",
+    "scene": "Apple SHARP was not found.",
     "c-": "Open a file first.", "c+": "Open a file first.", "c0": "Convergence is already 0.",
     "save": "Open a file first. For a camera or stream, use Record.", "copy": "Open a file first.",
     "record": "Open a picture, video, camera or stream first.",
@@ -323,7 +349,7 @@ def save_settings(s):
 
 # ---- the app ----------------------------------------------------------------------------
 class App(core.Viewer):
-    KEEP = ("fit", "convergence", "swap", "depth_strength", "depth_focus")
+    KEEP = ("fit", "convergence", "swap", "depth_strength", "depth_focus", "lookaround")
 
     def __init__(self, monitor, fullscreen, settings):
         super().__init__(monitor, fullscreen)
@@ -375,6 +401,10 @@ class App(core.Viewer):
         self.rec_s = -1
         self.rec_targets = [u for u in settings.get("record_targets", []) if isinstance(u, str)][:10]
         self.panels = None
+        self.sharp_cfg = scene.find_config(settings)  # Apple SHARP (G): 2D photos become 3D scenes
+        self.sharp = None  # its worker, started on first use
+        self.scene_on = bool(settings.get("sharp_scene", False)) and self.sharp_cfg is not None
+        self.scene_scale = float(settings.get("scene_scale", 0.5))
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -447,6 +477,25 @@ class App(core.Viewer):
                 msg["error"] = "download of the %s depth model failed: %s" % (name, e)
             self.inbox.put(msg)
         threading.Thread(target=work, daemon=True).start()
+
+    # ---- Apple SHARP 3D scenes (G) -----------------------------------------------------
+    def toggle_scene(self):
+        if self.sharp_cfg is None:
+            message_box(scene.MISSING_TEXT, error=False)
+            return
+        self.scene_on = not self.scene_on
+        self.settings["sharp_scene"] = self.scene_on
+        self.show_note("3D scene (Apple SHARP) %s" % ("on, for 2D photos" if self.scene_on else "off: AI depth"))
+        if self.toolbar:
+            self.toolbar.refresh()
+        if (self.path or self.live) and not self.card_args:
+            self.reload()
+
+    def sharp_service(self):
+        with self.est_lock:
+            if self.sharp is None:
+                self.sharp = scene.SharpService(self.sharp_cfg, os.path.join(DATA_DIR, "scenes"))
+            return self.sharp
 
     # ---- window extras ----------------------------------------------------------------
     def create_window(self):
@@ -537,7 +586,9 @@ class App(core.Viewer):
              B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: has_view() and self.opts["convergence"] != 0),
              B("model", "\uE81E", lambda: "%s %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]) if self.model_dl
                else "AI " + self.model_name(), self.toggle_depth_model,
-               toggled=lambda: self.model_key != depth_models.DEFAULT)],
+               toggled=lambda: self.model_key != depth_models.DEFAULT),
+             B("scene", "\uE890", "3D scene", lambda: key(ord("G")), lambda: self.sharp_cfg is not None,
+               toggled=lambda: self.scene_on)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
                lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
@@ -664,6 +715,13 @@ class App(core.Viewer):
             self.set_on_top(not self.on_top)
         elif vk == ord("D"):
             self.toggle_depth_model()
+        elif vk == ord("G"):
+            self.toggle_scene()
+        elif vk == ord("K"):
+            self.opts["lookaround"] = not self.opts["lookaround"]
+            self.show_note("look-around %s" % ("on: move your head to look around" if self.opts["lookaround"]
+                                               else "off: the scene stays put"))
+            self.dirty = True
         elif vk == ord("H"):
             self.format_choice = FORMATS[(FORMATS.index(self.format_choice) + 1) % len(FORMATS)]
             self.settings["format"] = self.format_choice
@@ -853,6 +911,14 @@ class App(core.Viewer):
             print("[LeiaSR] AI depth (%s) for %s in %.0f ms on %s" % (self.model_name(), os.path.basename(path),
                   (time.perf_counter() - t) * 1000, self.estimator.device), flush=True)
             msg["device"] = self.estimator.device
+            if self.scene_on:  # the depth views stay as they are for saving, copying and recording
+                try:
+                    svc = self.sharp_service()
+                    msg["scene"] = svc.scene(path, lambda text: self._status(token, text))
+                    msg["scene_device"] = svc.device
+                except Exception as e:
+                    traceback.print_exc()
+                    self._post(token, {"cmd": "note", "text": "Apple SHARP failed, showing AI depth: %s" % e})
         return msg
 
     def _build_live(self, token, source, choice, half_choice):
@@ -1498,6 +1564,9 @@ class App(core.Viewer):
             self.resolved = msg.pop("resolved", ("", False))
             self.card_args = None
             self.status = ("AI depth (%s) on %s" % (self.model_name(), msg["device"])) if msg.get("device") else ""
+            if msg.get("scene") is not None:
+                self.status = "3D scene (Apple SHARP%s), %s splats" % (
+                    ", " + msg["scene_device"] if msg.get("scene_device") else "", format(len(msg["scene"]), ","))
             super().handle(msg)
         else:
             super().handle(msg)
@@ -1560,6 +1629,8 @@ class App(core.Viewer):
                 self.video.close()
             if self.panels:
                 self.panels.close()
+            if self.sharp:
+                self.sharp.close()
             # Settings are saved and recordings finished. Releasing the 3D runtime has been seen
             # to hang inside the LeiaSR SDK; don't leave a process without a window behind.
             threading.Thread(target=_exit_watchdog, args=(8.0,), daemon=True).start()

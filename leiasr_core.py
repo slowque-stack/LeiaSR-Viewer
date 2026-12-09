@@ -195,6 +195,15 @@ SR_BIN_CANDIDATES = [
 SR_NETWORK_CLIENT = 2
 
 
+class SR_point3d(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("z", ctypes.c_double)]
+
+
+class SR_eyePair(ctypes.Structure):  # as the runtime fills it: two 8-byte fields, then the eyes in mm
+    _fields_ = [("frameTime", ctypes.c_uint64), ("_reserved", ctypes.c_uint64),
+                ("left", SR_point3d), ("right", SR_point3d), ("_spare", ctypes.c_double * 8)]
+
+
 class LeiaSR:
     def __init__(self):
         self.bin = next((p for p in SR_BIN_CANDIDATES
@@ -220,6 +229,17 @@ class LeiaSR:
         self._weaver_dtor = bind(gl, "??1PredictingGLWeaver@SR@@QEAA@XZ", None, vp)
         self._set_input = bind(gl, "?setInputFrameBuffer@GLWeaverBase@SR@@QEAAXII@Z", None, vp, u32, u32)
         self._weave = bind(gl, "?weave@GLWeaverBase@SR@@QEAAXII@Z", None, vp, u32, u32)
+        try:  # eye positions, for views drawn from where the eyes are (SHARP scenes)
+            ft = ctypes.CDLL(os.path.join(self.bin, "SimulatedRealityFaceTrackers.dll"))
+            self._tracker_create = bind(ft, "?create@PredictingEyeTracker@SR@@SAPEAV12@AEAVSRContext@2@@Z", vp, vp)
+            self._tracker_start = bind(ft, "?start@PredictingEyeTracker@SR@@UEAAXXZ", None, vp)
+            self._tracker_predict = bind(ft, "?predict@PredictingEyeTracker@SR@@QEAAX_KAEAUSR_eyePair@@@Z",
+                                         None, vp, ctypes.c_uint64, vp)
+        except (OSError, AttributeError) as e:
+            print("[LeiaSR] eye positions unavailable: %s" % e, flush=True)
+            self._tracker_create = None
+        self.tracker = None
+        self._eyes = SR_eyePair()
         self.ctx = None
         self.weaver = None
 
@@ -234,7 +254,25 @@ class LeiaSR:
         self._weaver_mem = ctypes.create_string_buffer(1 << 16)
         self.weaver = ctypes.addressof(self._weaver_mem)
         self._weaver_ctor(self.weaver, self.ctx, tex_w, tex_h, hwnd)
+        if self._tracker_create:  # made before the context is initialised, like the weaver
+            try:
+                self.tracker = self._tracker_create(self.ctx)
+            except OSError as e:
+                print("[LeiaSR] eye tracker unavailable: %s" % e, flush=True)
         self._ctx_init(self.ctx)
+        if self.tracker:
+            self._tracker_start(self.tracker)
+
+    def eyes(self):
+        """((left x, y, z), (right x, y, z)) in mm from the screen's centre (x right, y up, z towards
+        you), or None while no face is seen (the runtime then puts both eyes at one default spot)."""
+        if not self.tracker:
+            return None
+        e = self._eyes
+        self._tracker_predict(self.tracker, 0, ctypes.byref(e))
+        if abs(e.left.x - e.right.x) < 1.0 and abs(e.left.y - e.right.y) < 1.0:
+            return None
+        return (e.left.x, e.left.y, e.left.z), (e.right.x, e.right.y, e.right.z)
 
     def set_input(self, fbo, tex):
         self._set_input(self.weaver, fbo, tex)
@@ -678,7 +716,10 @@ class Viewer:
         self.playing = True
         self.last_step = time.perf_counter()
         self.opts = dict(fit="contain", par=(1.0, 1.0), convergence=0, swap=False,
-                         depth_strength=3.0, depth_focus=0.5)
+                         depth_strength=3.0, depth_focus=0.5, lookaround=True)
+        self.scene = None       # a SHARP scene (scene.Scene) drawn instead of the depth views
+        self.scene_eyes = None  # the eye positions it was last drawn for
+        self.scene_scale = 0.5  # eye views drawn at this fraction of the panel size, then scaled up
         self.node_opts = {}     # opts as the node last sent them; the difference is what the viewer keys changed
         self.node_id = None     # the ComfyUI node whose content is shown, so its widgets can follow the keys
         self.dirty = True       # recomposite the SBS texture
@@ -894,6 +935,7 @@ class Viewer:
         self.prog = compile_program(VERT, FRAG)
         self.loc = {n: GL.glGetUniformLocation(self.prog, n)
                     for n in ("img", "dep", "rect", "mode", "sgn", "k", "focus")}
+        self.scene_r = None  # the splat renderer and its framebuffer, made on first use
 
     def upload_frame(self):
         a, b = self.frames[self.frame_i % len(self.frames)]
@@ -923,7 +965,69 @@ class Viewer:
             nw, nh = ew * s, eh * s
         return ((cw - nw) / 2 + dx) / cw, (ch - nh) / 2 / ch, nw / cw, nh / ch
 
+    def composite_scene(self):
+        import scene as sc
+        if self.scene_r is None:
+            self.scene_r = sc.SceneRenderer()
+            self.scene_fb = (None, 0, 0)
+        w = max(16, int(self.eye_w * self.scene_scale))
+        h = max(16, int(self.eye_h * self.scene_scale))
+        fbo, fw, fh = self.scene_fb
+        if (fw, fh) != (w, h):
+            if fbo:
+                GL.glDeleteFramebuffers(1, [fbo[0]])
+                GL.glDeleteTextures([fbo[1]])
+            tex = new_texture(False)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, w * 2, h, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, None)
+            fb = GL.glGenFramebuffers(1)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fb)
+            GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, tex, 0)
+            fbo = (fb, tex)
+            self.scene_fb = (fbo, w, h)
+        first = not self.scene.uploaded
+        t = time.perf_counter()
+        self.scene_r.upload(self.scene)
+        for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE):
+            GL.glDisable(cap)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo[0])
+        GL.glClearColor(0, 0, 0, 1)
+        cw, ch = self.client_size()
+        o = dict(self.opts)
+        self.scene_r.draw(self.scene, sc.eye_positions(self.scene, self.scene_eyes, o), w, h, o, cw / ch)
+        GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, fbo[0])
+        GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, self.fbo)
+        GL.glBlitFramebuffer(0, 0, w * 2, h, 0, 0, self.tex_w, self.tex_h, GL.GL_COLOR_BUFFER_BIT, GL.GL_LINEAR)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        if first:
+            GL.glFinish()
+            print("[LeiaSR] scene of %d splats on %s: first frame %.0f ms (%dx%d per eye)"
+                  % (len(self.scene), GL.glGetString(GL.GL_RENDERER).decode(errors="replace"),
+                     (time.perf_counter() - t) * 1000, w, h), flush=True)
+
+    def set_scene(self, new):
+        if self.scene is not None and self.scene is not new and self.scene_r is not None:
+            self.scene_r.release(self.scene)
+        self.scene = new
+        self.scene_eyes = None
+
+    def track_scene(self):
+        """Redraw the scene when the eyes moved: about 0.3 mm is below what anyone can see."""
+        e = self.sr.eyes() if getattr(self, "sr", None) else None
+        if e is None:
+            if self.scene_eyes is not None:
+                self.scene_eyes = None
+                self.dirty = True
+            return
+        e = np.asarray(e)
+        old = self.scene_eyes
+        if old is None or np.abs(e - old).max() > 0.3:
+            self.scene_eyes = e
+            self.dirty = True
+
     def composite(self):
+        if self.scene is not None and self.mode == "depth":
+            self.composite_scene()
+            return
         o = self.opts
         cw, ch = self.client_size()
         a, b = self.frames[self.frame_i % len(self.frames)]
@@ -989,6 +1093,7 @@ class Viewer:
                                for img, d in msg["frames"]]
             else:
                 self.frames = [(to_rgb8(l), to_rgb8(r)) for l, r in msg["frames"]]
+            self.set_scene(msg.get("scene"))
             self.frame_i = 0
             self.fps = float(msg.get("fps", 0) or 0)
             for k in self.opts:
@@ -1054,6 +1159,8 @@ class Viewer:
                     self.title_s = shown
                     self._title()
         self.last_tick = now
+        if self.scene is not None:
+            self.track_scene()
         if self.fps > 0 and self.playing and len(self.frames) > 1:
             now = time.perf_counter()
             if now - self.last_step >= 1.0 / self.fps:

@@ -15,4 +15,6 @@ The portable build bundles these components. Each one keeps its own license.
 | Python | PSF License | Runtime, bundled by PyInstaller |
 | Tcl/Tk (tkinter) | Tcl/Tk License (BSD-style) | The batch convert window |
 
+Apple SHARP is not bundled either. When you turn on 3D scenes (`G`), the app runs `sharp_worker.py` in a Python you provide (or Stereo3D Studio's), and that loads Apple's SHARP code and model (`sharp_2572gikvuh.pt`) from where they are installed. Apple licenses the SHARP code under its own terms and the model for research use only; see the license files that come with them.
+
 Rendering in 3D uses the LeiaSR platform runtime that your 3D monitor's software installs. That runtime is not bundled: the app loads it from `C:\Program Files\LeiaSR\Platform\bin`, or from the folder in `LEIASR_BIN`.

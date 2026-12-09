@@ -70,6 +70,8 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `↑` / `↓` | 3D strength for depth-based views (`Shift` ×10) |
 | `PgUp` / `PgDn` | Depth focus: which depth sits on the screen plane |
 | `D` | AI depth model: Small ↔ Large (Large is downloaded once, see below). Kept for next time |
+| `G` | 3D scene with Apple SHARP for 2D photos: on / off (see below). Kept for next time |
+| `K` | Head-tracked look-around in a SHARP scene: on / off |
 | `F` | Fit: contain / cover / stretch |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
 | `F1` | Help |
@@ -78,6 +80,18 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
 **AI depth model.** Press `D`, or **AI Small** on the toolbar, to switch between the two Depth Anything V2 models. **Small** (99 MB) comes with the app and is fast enough for live video. **Large** gives finer, more detailed depth, especially on edges and small objects, but is several times slower, so 2D videos may not play smoothly. Large is not in the zip. When you pick it, the app first looks for `depth_anything_v2_large.onnx` in its `models` folder (next to `LeiaSR Viewer.exe`) and uses it if it is there. Otherwise it asks, then downloads it (about 1.3 GB, from Hugging Face) into that `models` folder. The toolbar button shows the progress; press it again to stop, and the download resumes next time. The Large model is licensed CC BY-NC 4.0, for non-commercial use only. The batch converter and `--convert` use the model you picked in the viewer (or `--model small|large`).
+
+**3D scene (Apple SHARP).** Press `G`, or **3D scene** on the toolbar, and 2D photos become a real 3D scene instead of a picture with a depth map. [Apple SHARP](https://github.com/apple/ml-sharp) turns the photo into about a million 3D Gaussian splats, and the viewer draws each eye's view from where the monitor's eye tracker sees that eye. The screen becomes a window into the scene: move your head and you look around the objects in it, and edges don't stretch the way they do with a depth map. SHARP only knows what the photo shows, so this works for head-sized moves; lean far to one side and the hidden sides of things show as holes and smears. `K` turns the look-around off: the scene stays put, and the two eyes still see it in 3D. `↑` / `↓` set the 3D strength and `PgUp` / `PgDn` which depth sits on the screen plane, as for depth maps; convergence doesn't apply.
+
+SHARP is not bundled. It needs PyTorch with an NVIDIA GPU (CUDA), Apple's SHARP code and the model file `sharp_2572gikvuh.pt` (2.8 GB). If Stereo3D Studio is installed (in `C:\Apps\Stereo3DStudio`, `Program Files` or `%LOCALAPPDATA%\Programs`), the viewer uses its Python, SHARP code and model. Otherwise, add this to `settings.json` (`code` can be left empty when SHARP is pip-installed in that Python):
+
+```json
+"sharp": {"python": "C:\\path\\to\\python.exe",
+          "code": "C:\\folder\\that\\holds\\the\\sharp\\package",
+          "checkpoint": "C:\\path\\to\\sharp_2572gikvuh.pt"}
+```
+
+The viewer runs SHARP in that Python as a helper process, so the model loads once per session (about 12 s). Each photo then takes about 2 s on an RTX 3090 the first time. Its scene is kept in `%APPDATA%\LeiaSR Viewer\scenes` (the last 30), so it opens at once next time. Drawing a million splats twice per frame needs a fast GPU: when SHARP is set up and the 3D monitor is connected to the integrated (Intel) GPU of a PC that also has an NVIDIA card, the viewer asks NVIDIA's driver to run its OpenGL on the NVIDIA card. `"opengl_gpu": "default"` in `settings.json` turns that off, and `"nvidia"` always does it. Eye views are drawn at half the panel size and scaled up; `"scene_scale": 1.0` is sharper but slower. Saving, copying and recording still use the AI depth views. Apple licenses the SHARP model for research use only.
 
 **History** (`Ctrl+H`, or **History** on the toolbar) lists the files you opened lately, newest first, with the current one ticked. Opening, dropping or pasting a file adds it. Moving through a folder with Next / Previous or a slideshow updates that entry instead of adding every file, so the list shows where you left each folder. **Clear history** at the end of the list empties it.
 
