@@ -4,7 +4,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
-- **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 Small on the GPU, through DirectML. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
+- **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
@@ -28,7 +28,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 ## Download
 
-**[Download LeiaSR-Viewer-portable.zip](https://github.com/slowque-stack/LeiaSR-Viewer/releases/latest/download/LeiaSR-Viewer-portable.zip)** (about 225 MB, includes the depth model). Release notes and older versions are on the [Releases page](https://github.com/slowque-stack/LeiaSR-Viewer/releases).
+**[Download LeiaSR-Viewer-portable.zip](https://github.com/slowque-stack/LeiaSR-Viewer/releases/latest/download/LeiaSR-Viewer-portable.zip)** (about 225 MB, includes the Small depth model; the Large one is downloaded when you pick it). Release notes and older versions are on the [Releases page](https://github.com/slowque-stack/LeiaSR-Viewer/releases).
 
 ## Requirements
 
@@ -69,12 +69,15 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `←` / `→` | Convergence (`Shift` ×5), `0` resets it |
 | `↑` / `↓` | 3D strength for depth-based views (`Shift` ×10) |
 | `PgUp` / `PgDn` | Depth focus: which depth sits on the screen plane |
+| `D` | AI depth model: Small ↔ Large (Large is downloaded once, see below). Kept for next time |
 | `F` | Fit: contain / cover / stretch |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
 | `F1` | Help |
 | `Esc` | Quit (ends a slideshow first) |
 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
+
+**AI depth model.** Press `D`, or **AI Small** on the toolbar, to switch between the two Depth Anything V2 models. **Small** (99 MB) comes with the app and is fast enough for live video. **Large** gives finer, more detailed depth, especially on edges and small objects, but is several times slower, so 2D videos may not play smoothly. Large is not in the zip. When you pick it, the app first looks for `depth_anything_v2_large.onnx` in its `models` folder (next to `LeiaSR Viewer.exe`) and uses it if it is there. Otherwise it asks, then downloads it (about 1.3 GB, from Hugging Face) into that `models` folder. The toolbar button shows the progress; press it again to stop, and the download resumes next time. The Large model is licensed CC BY-NC 4.0, for non-commercial use only. The batch converter and `--convert` use the model you picked in the viewer (or `--model small|large`).
 
 **History** (`Ctrl+H`, or **History** on the toolbar) lists the files you opened lately, newest first, with the current one ticked. Opening, dropping or pasting a file adds it. Moving through a folder with Next / Previous or a slideshow updates that entry instead of adding every file, so the list shows where you left each folder. **Clear history** at the end of the list empties it.
 
@@ -176,7 +179,7 @@ How each conversion works:
 
 Converting a 2D or image | depth video makes new eye views for every frame on the CPU, about 2 frames a second at 1080p. Stereo videos that only change layout convert much faster. A 2D export is slower while a 2D video is also playing in the viewer, because both use the depth model.
 
-Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
+Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
 
 ## Build
 
@@ -184,7 +187,7 @@ Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folde
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-This creates `.venv` (Python 3.12), downloads the depth model (about 99 MB), and builds `dist\LeiaSR Viewer\` plus `dist\LeiaSR-Viewer-portable.zip` with PyInstaller.
+This creates `.venv` (Python 3.12), downloads the Small depth model (about 99 MB; the Large one is left out of the zip even if it is in `models\`), and builds `dist\LeiaSR Viewer\` plus `dist\LeiaSR-Viewer-portable.zip` with PyInstaller.
 
 To run from source: `.venv\Scripts\python app.py [file]`.
 

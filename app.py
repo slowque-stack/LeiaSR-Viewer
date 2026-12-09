@@ -4,7 +4,7 @@ on a LeiaSR lenticular monitor such as the Samsung Odyssey 3D (G90XF).
 
 Stereo files (side-by-side, top-bottom, MPO, L/R pairs) are shown as they are; 2D+depth
 files use their depth map; ordinary 2D photos and videos get an AI depth map
-(Depth Anything V2 Small on the GPU).
+(Depth Anything V2 Small, or Large as a one-time download, on the GPU).
 """
 
 import argparse
@@ -67,6 +67,7 @@ import panels  # noqa: E402
 import live  # noqa: E402
 import record  # noqa: E402
 import weblink  # noqa: E402
+import depth_models  # noqa: E402
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -135,6 +136,7 @@ HELP_LINES = [
     ("Convergence", "\u2190 / \u2192  (Shift \u00d75),  0 resets"),
     ("3D strength (depth)", "\u2191 / \u2193  (Shift \u00d710)"),
     ("Depth focus", "PgUp / PgDn"),
+    ("AI depth model", "D  (Small / Large, Large is downloaded once)"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
@@ -198,6 +200,10 @@ TOOLBAR_TIPS = {
     "c+": ("Convergence: bring forward", "Shift the two views so the whole picture comes out towards you. "
            "Hold to keep stepping.", "→   (Shift: ×5)"),
     "c0": ("Reset convergence", "Put convergence back to 0.", "0"),
+    "model": ("AI depth model", "The model that makes depth for 2D photos and videos. Small is fast and "
+              "comes with the app. Large gives finer, more detailed depth but is several times slower, "
+              "and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for "
+              "non-commercial use only (CC BY-NC 4.0). Kept for next time.", "D"),
     "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
              "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
     "batch": ("Batch convert", "Convert many files or whole folders to another 3D format, in a separate "
@@ -336,6 +342,10 @@ class App(core.Viewer):
         self.load_token = 0
         self.estimator = None
         self.est_lock = threading.Lock()
+        self.model_key = settings.get("depth_model", depth_models.DEFAULT)
+        if self.model_key not in depth_models.MODELS or not depth_models.available(self.model_key):
+            self.model_key = depth_models.DEFAULT  # e.g. Large was picked but its file is gone
+        self.model_dl = None  # the model being downloaded: [key, cancelled, percent done]
         self.help_shown = False
         self.theme = "dark"
         self.card_args = None  # the card on screen, redrawn on theme or size changes
@@ -371,8 +381,72 @@ class App(core.Viewer):
         with self.est_lock:
             if self.estimator is None:
                 import depth
-                self.estimator = depth.DepthEstimator(resource("models", "depth_anything_v2_small.onnx"))
+                self.estimator = depth.DepthEstimator(model_path(self.model_key))
             return self.estimator
+
+    def model_name(self):
+        return depth_models.MODELS[self.model_key]["name"]
+
+    def toggle_depth_model(self):
+        keys = depth_models.KEYS
+        self.set_depth_model(keys[(keys.index(self.model_key) + 1) % len(keys)])
+
+    def set_depth_model(self, key):
+        """Use another depth model; one that isn't on disk yet is downloaded first, if you agree."""
+        if self.model_dl:
+            if user32.MessageBoxW(self.hwnd, "The %s depth model is still downloading. Stop the download?\n\n"
+                                  "It resumes where it stopped when you pick the model again."
+                                  % depth_models.MODELS[self.model_dl[0]]["name"], APP_NAME, 0x24) == 6:
+                self.model_dl[1] = True
+            return
+        if key == self.model_key:
+            return
+        m = depth_models.MODELS[key]
+        if not depth_models.available(key):  # checked again now: it may have been put there meanwhile
+            text = ("The %s AI depth model (%s) is not in the models folder yet. It is a one-time download "
+                    "of about %s from Hugging Face.\n\nIt makes finer, more detailed depth for 2D photos and "
+                    "videos, but is several times slower than Small, so videos may not play smoothly.\n\n"
+                    "License: %s.\n\nIt is saved in:\n%s\n\nDownload it now?"
+                    % (m["name"], m["file"], depth_models.size_text(key), m["license"], depth_models.FOLDER))
+            if user32.MessageBoxW(self.hwnd, text, APP_NAME, 0x24) != 6:  # MB_YESNO | MB_ICONQUESTION
+                return
+            self._download_model(key)
+            return
+        with self.est_lock:
+            self.model_key = key
+            self.estimator = None  # a new one is made on next use; the old one goes with its last user
+        self.settings["depth_model"] = key
+        self.show_note("AI depth: %s model" % m["name"])
+        if self.mode == "depth" and (self.path or self.live) and not self.card_args:
+            self.reload()
+
+    def _download_model(self, key):
+        name = depth_models.MODELS[key]["name"]
+        state = self.model_dl = [key, False, 0]
+        self.show_note("downloading the %s depth model\u2026" % name, 0)
+        if self.toolbar:
+            self.toolbar.refresh()
+
+        last = [-1]
+
+        def progress(done, total):
+            if done * 100 // total == last[0]:
+                return  # one update per percent is plenty
+            last[0] = done * 100 // total
+            self.inbox.put({"cmd": "model_note", "pct": done * 100 // total, "text": "downloading the %s depth model %d%% (%d of %d MB)"
+                            % (name, done * 100 // total, done // 1000000, total // 1000000)})
+
+        def work():
+            msg = {"cmd": "model_done", "key": key}
+            try:
+                depth_models.download(key, progress, lambda: state[1])
+            except depth_models.Cancelled:
+                msg["error"] = "download of the %s depth model stopped" % name
+            except Exception as e:
+                traceback.print_exc()
+                msg["error"] = "download of the %s depth model failed: %s" % (name, e)
+            self.inbox.put(msg)
+        threading.Thread(target=work, daemon=True).start()
 
     # ---- window extras ----------------------------------------------------------------
     def create_window(self):
@@ -460,7 +534,10 @@ class App(core.Viewer):
              B("f+", "\uE70E", "Focus +", lambda: key(core.VK_PRIOR), is_depth, repeat=True),
              B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), has_view, repeat=True),
              B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), has_view, repeat=True),
-             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: has_view() and self.opts["convergence"] != 0)],
+             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: has_view() and self.opts["convergence"] != 0),
+             B("model", "\uE81E", lambda: "%s %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]) if self.model_dl
+               else "AI " + self.model_name(), self.toggle_depth_model,
+               toggled=lambda: self.model_key != depth_models.DEFAULT)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
                lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
@@ -585,6 +662,8 @@ class App(core.Viewer):
             self.history_menu(self._history_anchor())
         elif vk == ord("A"):
             self.set_on_top(not self.on_top)
+        elif vk == ord("D"):
+            self.toggle_depth_model()
         elif vk == ord("H"):
             self.format_choice = FORMATS[(FORMATS.index(self.format_choice) + 1) % len(FORMATS)]
             self.settings["format"] = self.format_choice
@@ -771,8 +850,9 @@ class App(core.Viewer):
         msg = dict(base, **convert.load_still(path, choice, half_choice, self.depth_estimator,
                                               lambda text: self._status(token, text)))
         if msg["resolved"][0] == "2d":
-            print("[LeiaSR] AI depth for %s in %.0f ms on %s" % (os.path.basename(path),
+            print("[LeiaSR] AI depth (%s) for %s in %.0f ms on %s" % (self.model_name(), os.path.basename(path),
                   (time.perf_counter() - t) * 1000, self.estimator.device), flush=True)
+            msg["device"] = self.estimator.device
         return msg
 
     def _build_live(self, token, source, choice, half_choice):
@@ -1387,6 +1467,17 @@ class App(core.Viewer):
                     self.add_to_playlist([msg["path"]])
                 else:
                     self.open(msg["path"])
+        elif cmd == "model_note":
+            if self.model_dl:
+                self.model_dl[2] = msg["pct"]
+                self.show_note(msg["text"], 0)
+        elif cmd == "model_done":
+            self.model_dl = None
+            if msg.get("error"):
+                self.show_note(msg["error"], 12)
+                self.toolbar.refresh()
+            else:
+                self.set_depth_model(msg["key"])
         elif cmd == "web":
             self.open_web(msg)
         elif cmd == "dl_live":  # the link turned out to be a live stream
@@ -1406,7 +1497,7 @@ class App(core.Viewer):
             self.slide_ready, self.slide_elapsed = True, 0.0
             self.resolved = msg.pop("resolved", ("", False))
             self.card_args = None
-            self.status = ("AI depth on " + msg["device"]) if msg.get("device") else ""
+            self.status = ("AI depth (%s) on %s" % (self.model_name(), msg["device"])) if msg.get("device") else ""
             super().handle(msg)
         else:
             super().handle(msg)
@@ -1493,7 +1584,11 @@ def convert_cli(a):
     opts = convert.default_opts(depth_strength=a.strength, depth_focus=a.focus, swap=a.swap,
                                 layout=a.layout, half={"half": True, "full": False}.get(a.half),
                                 quality=a.quality)
-    conv = convert.Converter(_shared_estimator())
+    model = a.model or load_settings().get("depth_model", depth_models.DEFAULT)
+    if model not in depth_models.MODELS or not depth_models.available(model):
+        print("The %s depth model is not downloaded; using Small" % model, flush=True)
+        model = depth_models.DEFAULT
+    conv = convert.Converter(_shared_estimator(model))
     failed = 0
     for i, f in enumerate(files, 1):
         if media.kind(f) == "video" and a.convert not in convert.VIDEO_FORMATS:
@@ -1514,14 +1609,20 @@ def convert_cli(a):
     return 1 if failed else 0
 
 
-def _shared_estimator():
+def model_path(key):
+    """The depth model's file; the bundled Small one when the chosen one isn't on disk."""
+    return depth_models.find(key) or depth_models.find(depth_models.DEFAULT) or resource(
+        "models", depth_models.MODELS[depth_models.DEFAULT]["file"])
+
+
+def _shared_estimator(key=depth_models.DEFAULT):
     lock, box = threading.Lock(), []
 
     def get():
         with lock:
             if not box:
                 import depth
-                box.append(depth.DepthEstimator(resource("models", "depth_anything_v2_small.onnx")))
+                box.append(depth.DepthEstimator(model_path(key)))
             return box[0]
     return get
 
@@ -1549,6 +1650,8 @@ def main():
     cv.add_argument("--strength", type=float, default=3.0, help="3D strength for depth-based views")
     cv.add_argument("--focus", type=float, default=0.5, help="depth that sits on the screen plane")
     cv.add_argument("--swap", action="store_true", help="swap the eyes")
+    cv.add_argument("--model", choices=depth_models.KEYS,
+                    help="AI depth model (default: the one picked in the viewer; Large must be downloaded there)")
     cv.add_argument("--quality", type=int, default=95, help="JPEG/WebP quality")
     cv.add_argument("--recursive", action="store_true", help="include subfolders")
     cv.add_argument("--overwrite", action="store_true", help="replace existing output files")
@@ -1583,7 +1686,7 @@ def main():
         sys.exit(convert_cli(a))
     if a.batch:
         import batch_ui
-        batch_ui.run(a.file, settings, SETTINGS, _shared_estimator(), APP_NAME, resource("app.ico"))
+        batch_ui.run(a.file, settings, SETTINGS, _shared_estimator(settings.get("depth_model", depth_models.DEFAULT)), APP_NAME, resource("app.ico"))
         return
     path = None
     if a.file:
