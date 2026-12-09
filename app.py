@@ -240,7 +240,8 @@ TOOLBAR_TIPS = {
               "and each eye sees it from where it is. Move your head to look around the objects a little; "
               "the sides the photo doesn't show can't be seen. Needs SHARP set up (Stereo3D Studio's is found "
               "on its own) and an NVIDIA GPU. The first look at a photo takes a few seconds; it is kept for "
-              "next time.", "G,  K look-around on / off"),
+              "next time. With Apple Depth Pro 2 picked as the depth model (D), the scene takes its depth.",
+              "G,  K look-around on / off"),
     "model": ("AI depth model", "The model that makes depth for 2D photos and videos. Small is fast and "
               "comes with the app. Large gives finer, more detailed depth but is several times slower, "
               "and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for "
@@ -939,8 +940,14 @@ class App(core.Viewer):
             if self.scene_on:  # the depth views stay as they are for saving, copying and recording
                 try:
                     svc = self.sharp_service()
-                    msg["scene"] = svc.scene(path, lambda text: self._status(token, text))
+                    guide, guide_name = None, ""
+                    est = self.estimator
+                    if hasattr(est, "still_size") and depth_models.MODELS[self.model_key].get("kind") == "torch":
+                        rgb = msg["frames"][0][0]  # Depth Pro 2 picked with D: SHARP takes its shapes
+                        guide, guide_name = (lambda: est.predict(rgb, *est.still_size)), est.name
+                    msg["scene"] = svc.scene(path, lambda text: self._status(token, text), guide, guide_name)
                     msg["scene_device"] = svc.device
+                    msg["scene_guide"] = guide_name
                 except Exception as e:
                     traceback.print_exc()
                     self._post(token, {"cmd": "note", "text": "Apple SHARP failed, showing AI depth: %s" % e})
@@ -1590,7 +1597,8 @@ class App(core.Viewer):
             self.card_args = None
             self.status = ("AI depth (%s) on %s" % (self.model_name(), msg["device"])) if msg.get("device") else ""
             if msg.get("scene") is not None:
-                self.status = "3D scene (Apple SHARP%s), %s splats" % (
+                self.status = "3D scene (Apple SHARP%s%s), %s splats" % (
+                    " + " + msg["scene_guide"] if msg.get("scene_guide") else "",
                     ", " + msg["scene_device"] if msg.get("scene_device") else "", format(len(msg["scene"]), ","))
             super().handle(msg)
         else:

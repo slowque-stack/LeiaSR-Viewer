@@ -109,27 +109,44 @@ class SharpService:
             raise RuntimeError("the SHARP process stopped; see %s" % os.path.join(self.cache_dir, "worker.log"))
         return json.loads(line)
 
-    def cache_path(self, image):
+    def cache_path(self, image, guide_name=""):
         st = os.stat(image)
         key = "%s|%d|%d|%s" % (os.path.abspath(image).lower(), st.st_size, st.st_mtime_ns,
                                os.path.basename(self.cfg["checkpoint"]))
+        if guide_name:
+            key += "|" + guide_name
         return os.path.join(self.cache_dir, hashlib.sha1(key.encode()).hexdigest()[:20] + ".npz")
 
-    def scene(self, image, status=lambda text: None):
-        """The Scene for a photo: from the cache, or made now (a few seconds)."""
-        out = self.cache_path(image)
+    def scene(self, image, status=lambda text: None, guide=None, guide_name=""):
+        """The Scene for a photo: from the cache, or made now (a few seconds).
+        guide: a callable giving the photo's inverse depth from another model (Depth Pro 2), called only
+        when the scene isn't cached yet; SHARP then takes its shapes. guide_name tells such scenes apart."""
+        out = self.cache_path(image, guide_name if guide else "")
         if not os.path.isfile(out):
             with self.lock:
                 if not os.path.isfile(out):
                     if self.proc is None or self.proc.poll() is not None:
                         self._start(status)
+                    req = {"image": image, "out": out}
+                    if guide:
+                        status("%s: depth for the 3D scene\u2026" % guide_name)
+                        req["guide"] = out + ".guide.npy"
+                        np.save(req["guide"], np.asarray(guide(), np.float32))
                     status("Apple SHARP: making the 3D scene\u2026")
-                    self.proc.stdin.write(json.dumps({"image": image, "out": out}) + "\n")
+                    self.proc.stdin.write(json.dumps(req) + "\n")
                     self.proc.stdin.flush()
-                    r = self._read()
+                    try:
+                        r = self._read()
+                    finally:
+                        if guide and os.path.isfile(req["guide"]):
+                            os.remove(req["guide"])
                     if not r.get("ok"):
                         raise RuntimeError("SHARP: %s" % r.get("error"))
-                    print("[SHARP] %d splats for %s in %d ms" % (r["n"], os.path.basename(image), r["ms"]), flush=True)
+                    fit = r.get("fit")
+                    print("[SHARP] %d splats for %s in %d ms%s" % (
+                        r["n"], os.path.basename(image), r["ms"],
+                        ", shaped by %s (fit error %.1f %%)" % (guide_name, 100 * fit["rel_err"]) if fit else ""),
+                        flush=True)
                     self._trim()
         os.utime(out)  # most recently used
         return Scene(out)

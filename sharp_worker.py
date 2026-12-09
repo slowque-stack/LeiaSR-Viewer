@@ -7,7 +7,9 @@ once and keeps it running, so the 2.8 GB model loads only once.
 
     python sharp_worker.py --code <folder holding the 'sharp' package> --checkpoint sharp_2572gikvuh.pt
 
-Requests come one per line on stdin as JSON: {"image": "photo.jpg", "out": "scene.npz"}.
+Requests come one per line on stdin as JSON: {"image": "photo.jpg", "out": "scene.npz"}, with
+"guide": "depth.npy" to shape the scene with another model's depth (Apple Depth Pro 2): a float32
+inverse depth map (bigger = nearer) of the photo, any size with the photo's shape.
 Each gets one JSON line on stdout: {"ok": true, "n": splats, "ms": time} or {"ok": false, "error": ...}.
 The .npz holds the splats sorted far to near (as seen from the photo's camera), in metres with
 OpenCV axes (x right, y down, z forward):
@@ -57,6 +59,43 @@ def focal_px(img, w, h):
     return f35 * math.sqrt(w * w + h * h) / math.sqrt(36 ** 2 + 24 ** 2)
 
 
+def predict(net, x, dfac, guide=None):
+    """SHARP's RGBGaussianPredictor.forward, with its learned depth alignment fed a guide depth.
+
+    SHARP was trained to bend its own depth to match a given depth map ("depth" in forward), with a
+    learned local scale map. The guide is first fitted to SHARP's own disparity (scale and offset,
+    ignoring the worst 10 % of pixels), so the scene keeps SHARP's size in metres and takes the guide's
+    shapes and edges. Returns (gaussians, fit or None)."""
+    import torch
+    import torch.nn.functional as F
+    mo = net.monodepth_model(x)
+    disp = mo.disparity
+    d = dfac[:, None, None, None]
+    mono = d / disp.clamp(min=1e-4, max=1e4)
+    fit = None
+    if guide is not None:
+        g = F.interpolate(guide[None, None], size=disp.shape[-2:], mode="bilinear", align_corners=True)
+        src = disp[:, 0:1].float()
+        ok = torch.isfinite(g) & (g > 0) & torch.isfinite(src)
+        gv, sv = g[ok].double(), src[ok].double()
+        A = torch.stack([gv, torch.ones_like(gv)], 1)
+        sol = torch.linalg.lstsq(A, sv[:, None]).solution[:, 0]
+        res = (A @ sol - sv).abs()
+        keep = res <= torch.quantile(res[:: max(1, len(res) // 200000)], 0.9)
+        sol = torch.linalg.lstsq(A[keep], sv[keep][:, None]).solution[:, 0]
+        a, b = float(sol[0]), float(sol[1])
+        if a > 0:
+            target = (a * g + b).clamp(min=float(sv.min()) * 0.5, max=1e4)  # no negative or zero disparity
+            mono, _ = net.depth_alignment(mono, d / target.to(mono.dtype), mo.decoder_features)
+            r = A[keep] @ sol - sv[keep]
+            fit = dict(scale=a, offset=b, rel_err=float(r.abs().mean() / sv[keep].abs().mean()))
+    init = net.init_model(x, mono)
+    feats = net.feature_model(init.feature_input, encodings=mo.output_features)
+    delta = net.prediction_head(feats)
+    g3 = net.gaussian_composer(delta=delta, base_values=init.gaussian_base_values, global_scale=init.global_scale)
+    return g3, fit
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--code", required=True)
@@ -97,8 +136,11 @@ def main():
             with torch.inference_mode():
                 x = torch.from_numpy(rgb.copy()).to(dev).permute(2, 0, 1).float() / 255.0
                 x = F.interpolate(x[None], size=(INTERNAL, INTERNAL), mode="bilinear", align_corners=True)
+                guide = None
+                if req.get("guide"):
+                    guide = torch.from_numpy(np.load(req["guide"]).astype(np.float32)).to(dev)
                 with torch.autocast("cuda", dtype=torch.float16, enabled=a.half and dev.type == "cuda"):
-                    g = net(x, torch.tensor([f_px / W], device=dev, dtype=torch.float32))
+                    g, fit = predict(net, x, torch.tensor([f_px / W], device=dev, dtype=torch.float32), guide)
                 means, sv, q, colors, op = (t_.float()[0] for t_ in g)
                 K = torch.tensor([[f_px, 0, W / 2, 0], [0, f_px, H / 2, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
                                  device=dev, dtype=torch.float32)
@@ -130,7 +172,7 @@ def main():
             tmp = req["out"] + ".part.npz"
             np.savez(tmp, **out)
             os.replace(tmp, req["out"])
-            reply(ok=True, n=int(len(out["means"])), ms=round((time.perf_counter() - t) * 1000))
+            reply(ok=True, n=int(len(out["means"])), ms=round((time.perf_counter() - t) * 1000), fit=fit)
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             reply(ok=False, error="%s: %s" % (type(e).__name__, e))
