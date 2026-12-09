@@ -205,17 +205,6 @@ Converting a 2D or image | depth video makes new eye views for every frame on th
 
 Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
 
-## Lens switch (3D wallpapers)
-
-`lens_switch.pyw` switches the monitor's 3D lens on or off without opening an app, for example to use a lenticular-interleaved picture as the desktop wallpaper. It needs only Python and the LeiaSR platform.
-
-Double-click it, or run `pythonw lens_switch.pyw`. A **3D** / **2D** icon appears in the notification area:
-
-- left-click the icon, or press **Ctrl+Alt+3**, to switch the lens;
-- right-click for *Lens on*, *Lens off*, *Start with Windows* and *Exit*.
-
-It remembers the last state, and puts the lens back if another 3D app turns it off when it closes. Exit returns the monitor to 2D. From a shortcut or script: `pythonw lens_switch.pyw on|off|toggle|quit` (this drives the running copy, or starts one).
-
 ## Build
 
 ```powershell
