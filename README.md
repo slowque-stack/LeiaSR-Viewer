@@ -69,7 +69,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `←` / `→` | Convergence (`Shift` ×5), `0` resets it |
 | `↑` / `↓` | 3D strength for depth-based views (`Shift` ×10) |
 | `PgUp` / `PgDn` | Depth focus: which depth sits on the screen plane |
-| `D` | AI depth model: Small ↔ Large (Large is downloaded once, see below). Kept for next time |
+| `D` | AI depth model: Small → Large (downloaded once) → Apple Depth Pro 2, when installed (see below). Kept for next time |
 | `G` | 3D scene with Apple SHARP for 2D photos: on / off (see below). Kept for next time |
 | `K` | Head-tracked look-around in a SHARP scene: on / off |
 | `F` | Fit: contain / cover / stretch |
@@ -80,6 +80,16 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
 **AI depth model.** Press `D`, or **AI Small** on the toolbar, to switch between the two Depth Anything V2 models. **Small** (99 MB) comes with the app and is fast enough for live video. **Large** gives finer, more detailed depth, especially on edges and small objects, but is several times slower, so 2D videos may not play smoothly. Large is not in the zip. When you pick it, the app first looks for `depth_anything_v2_large.onnx` in its `models` folder (next to `LeiaSR Viewer.exe`) and uses it if it is there. Otherwise it asks, then downloads it (about 1.3 GB, from Hugging Face) into that `models` folder. The toolbar button shows the progress; press it again to stop, and the download resumes next time. The Large model is licensed CC BY-NC 4.0, for non-commercial use only. The batch converter and `--convert` use the model you picked in the viewer (or `--model small|large`).
+
+**Apple Depth Pro 2.** When [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) is installed, its models follow Small and Large on `D` (for example **Depth Pro 2 Huge+**, shown as **AI Pro 2 Huge+** on the toolbar). It gives sharp, detailed depth with clean edges, and for videos it looks at the frames before each one, so the depth stays steady over time. It needs an NVIDIA GPU with PyTorch, and it isn't bundled: like SHARP (below), the viewer runs it in Stereo3D Studio's Python, with Stereo3D Studio's Depth Pro 2 code and the `depthpro2-*.pt` checkpoints you downloaded there. Otherwise, add this to `settings.json`:
+
+```json
+"depth_pro": {"python": "C:\\path\\to\\python.exe",
+              "code": "C:\\folder\\that\\holds\\depth_pro_2",
+              "checkpoints": ["C:\\path\\to\\depthpro2-h-eivtm5w7m5.pt"]}
+```
+
+The model loads once per session, in about 13 s for Huge+. Then a photo takes about 0.3 s and a video frame about 0.1 s on an RTX 3090, so 2D videos play at about 10 frames per second. `--convert --model depthpro2-h` uses it too. Apple licenses the Depth Pro 2 models for research use only.
 
 **3D scene (Apple SHARP).** Press `G`, or **3D scene** on the toolbar, and 2D photos become a real 3D scene instead of a picture with a depth map. [Apple SHARP](https://github.com/apple/ml-sharp) turns the photo into about a million 3D Gaussian splats, and the viewer draws each eye's view from where the monitor's eye tracker sees that eye. The screen becomes a window into the scene: move your head and you look around the objects in it, and edges don't stretch the way they do with a depth map. SHARP only knows what the photo shows, so this works for head-sized moves; lean far to one side and the hidden sides of things show as holes and smears. `K` turns the look-around off: the scene stays put, and the two eyes still see it in 3D. `↑` / `↓` set the 3D strength and `PgUp` / `PgDn` which depth sits on the screen plane, as for depth maps; convergence doesn't apply.
 

@@ -87,6 +87,22 @@ import live  # noqa: E402
 import record  # noqa: E402
 import weblink  # noqa: E402
 import depth_models  # noqa: E402
+import depthpro  # noqa: E402
+
+
+def _add_depth_pro():
+    """Apple Depth Pro 2 checkpoints join the depth models (D) when a PyTorch install for them is found."""
+    try:
+        with open(SETTINGS, encoding="utf-8") as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        s = {}
+    cfg = depthpro.find_config(s)
+    if cfg:
+        depth_models.add_depth_pro(cfg)
+
+
+_add_depth_pro()
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -155,7 +171,7 @@ HELP_LINES = [
     ("Convergence", "\u2190 / \u2192  (Shift \u00d75),  0 resets"),
     ("3D strength (depth)", "\u2191 / \u2193  (Shift \u00d710)"),
     ("Depth focus", "PgUp / PgDn"),
-    ("AI depth model", "D  (Small / Large, Large is downloaded once)"),
+    ("AI depth model", "D  (Small / Large / Apple Depth Pro 2 if installed)"),
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
@@ -228,7 +244,8 @@ TOOLBAR_TIPS = {
     "model": ("AI depth model", "The model that makes depth for 2D photos and videos. Small is fast and "
               "comes with the app. Large gives finer, more detailed depth but is several times slower, "
               "and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for "
-              "non-commercial use only (CC BY-NC 4.0). Kept for next time.", "D"),
+              "non-commercial use only (CC BY-NC 4.0). Apple Depth Pro 2 follows when it is installed (as with "
+              "Stereo3D Studio): sharp, detailed depth on an NVIDIA GPU, for research use only. Kept for next time.", "D"),
     "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
              "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
     "batch": ("Batch convert", "Convert many files or whole folders to another 3D format, in a separate "
@@ -410,16 +427,22 @@ class App(core.Viewer):
     def depth_estimator(self):
         with self.est_lock:
             if self.estimator is None:
-                import depth
-                self.estimator = depth.DepthEstimator(model_path(self.model_key))
+                self.estimator = make_estimator(self.model_key)
             return self.estimator
 
     def model_name(self):
         return depth_models.MODELS[self.model_key]["name"]
 
+    def model_short(self):
+        m = depth_models.MODELS[self.model_key]
+        return m.get("short", m["name"])
+
     def toggle_depth_model(self):
         keys = depth_models.KEYS
-        self.set_depth_model(keys[(keys.index(self.model_key) + 1) % len(keys)])
+        i = keys.index(self.model_key)
+        for k in keys[i + 1:] + keys[:i]:
+            if self.set_depth_model(k) is not False:  # False: you said no to its download; try the next
+                return
 
     def set_depth_model(self, key):
         """Use another depth model; one that isn't on disk yet is downloaded first, if you agree."""
@@ -439,12 +462,14 @@ class App(core.Viewer):
                     "License: %s.\n\nIt is saved in:\n%s\n\nDownload it now?"
                     % (m["name"], m["file"], depth_models.size_text(key), m["license"], depth_models.FOLDER))
             if user32.MessageBoxW(self.hwnd, text, APP_NAME, 0x24) != 6:  # MB_YESNO | MB_ICONQUESTION
-                return
+                return False
             self._download_model(key)
             return
         with self.est_lock:
             self.model_key = key
-            self.estimator = None  # a new one is made on next use; the old one goes with its last user
+            old, self.estimator = self.estimator, None  # a new one is made on next use
+        if hasattr(old, "close"):  # Depth Pro 2: free its process and GPU memory (after a frame in flight)
+            threading.Thread(target=old.close, daemon=True).start()
         self.settings["depth_model"] = key
         self.show_note("AI depth: %s model" % m["name"])
         if self.mode == "depth" and (self.path or self.live) and not self.card_args:
@@ -585,7 +610,7 @@ class App(core.Viewer):
              B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), has_view, repeat=True),
              B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: has_view() and self.opts["convergence"] != 0),
              B("model", "\uE81E", lambda: "%s %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]) if self.model_dl
-               else "AI " + self.model_name(), self.toggle_depth_model,
+               else "AI " + self.model_short(), self.toggle_depth_model,
                toggled=lambda: self.model_key != depth_models.DEFAULT),
              B("scene", "\uE890", "3D scene", lambda: key(ord("G")), lambda: self.sharp_cfg is not None,
                toggled=lambda: self.scene_on)],
@@ -1631,6 +1656,8 @@ class App(core.Viewer):
                 self.panels.close()
             if self.sharp:
                 self.sharp.close()
+            if hasattr(self.estimator, "close"):
+                self.estimator.close()
             # Settings are saved and recordings finished. Releasing the 3D runtime has been seen
             # to hang inside the LeiaSR SDK; don't leave a process without a window behind.
             threading.Thread(target=_exit_watchdog, args=(8.0,), daemon=True).start()
@@ -1657,7 +1684,7 @@ def convert_cli(a):
                                 quality=a.quality)
     model = a.model or load_settings().get("depth_model", depth_models.DEFAULT)
     if model not in depth_models.MODELS or not depth_models.available(model):
-        print("The %s depth model is not downloaded; using Small" % model, flush=True)
+        print("The %s depth model is not available; using Small" % model, flush=True)
         model = depth_models.DEFAULT
     conv = convert.Converter(_shared_estimator(model))
     failed = 0
@@ -1686,14 +1713,22 @@ def model_path(key):
         "models", depth_models.MODELS[depth_models.DEFAULT]["file"])
 
 
+def make_estimator(key):
+    """The depth model: Depth Anything V2 with ONNX Runtime, or Apple Depth Pro 2 in its PyTorch helper."""
+    m = depth_models.MODELS.get(key, {})
+    if m.get("kind") == "torch" and depth_models.TORCH:
+        return depthpro.DepthProEstimator(depth_models.TORCH, m["checkpoint"], DATA_DIR)
+    import depth
+    return depth.DepthEstimator(model_path(key))
+
+
 def _shared_estimator(key=depth_models.DEFAULT):
     lock, box = threading.Lock(), []
 
     def get():
         with lock:
             if not box:
-                import depth
-                box.append(depth.DepthEstimator(model_path(key)))
+                box.append(make_estimator(key))
             return box[0]
     return get
 

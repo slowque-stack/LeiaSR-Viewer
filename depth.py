@@ -81,7 +81,8 @@ def to_u16(d01, size=None):
 
 def image_depth(est, rgb):
     """Depth map for a still image, sized to the image (capped at 4096 px wide)."""
-    d = normalize(est.predict(rgb, short=518, max_long=1036))
+    short, max_long = getattr(est, "still_size", (518, 1036))  # a model may prefer another size
+    d = normalize(est.predict(rgb, short=short, max_long=max_long))
     h, w = rgb.shape[:2]
     if w > 4096:
         h, w = int(h * 4096 / w), 4096
@@ -95,6 +96,8 @@ class VideoDepth:
     def __init__(self, est, short=392, max_long=784):
         self.est, self.short, self.max_long = est, short, max_long
         self.lo = self.hi = None
+        # Depth Pro 2 keeps a cache of the video's last frames, which steadies its depth over time
+        self.stream = est.new_stream() if hasattr(est, "new_stream") else None
 
     def __call__(self, bgr):
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -102,7 +105,10 @@ class VideoDepth:
 
     def depth(self, rgb):
         """Depth map (uint16, at most 1920 px wide) for the next RGB frame."""
-        d = self.est.predict(rgb, self.short, self.max_long)
+        if self.stream is not None:
+            d = self.est.predict(rgb, self.short, self.max_long, stream=self.stream)
+        else:
+            d = self.est.predict(rgb, self.short, self.max_long)
         lo, hi = np.percentile(d, (1.0, 99.5))
         if self.lo is None or abs(hi - lo) > 3 * abs(self.hi - self.lo) + 1e-6:  # first frame or cut
             self.lo, self.hi = lo, hi

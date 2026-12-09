@@ -20,6 +20,24 @@ MODELS = {
 }
 KEYS = list(MODELS)
 DEFAULT = "small"
+TORCH = None  # Apple Depth Pro 2's worker settings (depthpro.find_config), once add_depth_pro ran
+
+
+def add_depth_pro(cfg):
+    """List the Depth Pro 2 checkpoints found (Stereo3D Studio's, or settings.json) after Small and Large.
+    They run in a PyTorch helper process (depthpro.py), not with ONNX Runtime, and aren't downloaded."""
+    global TORCH
+    import depthpro
+    TORCH = cfg
+    for ck in cfg["checkpoints"]:
+        key = "depthpro2-" + depthpro.variant(ck)
+        if key in MODELS:
+            continue
+        name = depthpro.model_name(ck)
+        MODELS[key] = dict(name=name, short=name.replace("Depth Pro 2 ", "Pro 2 "), kind="torch", checkpoint=ck,
+                           file=os.path.basename(ck), size=os.path.getsize(ck),
+                           license="Apple Machine Learning Research Model License (research use only)")
+        KEYS.append(key)
 
 
 class Cancelled(Exception):
@@ -27,6 +45,8 @@ class Cancelled(Exception):
 
 
 def path(key):
+    if MODELS[key].get("kind") == "torch":
+        return MODELS[key]["checkpoint"]
     return os.path.join(FOLDER, MODELS[key]["file"])
 
 
