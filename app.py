@@ -1149,7 +1149,8 @@ class App(core.Viewer):
         opts = convert.default_opts(**{k: self.opts[k] for k in ("depth_strength", "depth_focus", "swap",
                                                                  "convergence")})
         opts.update(ref_w=self.eye_w, layout=self.layout_choice,
-                    half={"half": True, "full": False}.get(self.format_choice))
+                    half={"half": True, "full": False}.get(self.format_choice),
+                    pad169=self.settings.get("batch", {}).get("pad169", True))
         self.export = convert.Converter(self.depth_estimator)
         self.export_thread = threading.Thread(target=self._export, args=(self.export, self.path, out, fmt, opts),
                                               daemon=True)
@@ -1689,7 +1690,7 @@ def convert_cli(a):
         return 2
     opts = convert.default_opts(depth_strength=a.strength, depth_focus=a.focus, swap=a.swap,
                                 layout=a.layout, half={"half": True, "full": False}.get(a.half),
-                                quality=a.quality)
+                                quality=a.quality, pad169=not a.no_pad)
     model = a.model or load_settings().get("depth_model", depth_models.DEFAULT)
     if model not in depth_models.MODELS or not depth_models.available(model):
         print("The %s depth model is not available; using Small" % model, flush=True)
@@ -1767,6 +1768,8 @@ def main():
     cv.add_argument("--model", choices=depth_models.KEYS,
                     help="AI depth model (default: the one picked in the viewer; Large must be downloaded there)")
     cv.add_argument("--quality", type=int, default=95, help="JPEG/WebP quality")
+    cv.add_argument("--no-pad", action="store_true",
+                    help="keep the picture's own shape (default: pad each view to 16:9 with black bars)")
     cv.add_argument("--recursive", action="store_true", help="include subfolders")
     cv.add_argument("--overwrite", action="store_true", help="replace existing output files")
     a = ap.parse_args()

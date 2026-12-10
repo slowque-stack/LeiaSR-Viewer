@@ -54,7 +54,7 @@ class Cancelled(Exception):
 def default_opts(**kw):
     """Conversion settings; the names match the viewer's opts."""
     o = dict(depth_strength=3.0, depth_focus=0.5, swap=False, convergence=0, ref_w=3840,
-             layout="auto", half=None, quality=95)
+             layout="auto", half=None, quality=95, pad169=True)
     o.update(kw)
     return o
 
@@ -246,11 +246,31 @@ def _half(img, axis):
     return cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
 
+DISPLAY_ASPECT = 16 / 9
+
+
+def pad_aspect(img, aspect=DISPLAY_ASPECT, edge=False):
+    """Pad a picture with black bars (or, edge=True, its own edge values: for depth maps, so the
+    bars sit at the depth of the picture's border) to the display's shape, centred."""
+    h, w = img.shape[:2]
+    if not h or not w or abs(w / h - aspect) < 0.005:
+        return img
+    nw, nh = (int(round(h * aspect)), h) if w / h < aspect else (w, int(round(w / aspect)))
+    top, left = (nh - h) // 2, (nw - w) // 2
+    if edge:
+        return cv2.copyMakeBorder(img, top, nh - h - top, left, nw - w - left, cv2.BORDER_REPLICATE)
+    return cv2.copyMakeBorder(img, top, nh - h - top, left, nw - w - left, cv2.BORDER_CONSTANT,
+                              value=(0,) * (img.shape[2] if img.ndim == 3 else 1))
+
+
 def render(fmt, src, opts, depth_fn, grid_w=1280):
     """Source -> [(suffix, array)]: the pictures to write for this format. Depth maps are
-    uint16 arrays; everything else RGB uint8. mpo/jps return the two views."""
+    uint16 arrays; everything else RGB uint8. mpo/jps return the two views.
+    opts["pad169"]: pad each view to 16:9 so the display shows it whole instead of stretched."""
+    pad = pad_aspect if opts.get("pad169") else (lambda img, edge=False: img)
     if fmt in ("rgbd", "depthmap"):
         img, d = image_and_depth(src, opts, depth_fn)
+        img, d = pad(img), pad(d, edge=True)
         if fmt == "depthmap":
             return [("", img), ("_depth", d)]
         g = (d >> 8).astype(np.uint8)
@@ -258,10 +278,11 @@ def render(fmt, src, opts, depth_fn, grid_w=1280):
     if fmt == "2d":
         a = src["frames"][0][0]
         if src["mode"] == "depth":
-            return [("", a)]
+            return [("", pad(a))]
         b = src["frames"][0][1]
-        return [("", unsqueeze(b if opts.get("swap") else a, src["par"]))]
+        return [("", pad(unsqueeze(b if opts.get("swap") else a, src["par"])))]
     left, right = views(src, opts, grid_w)
+    left, right = pad(left), pad(right)
     if fmt == "sbs":
         return [("", np.hstack([left, right]))]
     if fmt == "hsbs":

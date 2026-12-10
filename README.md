@@ -179,6 +179,8 @@ The play list is kept between sessions.
 
 **B** opens the batch converter with the current folder in its list. Add files or folders, choose the output format, and press *Convert*. By default the results go to a `converted` folder next to each file, and files that already exist are skipped. The converter runs in its own window, so the viewer keeps playing while it works.
 
+**16:9 padding.** The display stretches a 3D file to fill its 16:9 screen, so pictures of any other shape are padded with black bars to 16:9 per eye (a half-width side-by-side file comes out exactly 16:9). It is on by default; turn it off with *Pad to 16:9* in the batch converter, which `E` follows too, or `--no-pad` on the command line. For image | depth outputs, the depth map's bars carry the depth of the picture's edge.
+
 Inputs are anything the viewer opens. Outputs:
 
 | Format | Pictures | Videos | Written as |
@@ -203,7 +205,7 @@ How each conversion works:
 
 Converting a 2D or image | depth video makes new eye views for every frame on the CPU, about 2 frames a second at 1080p. Stereo videos that only change layout convert much faster. A 2D export is slower while a 2D video is also playing in the viewer, because both use the depth model.
 
-Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
+Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--no-pad`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
 
 ## Build
 

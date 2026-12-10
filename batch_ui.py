@@ -72,6 +72,7 @@ class BatchWindow:
         self.focus = tk.DoubleVar(value=o.get("depth_focus", 0.5))
         self.swap = tk.BooleanVar(value=False)
         self.overwrite = tk.BooleanVar(value=b.get("overwrite", False))
+        self.pad169 = tk.BooleanVar(value=b.get("pad169", True))
         self.status = tk.StringVar(value="Add pictures, videos or folders, pick a format, then Convert.")
 
         pad = dict(padx=8, pady=4)
@@ -147,8 +148,12 @@ class BatchWindow:
                              "stereo files keep their own views.", foreground="gray50",
                   wraplength=900).grid(row=5, column=1, sticky="w", padx=8)
 
-        ttk.Checkbutton(main, text="Replace files that already exist", variable=self.overwrite).grid(
-            row=6, column=1, sticky="w", **pad)
+        f = ttk.Frame(main)
+        f.grid(row=6, column=1, sticky="w", **pad)
+        ttk.Checkbutton(f, text="Pad to 16:9 with black bars (the display stretches other shapes)",
+                        variable=self.pad169).pack(side="left")
+        ttk.Checkbutton(f, text="Replace files that already exist", variable=self.overwrite).pack(
+            side="left", padx=(16, 0))
 
         # progress
         self.bar = ttk.Progressbar(main, maximum=1000)
@@ -249,10 +254,11 @@ class BatchWindow:
         half = self._key(INPUT_VIEWS, self.views.get())
         opts = convert.default_opts(depth_strength=strength, depth_focus=min(1.0, max(0.0, focus)),
                                     swap=self.swap.get(), layout=self._key(INPUT_LAYOUTS, self.layout.get()),
-                                    half={"half": True, "full": False}.get(half))
+                                    half={"half": True, "full": False}.get(half), pad169=self.pad169.get())
         _save_batch_settings(self.settings_path, dict(
             format=fmt, image_ext=self.img_ext.get(), video_ext=self.vid_ext.get(), out_dir=out_dir or "",
-            recursive=self.recursive.get(), overwrite=self.overwrite.get(), layout=opts["layout"], half=half))
+            recursive=self.recursive.get(), overwrite=self.overwrite.get(), layout=opts["layout"], half=half,
+            pad169=opts["pad169"]))
         self.conv = convert.Converter(self.estimator)
         self.go.configure(state="disabled")
         self.stop_btn.configure(state="normal")
