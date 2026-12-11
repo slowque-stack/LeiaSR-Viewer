@@ -463,7 +463,8 @@ class BottomBar:
     def open(self):
         text = self.var.get().strip().strip('"')
         if not text:
-            self.top.bell()
+            self.give_back()
+            self.app.choose_file()
             return
         if self.app.open_address(text):
             self.give_back()
@@ -568,6 +569,10 @@ class UrlDialog:
 
     def ok(self):
         url = self.var.get().strip()
+        if not url:
+            self.top.withdraw()
+            self.panels.app.choose_file()
+            return
         import live
         if not (download.is_url(url) or live.is_stream_url(url)):
             self.box.focus_set()

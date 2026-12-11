@@ -478,6 +478,7 @@ class App(core.Viewer):
         self.scene_on = bool(settings.get("sharp_scene", False)) and self.sharp_cfg is not None
         self.scene_scale = float(settings.get("scene_scale", 0.5))
         self.model_scale = min(1.0, max(0.1, float(settings.get("model_scale", 0.5))))
+        self.choosing = False  # the Open dialog is on screen
         self.spin = False  # 3D models turn round slowly (Space)
         self.drag = None  # a 3D model being turned or moved: [what, last x, last y, moved far enough]
 
@@ -1006,6 +1007,8 @@ class App(core.Viewer):
 
     # ---- file handling ----------------------------------------------------------------
     def open_dialog(self):
+        if self.choosing:  # its window is already open
+            return
         exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT))
         flt = "Pictures, videos and 3D models\0%s\0Pictures\0%s\0Videos\0%s\0003D models\0%s\0Play lists\0*.m3u8;*.m3u\0All files\0*.*\0\0" % (
             exts, ";".join("*" + e for e in sorted(media.IMAGE_EXT)),
@@ -1023,9 +1026,11 @@ class App(core.Viewer):
         ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008  # EXPLORER|FILEMUSTEXIST|PATHMUSTEXIST|NOCHANGEDIR
         # The dialog runs its own message loop; keep weaving from a timer meanwhile.
         user32.SetTimer(self.hwnd, 1, 15, None)
+        self.choosing = True
         try:
             ok = comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
         finally:
+            self.choosing = False
             user32.KillTimer(self.hwnd, 1)
         if ok and buf.value:
             self.open(buf.value)
@@ -1585,6 +1590,10 @@ class App(core.Viewer):
             self.video.seek(t)
             self.dirty = True
 
+    def choose_file(self):
+        """Open link without a link: the Open dialog, from the main loop and not from inside Tk's."""
+        self.inbox.put({"cmd": "choose"})
+
     def open_address(self, text):
         """Open what was typed or pasted in the address box: a link or a path. False if it is
         neither."""
@@ -1937,7 +1946,9 @@ class App(core.Viewer):
                 msg["live"].close()
             return  # superseded by a newer file
         cmd = msg.get("cmd")
-        if cmd == "export":
+        if cmd == "choose":
+            self.open_dialog()
+        elif cmd == "export":
             self.export_status = msg["text"]
             self._title()
         elif cmd == "export_done":
