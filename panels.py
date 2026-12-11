@@ -107,6 +107,30 @@ class Panels:
         self.playlist = None
         self.url = None
         self.record = None
+        self.bar = None
+        self.addr = None  # the link: the bottom bar's address box and the Link / live dialog's
+
+    def address(self):
+        if self.addr is None:
+            self.addr = tk.StringVar(self._tk())
+        return self.addr
+
+    def set_address(self, text):
+        """What is on screen changed: show its address, unless someone is typing one (then
+        False: try again later)."""
+        if self.bar is not None and self.bar.typing():
+            return False
+        if self.url is not None and self.url.top.winfo_viewable():
+            return False
+        self.address().set(text)
+        return True
+
+    def update_bar(self, *a):
+        if self.bar is None:
+            if not a[0]:
+                return
+            self.bar = BottomBar(self)
+        self.bar.update(*a)
 
     def _tk(self):
         if self.root is None:
@@ -188,6 +212,183 @@ class Panels:
         self.record.show()
 
 
+def clock(t):
+    t = int(max(0, t))
+    return "%d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60) if t >= 3600 else "%d:%02d" % (t // 60, t % 60)
+
+
+# background, field, field text, button, button text, track, played part / knob, dim text
+BAR_COLORS = {
+    "dark": ("#202126", "#2d2f36", "#f0f2f7", "#005fb8", "#ffffff", "#42454f", "#4ca0ff", "#9a9eab"),
+    "light": ("#f3f3f6", "#ffffff", "#181a20", "#005fb8", "#ffffff", "#d0d4dc", "#005fb8", "#5a5e6a"),
+}
+
+
+class BottomBar:
+    """Under the picture, shown with the toolbar: a timeline for videos, and the address of
+    what is on screen, which can be copied, edited or pasted over and opened. Its text is the
+    Link / live dialog's link box: the two are one."""
+
+    def __init__(self, panels):
+        self.panels, self.app = panels, panels.app
+        root = panels._tk()
+        self.var = panels.address()
+        self.top = top = tk.Toplevel(root)
+        top.withdraw()
+        top.overrideredirect(True)
+        top.attributes("-alpha", 0.95)
+        self.frame = tk.Frame(top, padx=10, pady=8)
+        self.frame.pack(fill="both", expand=True)
+        self.frame.columnconfigure(1, weight=1)
+        self.now_l = tk.Label(self.frame, width=8, anchor="e")
+        self.track = tk.Canvas(self.frame, height=26, highlightthickness=0, cursor="hand2")
+        self.end_l = tk.Label(self.frame, width=8, anchor="w")
+        self.now_l.grid(row=0, column=0, sticky="e")
+        self.track.grid(row=0, column=1, sticky="ew", padx=8, pady=(0, 6))
+        self.end_l.grid(row=0, column=2, columnspan=2, sticky="w")
+        self.timeline = (self.now_l, self.track, self.end_l)
+        self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
+        self.entry.grid(row=1, column=0, columnspan=3, sticky="ew", ipady=5)
+        self.open_b = tk.Button(self.frame, text="Open link", relief="flat", padx=14, command=self.open,
+                                font=("Segoe UI", 10), cursor="hand2")
+        self.open_b.grid(row=1, column=3, sticky="ns", padx=(8, 0))
+        self.entry.bind("<Return>", lambda e: self.open())
+        self.entry.bind("<Escape>", lambda e: self.give_back())
+        self.entry.bind("<Control-a>", lambda e: (self.entry.select_range(0, "end"), "break")[1])
+        self.entry.bind("<FocusIn>", lambda e: self.entry.select_range(0, "end"))
+        self.menu = tk.Menu(top, tearoff=False)
+        for label, ev in (("Cut", "<<Cut>>"), ("Copy", "<<Copy>>"), ("Paste", "<<Paste>>")):
+            self.menu.add_command(label=label, command=lambda ev=ev: self.entry.event_generate(ev))
+        self.menu.add_command(label="Select all", command=lambda: self.entry.select_range(0, "end"))
+        self.entry.bind("<Button-3>", self.context)
+        self.track.bind("<ButtonPress-1>", self.drag)
+        self.track.bind("<B1-Motion>", self.drag)
+        self.track.bind("<ButtonRelease-1>", self.drop)
+        self.track.bind("<Configure>", lambda e: self.draw())
+        self.shown = False
+        self.geom = None
+        self.theme = None
+        self.has_timeline = True
+        self.dragging = None  # the time the knob is being dragged to
+        self.pos = self.length = 0.0
+        panels.own(top)
+
+    # ---- what it shows -----------------------------------------------------------------
+    def typing(self):
+        try:
+            return self.top.focus_get() is self.entry
+        except (KeyError, tk.TclError):
+            return False
+
+    def busy(self):
+        """Someone is using the bar: typing in it, dragging, or the mouse is on it."""
+        if self.dragging is not None or self.typing():
+            return True
+        p, r = wt.POINT(), wt.RECT()
+        user32.GetCursorPos(ctypes.byref(p))
+        user32.GetWindowRect(int(self.top.wm_frame(), 16), ctypes.byref(r))
+        return self.shown and r.left <= p.x < r.right and r.top <= p.y < r.bottom
+
+    def update(self, visible, rect, theme, video):
+        """rect: (x, y, w) of the bar's bottom edge in screen pixels. video: (position, length)
+        of a video that can seek, or None."""
+        if not visible:
+            if self.shown:
+                self.shown = False
+                self.top.withdraw()
+            return
+        if theme != self.theme:
+            self._colors(theme)
+        if (video is not None) != self.has_timeline:
+            self.has_timeline = video is not None
+            for w in self.timeline:
+                if self.has_timeline:
+                    w.grid()
+                else:
+                    w.grid_remove()
+            self.geom = None
+        if video is not None:
+            pos, length = video
+            if (int(pos), int(length)) != (int(self.pos), int(self.length)) or self.dragging is not None:
+                self.pos, self.length = pos, length
+                self.draw()
+        x, y, w = rect
+        h = self.top.winfo_reqheight()
+        geom = (w, h, x, y - h)
+        if geom != self.geom:
+            self.geom = geom
+            self.top.geometry("%dx%d+%d+%d" % geom)
+        if not self.shown:
+            self.shown = True
+            was = user32.GetForegroundWindow()
+            self.top.deiconify()
+            self.top.update_idletasks()
+            if was == self.app.hwnd:  # appearing doesn't take the keyboard from the 3D window
+                self.give_back()
+
+    def _colors(self, theme):
+        self.theme = theme
+        bg, field, text, btn, btn_text, self.c_track, self.c_on, dim = BAR_COLORS.get(theme, BAR_COLORS["dark"])
+        for w in (self.top, self.frame, self.track):
+            w.configure(bg=bg)
+        for w in (self.now_l, self.end_l):
+            w.configure(bg=bg, fg=dim)
+        self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,
+                             highlightthickness=1, highlightbackground=field, highlightcolor=btn)
+        self.open_b.configure(bg=btn, fg=btn_text, activebackground=self.c_on, activeforeground=btn_text)
+        self.draw()
+
+    def draw(self):
+        c = self.track
+        c.delete("all")
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 20 or not self.theme:
+            return
+        t = self.dragging if self.dragging is not None else self.pos
+        frac = min(1.0, max(0.0, t / self.length)) if self.length > 0 else 0.0
+        r, y = 7, h // 2
+        x = r + frac * (w - 2 * r)
+        c.create_line(r, y, w - r, y, width=4, fill=self.c_track, capstyle="round")
+        c.create_line(r, y, x, y, width=4, fill=self.c_on, capstyle="round")
+        c.create_oval(x - r, y - r, x + r, y + r, fill=self.c_on, outline="")
+        self.now_l.configure(text=clock(t))
+        self.end_l.configure(text=clock(self.length))
+
+    # ---- input ---------------------------------------------------------------------------
+    def drag(self, e):
+        w, r = self.track.winfo_width(), 7
+        if self.length > 0 and w > 2 * r:
+            self.dragging = min(1.0, max(0.0, (e.x - r) / (w - 2 * r))) * self.length
+            self.draw()
+
+    def drop(self, e):
+        if self.dragging is not None:
+            t, self.dragging = self.dragging, None
+            self.pos = t
+            self.app.seek_to(t)
+            self.draw()
+            self.give_back()
+
+    def context(self, e):
+        self.entry.focus_set()
+        self.menu.tk_popup(e.x_root, e.y_root)
+
+    def give_back(self):
+        """The keyboard goes back to the 3D window, so its keys work again."""
+        user32.SetForegroundWindow(self.app.hwnd)
+
+    def open(self):
+        text = self.var.get().strip().strip('"')
+        if not text:
+            self.top.bell()
+            return
+        if self.app.open_address(text):
+            self.give_back()
+        else:
+            self.entry.focus_set()
+            self.top.bell()
+
+
 class UrlDialog:
     """Ctrl+U: a link (a file to download, or a live stream), a camera, or a scanner."""
 
@@ -205,7 +406,7 @@ class UrlDialog:
         pad = dict(padx=int(4 * px), ipady=int(4 * px))
         ttk.Label(f, text="Link to a picture, a video or a live stream:").grid(row=0, column=0, columnspan=3,
                                                                               sticky="w")
-        self.var = tk.StringVar()
+        self.var = panels.address()  # the same text as the bottom bar's address box
         self.box = ttk.Combobox(f, textvariable=self.var, width=70)
         self.box.grid(row=1, column=0, sticky="ew", pady=(int(6 * px), int(4 * px)), ipady=int(4 * px))
         ttk.Button(f, text="Keyboard", command=self.keyboard).grid(row=1, column=1, **pad)
@@ -241,7 +442,10 @@ class UrlDialog:
     def show(self, prefill):
         app = self.panels.app
         self.box.configure(values=app.recent_urls)
-        self.var.set(prefill or (app.recent_urls[0] if app.recent_urls else ""))
+        if prefill:
+            self.var.set(prefill)
+        elif not self.var.get().strip():
+            self.var.set(app.recent_urls[0] if app.recent_urls else "")
         try:
             import live
             names = live.list_cameras()

@@ -210,8 +210,8 @@ TOOLBAR_TIPS = {
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
     "url": ("Link or live", "Open a picture or video from a link, a live stream (RTSP, RTMP, SRT, UDP, HLS, "
-            "MJPEG), a camera, or scan a picture. A link you copied is filled in; pasting a link with "
-            "Ctrl+V opens it too.", "Ctrl+U"),
+            "MJPEG), a camera, or scan a picture. The link box is the address box under the picture; a "
+            "link you just copied is filled in. Pasting a link with Ctrl+V opens it too.", "Ctrl+U"),
     "record": ("Record", "Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a "
                "video file or to a live stream (RTMP, SRT, UDP). Press again to stop.", "R"),
     "playlist": ("Play list", "Show or hide the play list: your own list of pictures and videos from any "
@@ -433,6 +433,10 @@ class App(core.Viewer):
         self.pl_gap = None  # where the file on screen was, when it is removed from the play list
         self.recent_urls = [u for u in settings.get("recent_urls", []) if isinstance(u, str)][:10]
         self.dl_token = 0  # the download in progress; a newer open cancels it
+        self.dl_url = ""  # its link
+        self.link_of = {}  # downloaded file (normcase path) -> the link it came from, for the address box
+        self.bar_addr = None  # the address the bottom bar was last given
+        self.bar_next = 0.0  # when the bottom bar is next updated
         self.live = None  # the camera or stream on screen ("camera:Name" or its link), instead of a file
         self.recorder = None  # Record (R): what is shown, in 3D, to a file or a stream
         self.rec_key = None  # the picture and settings last sent to the recorder
@@ -733,9 +737,10 @@ class App(core.Viewer):
             user32.KillTimer(hwnd, TAP_TIMER)
             self.toolbar.toggle()
             return 0
-        if msg == WM_MOUSEMOVE and self.toolbar:  # the mouse at the top edge brings the toolbar
+        if msg == WM_MOUSEMOVE and self.toolbar:  # the mouse at the top or bottom edge brings the toolbar
             y = ctypes.c_short(lp >> 16 & 0xFFFF).value
-            if y < max(48 * self.toolbar.scale(), self.client_size()[1] * 0.06):
+            edge = max(48 * self.toolbar.scale(), self.client_size()[1] * 0.06)
+            if y < edge or y > self.client_size()[1] - edge:
                 self.toolbar.show()
         if msg in (core.WM_SIZE, WM_MOVE, core.WM_EXITSIZEMOVE) and self.toolbar:
             if msg == core.WM_SIZE and wp == 1:  # minimized
@@ -1082,6 +1087,7 @@ class App(core.Viewer):
         """Windows' scan dialog; the scanned picture opens like a file."""
         self.dl_token += 1
         token = self.dl_token
+        self.dl_url = ""
         self.show_note("scanning: choose the scanner and press Scan in the Windows dialog", 0)
 
         def work():
@@ -1328,13 +1334,16 @@ class App(core.Viewer):
 
     # ---- open URL (Ctrl+U) -------------------------------------------------------------
     def open_url_dialog(self):
-        """Asks for a link; one on the clipboard is filled in (handy on a tablet)."""
+        """Asks for a link. Its box shows the bottom bar's address; a link newly copied (not one
+        already opened) is filled in instead (handy on a tablet)."""
         prefill = ""
         try:
             got = clipboard.read(self.hwnd)
             if got and got[0] == "text":
                 prefill = next((ln.strip() for ln in got[1].splitlines()
                                 if download.is_url(ln) or live.is_stream_url(ln.strip())), "")
+            if prefill in self.recent_urls or prefill == self.address():
+                prefill = ""
         except Exception:
             pass
         self.panels.open_url_dialog(prefill)
@@ -1351,6 +1360,58 @@ class App(core.Viewer):
             self.open_url(item["url"], item.get("ref", ""))
             self.bring_to_front()
 
+    # ---- bottom bar: timeline and address box ------------------------------------------
+    def address(self):
+        """The address of what is on screen: its link, or the file's path."""
+        if self.live:
+            return self.live
+        if self.path:
+            return self.link_of.get(os.path.normcase(self.path), self.path)
+        return ""
+
+    def _bar_step(self, now):
+        if not self.panels or now < self.bar_next:
+            return
+        self.bar_next = now + 0.1
+        addr = self.address()
+        if addr != self.bar_addr and self.panels.set_address(addr):
+            self.bar_addr = addr
+        visible = self.toolbar.visible and not user32.IsIconic(self.hwnd)
+        if not visible and self.panels.bar is None:
+            return
+        if self.panels.bar is not None and self.panels.bar.busy():
+            self.toolbar.last_use = now  # typing or dragging there keeps the toolbar up
+        s = self.toolbar.scale()
+        cw, ch = self.client_size()
+        o = wt.POINT(0, 0)
+        user32.ClientToScreen(self.hwnd, ctypes.byref(o))
+        w = min(cw - int(40 * s), int(1400 * s))
+        v = self.video
+        timeline = None
+        if v is not None and not getattr(v, "live", False) and getattr(v, "duration", 0) > 0:
+            timeline = (v.shown, v.duration)
+        self.panels.update_bar(visible, (o.x + (cw - w) // 2, o.y + ch - int(12 * s), w), self.theme, timeline)
+
+    def seek_to(self, t):
+        if self.video is not None and not getattr(self.video, "live", False):
+            self.video.seek(t)
+            self.dirty = True
+
+    def open_address(self, text):
+        """Open what was typed or pasted in the address box: a link or a path. False if it is
+        neither."""
+        if text.startswith(live.CAMERA_PREFIX):
+            self.open_live(text)
+        elif download.is_url(text) or live.is_link_source(text):
+            self.open_url(text)
+        elif os.path.isfile(text) and (media.kind(text) or panels.is_playlist(text)):
+            self.open(text)
+        elif os.path.isdir(text) and first_in_folders([text]):
+            self.open(first_in_folders([text]))
+        else:
+            return False
+        return True
+
     def open_url(self, url, referer="", then="open"):
         """Download a picture or video from a direct link, then open it (or add it to the play
         list). Stream links play live, and video site links (YouTube) stream from the site."""
@@ -1358,6 +1419,7 @@ class App(core.Viewer):
         if live.is_link_source(url):
             self.open_live(url)
             return
+        self.dl_url = url
         self.recent_urls = ([url] + [u for u in self.recent_urls if u != url])[:10]
         self.settings["recent_urls"] = self.recent_urls
         self.dl_token += 1
@@ -1616,6 +1678,7 @@ class App(core.Viewer):
                     self.step_file(1)
         if self.toolbar:
             self.toolbar.tick(now)
+            self._bar_step(now)
         if self.export_clear and now > self.export_clear:
             self.export_clear = 0.0
             self.export_status = ""
@@ -1685,6 +1748,8 @@ class App(core.Viewer):
         elif cmd == "dl_done":
             if msg["dl"] == self.dl_token:
                 self.show_note("", 0.1)
+                if self.dl_url:
+                    self.link_of[os.path.normcase(os.path.abspath(msg["path"]))] = self.dl_url
                 if msg.get("then") == "playlist":
                     self.add_to_playlist([msg["path"]])
                 else:
