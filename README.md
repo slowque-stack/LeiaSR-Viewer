@@ -5,7 +5,7 @@ A standalone Windows 11 app that shows photos, videos and 3D models in glasses-f
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
-- **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them.
+- **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds and Gaussian splats) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
@@ -76,7 +76,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
-| Drag, right-drag, wheel, `Space`, `Home`, `U` | 3D models: turn, move, zoom, turntable, reset the view, up axis (see [3D models](#3d-models)) |
+| Drag, right-drag, wheel, `Space`, `Home`, `U`, `I` | 3D models: turn, move, zoom, turntable, reset the view, up axis, inside / outside (see [3D models](#3d-models)) |
 | `F1` | Help |
 | `Esc` | Quit (ends a slideshow first) |
 
@@ -118,17 +118,21 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl` or `.ply` file like any picture. Each eye
 | `Space`, or **Turn** on the toolbar | Turntable: it turns round slowly by itself |
 | `Home`, or **Reset view** | Show the whole model again |
 | `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
+| `I`, or **Inside / Outside** | Stand inside the model and look around, or see it from outside |
 | `[` / `]` | Point clouds: smaller / bigger points |
 | `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
 
 Since the wheel zooms, go through a folder of models with `N` / `P`. At a 3D strength of about 5.5 % the depth is life-size on a 27" monitor seen from 60 cm; the usual 3 % is easier on the eyes.
+
+**Inside a scene.** Splat scenes made from a photo or a panorama open with you standing where the camera was, because from outside they are only a shell. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up and down. `Space` looks around slowly, and `Home` brings you back to the start. The depth follows what is in front of you: 3D strength is spread between the near and the far things in view. `I` switches between inside and outside for any model, such as a room or a car's interior. Walk far from where the camera stood and you see holes and smears, since the scene has nothing there.
 
 What is shown:
 
 - **GLB / glTF 2.0**: colours, textures, normal maps, metal and roughness, glow, cut-out and see-through materials. Figures with a skeleton stand in the pose they were saved in; animations aren't played. Files compressed with Draco or Meshopt can't be read yet, and KTX2 textures aren't shown.
 - **OBJ**: with its `.mtl` file and textures, or vertex colours.
 - **STL**: text and binary, with Z up.
-- **PLY**: meshes and point clouds, with their colours or texture. Gaussian splat files are shown as points for now.
+- **PLY**: meshes and point clouds, with their colours or texture.
+- **Gaussian splats** in PLY files, as 3D Gaussian Splatting and most tools since write them: real splats, with the colours that change with the direction you look from. They are sorted again as you turn, so near ones always cover far ones. A scene of 10 million splats takes about 7 s to open and 2.5 GB of memory while it does. Compressed splat files (SuperSplat's compressed PLY, SPLAT, KSPLAT, SPZ) can't be read yet; save them as a plain PLY.
 
 Textures and other files that a model names are read only from the model's own folder and the folders in it, so keep them together. Parts that can't be shown are named in the title bar.
 

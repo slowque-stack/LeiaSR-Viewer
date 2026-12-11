@@ -3,7 +3,7 @@ Drawing 3D models (model3d.Model) in glasses-free 3D, with OpenGL.
 
 As with SHARP scenes, the screen is a window: each eye's view is drawn from where the LeiaSR eye
 tracker sees that eye, so moving your head looks around the model. The mouse turns, moves and
-zooms the model behind (and a little in front of) that window.
+zooms the model behind (and a little in front of) that window. A scene can also be seen from inside.
 
 Units: the model is scaled so that its radius is 1, the screen is the plane z = 0 with z towards
 you, and the eyes are normally EYE_DIST in front of it.
@@ -22,6 +22,7 @@ NEUTRAL_MM = np.array([0.0, 0.0, 600.0])  # straight in front of the screen cent
 IPD_MM = 63.0
 MARGIN = 1.1  # half the screen's smaller side: the model with a little room around it
 EYE_DIST = 3.57 * MARGIN  # 60 cm in front of a 27" 16:9 screen, in the same units
+INSIDE_DIST = MARGIN * 16 / 9 / math.tan(math.radians(35.0))  # inside a scene the screen shows 70 degrees
 FRONT = 0.35 * EYE_DIST  # nothing comes further out of the screen than this: it would be hard to look at
 ZOOM_MIN, ZOOM_MAX = 0.1, 200.0
 UPS = ["y", "z", "-y", "-z"]
@@ -31,22 +32,38 @@ _UP = {"y": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "z": [[1, 0, 0], [0, 0, 1], [0, -
 SPIN_SPEED = 20.0  # degrees per second of the turntable (Space)
 
 
+class Frame:
+    """Where the model is for one picture: a point p of it is at rot * (p - pivot) * scale + (0, 0, shift) in
+    view units. The eyes are dist in front of the screen, which is 2 hw wide and 2 hh high; what is nearer
+    to the eyes than nearest isn't drawn."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+        # rounded: a saved picture's shape differs from the window's by part of a pixel
+        self.key = (self.scale, self.shift, self.dist, round(self.hw, 2), round(self.hh, 2), self.nearest,
+                    tuple(self.pivot), self.rot.tobytes())
+
+
 class View:
-    """How the model is turned, moved and zoomed."""
+    """How the model is turned, moved and zoomed. Seen from outside, it turns around the middle of the
+    screen. Inside, you stand in it: you look around from one place, and zooming walks you forward."""
 
     def __init__(self, model, aspect=16 / 9):
         self.model = model
         self.up = model.up
+        self.inside = model.inside
         self.point_scale = 1.0
         self.reset(aspect)
 
     def reset(self, aspect=16 / 9):
-        """Back to the start: seen a little from the side and above, as big as fits a window of this shape
-        however it is turned around."""
-        self.yaw, self.pitch = -30.0, 15.0
+        """Back to the start: inside, the place the scene was made from, or the middle; outside, a little
+        from the side and above, as big as fits a window of this shape however it is turned around."""
+        self.yaw, self.pitch = (0.0, 0.0) if self.inside else (-30.0, 15.0)
+        self.settled = None  # the view that range was last found right for
+        self.range = None  # inside: how far away the near and the far things in view are, in the model's units
         box = np.abs(np.array(_UP[self.up], float)) @ self.model.box / self.model.radius
         hw, hh = window(aspect, {})
-        p = math.radians(self.pitch)
+        p = math.radians(15.0)
         wide, tall = math.hypot(box[0], box[2]), box[1]
         lo, hi = 0.5, 4.0
         for _ in range(20):
@@ -59,11 +76,15 @@ class View:
                     fits = fits and depth < EYE_DIST * 0.8 and abs(y) * EYE_DIST / (EYE_DIST - depth) <= hh * 0.95
             lo, hi = (z, hi) if fits else (lo, z)
         self.fit = self.zoom = lo
-        self.pivot = np.zeros(3)  # the point of the model at the screen's centre, in the model's units
+        # the point of the model at the screen's centre (inside: where you stand), in the model's units
+        self.pivot = np.zeros(3)
+        if self.inside and self.model.inside:
+            self.pivot = -np.asarray(self.model.center, float)  # the model's own 0
 
     def key(self):
         """Changes whenever the picture does."""
-        return (id(self.model), self.up, self.yaw, self.pitch, self.zoom, tuple(self.pivot), self.point_scale)
+        return (id(self.model), self.up, self.inside, self.yaw, self.pitch, self.zoom, tuple(self.pivot),
+                self.range, self.point_scale)
 
     def rotation(self):
         y, p = math.radians(self.yaw), math.radians(self.pitch)
@@ -71,26 +92,98 @@ class View:
         tilt = np.array([[1, 0, 0], [0, math.cos(p), -math.sin(p)], [0, math.sin(p), math.cos(p)]])
         return tilt @ turn @ np.array(_UP[self.up], float)
 
+    def dist(self):
+        """From the eyes to the screen. Inside, the screen shows a wider angle than it really has."""
+        return INSIDE_DIST if self.inside else EYE_DIST
+
+    # ---- what the mouse and the keys do ----------------------------------------------------
     def turn(self, yaw, pitch=0.0):
         self.yaw = (self.yaw + yaw + 180.0) % 360.0 - 180.0
         self.pitch = min(90.0, max(-90.0, self.pitch + pitch))
 
+    def drag(self, dx, dy, aspect, opts):
+        """Turn by a drag, in window heights (right and down). Inside, the scene stays under the mouse."""
+        if self.inside:
+            angle = 2.0 * math.degrees(math.atan(window(aspect, opts)[1] / INSIDE_DIST))
+            self.turn(-dx * angle, -dy * angle)
+        else:
+            self.turn(dx * 200.0, dy * 200.0)
+
+    def spin(self, secs):
+        self.turn(SPIN_SPEED * secs * (0.4 if self.inside else 1.0))
+
+    def set_inside(self, inside, aspect=16 / 9):
+        self.inside = inside
+        self.reset(aspect)
+
     def zoom_by(self, factor):
-        self.zoom = min(ZOOM_MAX, max(ZOOM_MIN, self.zoom / self.fit * factor)) * self.fit
+        if self.inside:  # walk: a step is a part of the way to what is in view
+            near, far = self.range or (0.1 * self.model.radius, self.model.radius)
+            step = math.log(factor) / math.log(1.1) * 0.06 * near ** (2 / 3) * far ** (1 / 3)
+            self._walk(self.rotation().T @ np.array([0.0, 0.0, -step]))
+        else:
+            self.zoom = min(ZOOM_MAX, max(ZOOM_MIN, self.zoom / self.fit * factor)) * self.fit
+
+    def _walk(self, by):
+        home = np.abs(self.model.center) if self.model.inside else 0.0  # it may be outside the box
+        lim = np.maximum(self.model.box * 1.2, home) + 0.02 * self.model.radius
+        self.pivot = np.clip(self.pivot + by, -lim, lim)
 
     def next_up(self, aspect=16 / 9):
         self.up = UPS[(UPS.index(self.up) + 1) % len(UPS)]
         self.reset(aspect)
 
     def move(self, dx, dy, opts):
-        """Slide the model by a part of the screen plane (x right, y up); it then turns around what is
-        in the middle of the screen."""
+        """Slide the model by a part of the screen plane (x right, y up). From outside, it then turns
+        around what is in the middle of the screen."""
+        if self.inside:
+            self._walk(-(self.rotation().T @ np.array([dx, dy, 0.0])) * self._screen_at(opts) / INSIDE_DIST)
+            return
         at = self.depth_shift(opts)
         s = self.zoom / self.model.radius * EYE_DIST / (EYE_DIST - at)
         pivot = self.pivot - self.rotation().T @ np.array([dx, dy, 0.0]) / s
         lim = np.maximum(self.model.box, self.model.radius * 0.05)
         self.pivot = np.clip(pivot, -lim, lim)  # never lost off the side
 
+    # ---- inside: the depth of what is in view -----------------------------------------------
+    def _measure(self, aspect, opts):
+        hw, hh = window(aspect, opts)
+        p = (self.model.sample - self.pivot) @ self.rotation().T
+        z = -p[:, 2]
+        seen = (z > 1e-4 * self.model.radius) & (np.abs(p[:, 0]) < z * hw / INSIDE_DIST) & \
+               (np.abs(p[:, 1]) < z * hh / INSIDE_DIST)
+        if seen.sum() < 30:
+            return self.range or (0.2 * self.model.radius, self.model.radius)
+        near, far = np.percentile(z[seen], [4, 96])
+        return float(near), float(max(far, near * 1.25))
+
+    def settle(self, secs, aspect, opts):
+        """Inside, the depth follows what comes into view, smoothly. True if the picture changed."""
+        if not self.inside:
+            return False
+        view = (self.yaw, self.pitch, self.up, tuple(self.pivot), window(aspect, opts))
+        if view == self.settled:
+            return False
+        want, have = self._measure(aspect, opts), self.range
+        if have is None:
+            self.range = want
+            return True
+        k = 1.0 - math.exp(-secs / 0.35)
+        new = tuple(math.exp(math.log(h) + (math.log(w) - math.log(h)) * k) for h, w in zip(have, want))
+        if max(abs(math.log(w / h)) for h, w in zip(have, want)) < 0.003:
+            self.settled = view
+            return False
+        self.range = new
+        return True
+
+    def _screen_at(self, opts):
+        """Inside: how far away what sits on the screen is, in the model's units. Depth focus 1: the near
+        things, 0: the far ones."""
+        near, far = self.range or (0.2 * self.model.radius, self.model.radius)
+        f = min(max(float(opts.get("depth_focus", 0.5)), 0.0), 1.0)
+        return 1.0 / (1.0 / far + f * (1.0 / near - 1.0 / far))
+
+    # ---- for drawing --------------------------------------------------------------------------
     def depth_shift(self, opts):
         """How far the pivot sits in front of the screen: depth focus 0.5 puts it on the screen, 1 the
         model's front, 0 its back. A model zoomed until its front would touch you is moved back."""
@@ -100,32 +193,49 @@ class View:
         at = -(2.0 * f - 1.0) * min(self.zoom, max(front, 0.0))
         return at - max(0.0, at + front - FRONT)
 
+    def frame(self, aspect, opts):
+        hw, hh = window(aspect, opts)
+        if not self.inside:
+            return Frame(rot=self.rotation(), scale=self.zoom / self.model.radius, pivot=self.pivot, hw=hw, hh=hh,
+                         shift=self.depth_shift(opts), dist=EYE_DIST, nearest=EYE_DIST - 1.3 * FRONT)
+        if self.range is None:
+            self.range = self._measure(aspect, opts)
+        scale = INSIDE_DIST / self._screen_at(opts)
+        return Frame(rot=self.rotation(), scale=scale, pivot=self.pivot, hw=hw, hh=hh, shift=INSIDE_DIST,
+                     dist=INSIDE_DIST, nearest=0.5 * self.range[0] * scale)
+
+    def eyes(self, eyes_mm, aspect, opts):
+        """The two eyes in view units. eyes_mm: as tracked, in mm in front of the screen; None: straight
+        in front. The 3D strength is the disparity, in % of the picture width, between the front and the
+        back of the model (inside: of what is in view); looking around is scaled with it, so shapes stay
+        solid."""
+        if eyes_mm is None:
+            eyes_mm = (NEUTRAL_MM - (IPD_MM / 2, 0, 0), NEUTRAL_MM + (IPD_MM / 2, 0, 0))
+        left, right = (np.asarray(e, float) for e in eyes_mm)
+        head = (left + right) / 2
+        look = 1.0 if opts.get("lookaround", True) else 0.0
+        d = self.dist()
+        width = float(opts.get("depth_strength", 3.0)) / 100.0 * 2 * window(aspect, opts)[0]
+        if self.inside:
+            near, far = self.range or self._measure(aspect, opts)
+            base, closest = width / (self._screen_at(opts) * (1.0 / near - 1.0 / far)), 0.6 * d
+        else:
+            r = min(self.fit, 0.5 * d)  # how far the model reaches to the front and the back
+            base, closest = width * (d * d - r * r) / (2 * r * d), FRONT + 0.2 * d
+        out = []
+        for e in (left, right):
+            m = ((head - NEUTRAL_MM) * look + (e - head)) * base / IPD_MM
+            out.append((m[0], m[1], max(d + m[2], closest)))
+        if opts.get("swap"):
+            out.reverse()
+        return out
+
 
 def window(aspect, opts):
     """Half width and half height of the screen in view units, for a window of this shape."""
     if (aspect >= 1.0) == (opts.get("fit") != "cover"):
         return MARGIN * aspect, MARGIN
     return MARGIN, MARGIN / aspect
-
-
-def eye_positions(eyes_mm, view, aspect, opts):
-    """The two eyes in view units. eyes_mm: as tracked, in mm in front of the screen; None: straight
-    in front. The 3D strength is the disparity, in % of the picture width, between the front and the
-    back of the model; looking around is scaled with it, so shapes stay solid."""
-    if eyes_mm is None:
-        eyes_mm = (NEUTRAL_MM - (IPD_MM / 2, 0, 0), NEUTRAL_MM + (IPD_MM / 2, 0, 0))
-    left, right = (np.asarray(e, float) for e in eyes_mm)
-    head = (left + right) / 2
-    look = 1.0 if opts.get("lookaround", True) else 0.0
-    d, r = EYE_DIST, min(view.fit, 0.5 * EYE_DIST)  # r: how far the model reaches to the front and back
-    g = float(opts.get("depth_strength", 3.0)) / 100.0 * 2 * window(aspect, opts)[0] * (d * d - r * r) / (2 * r * d) / IPD_MM
-    out = []
-    for e in (left, right):
-        m = ((head - NEUTRAL_MM) * look + (e - head)) * g
-        out.append((m[0], m[1], max(d + m[2], FRONT + 0.2 * d)))
-    if opts.get("swap"):
-        out.reverse()
-    return out
 
 
 VERT = """
@@ -307,10 +417,17 @@ class ModelRenderer:
         self.vao = GL.glGenVertexArrays(1)
         self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
         self.samples = min(4, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
+        self.splat_r = None  # the Gaussian splat renderer, made on first use
         self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
 
     # ---- models on the graphics card -----------------------------------------------------
     def upload(self, model):
+        if model.splats is not None:
+            if self.splat_r is None:
+                import splat_view
+                self.splat_r = splat_view.SplatRenderer()
+            self.splat_r.upload(model.splats)
+            return
         if model.uploaded:
             return
         bufs, texs, vaos, made = [], [], [], {}
@@ -371,7 +488,17 @@ class ModelRenderer:
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         return tex
 
+    def news(self):
+        """A new order of the splats is ready: the picture needs drawing again."""
+        return self.splat_r is not None and self.splat_r.update()
+
+    def version(self):
+        """Changes when the splats were put in a new order."""
+        return self.splat_r.orders if self.splat_r is not None else 0
+
     def release(self, model):
+        if model is not None and self.splat_r is not None and self.splat_r.splats is model.splats:
+            self.splat_r.release()
         if model is None or not model.uploaded:
             return
         bufs, texs, vaos = model.uploaded
@@ -420,11 +547,12 @@ class ModelRenderer:
             GL.glDeleteFramebuffers(len(fbos), fbos)
             GL.glDeleteTextures(texs)
 
-    def draw_eye(self, view, eye, w, h, aspect, opts):
-        """One eye's view into the plain framebuffer, which is returned with the near and far distance."""
+    def draw_eye(self, view, f, eye, w, h):
+        """One eye's view into the plain framebuffer, which is returned with the near and far distance.
+        f: view.frame()."""
         model = view.model
         fbos = self._target(w, h)
-        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[0])
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[0 if model.splats is None else 1])
         GL.glViewport(0, 0, w, h)
         for cap in (GL.GL_BLEND, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE, GL.GL_STENCIL_TEST, GL.GL_FRAMEBUFFER_SRGB,
                     GL.GL_DEPTH_TEST):  # the weaver owns GL state between our passes
@@ -438,12 +566,12 @@ class ModelRenderer:
         GL.glUseProgram(self.back)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
 
-        hw, hh = window(aspect, opts)
-        shift = view.depth_shift(opts)
-        rot, scale = view.rotation(), view.zoom / model.radius
-        d = eye[2]
-        near = 0.1 * EYE_DIST
-        reach = float(np.linalg.norm(model.box) + np.linalg.norm(view.pivot)) * scale
+        if model.splats is not None:
+            self.splat_r.draw(f, eye, w, h)
+            return fbos[1], 0.0, 0.0
+        hw, hh, rot, scale, shift, d = f.hw, f.hh, f.rot, f.scale, f.shift, eye[2]
+        near = 0.4 * f.nearest if view.inside else 0.1 * EYE_DIST
+        reach = float(np.linalg.norm(model.box) + np.linalg.norm(f.pivot)) * scale
         far = max(d - shift + reach * 1.5, near * 4.0)
         k = near / d
         x0, x1, y0, y1 = (-hw - eye[0]) * k, (hw - eye[0]) * k, (-hh - eye[1]) * k, (hh - eye[1]) * k
@@ -454,7 +582,7 @@ class ModelRenderer:
         GL.glUseProgram(self.prog)
         GL.glUniformMatrix3fv(L["rot"], 1, True, rot.astype(np.float32))
         GL.glUniform1f(L["scale"], scale)
-        GL.glUniform3f(L["pivot"], *view.pivot)
+        GL.glUniform3f(L["pivot"], *f.pivot)
         GL.glUniform3f(L["eye"], *eye)
         GL.glUniform1f(L["shift"], shift)
         GL.glUniformMatrix4fv(L["proj"], 1, True, proj.astype(np.float32))
@@ -501,7 +629,7 @@ class ModelRenderer:
             if p.col is None:
                 GL.glVertexAttrib4f(3, 1.0, 1.0, 1.0, 1.0)
             if p.points:  # about the distance between points on a surface, so that they close up
-                size = view.point_scale * 3.0 / math.sqrt(max(len(p.pos), 1)) * view.zoom
+                size = view.point_scale * 3.0 / math.sqrt(max(len(p.pos), 1)) * scale * model.radius
                 GL.glUniform1f(L["pointPx"], size * h / (2 * hh) * d)
                 GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
             else:
@@ -524,19 +652,26 @@ class ModelRenderer:
     def draw(self, view, eyes, fbo, eye_w, eye_h, scale, aspect, opts):
         """Both eyes' views, side by side into fbo, drawn at `scale` of its size."""
         self.upload(view.model)
+        f = view.frame(aspect, opts)
+        if view.model.splats is not None:
+            self.splat_r.prepare(view.model.splats, f)
         w, h = max(16, int(eye_w * scale)), max(16, int(eye_h * scale))
         for i, e in enumerate(eyes):
             if i == 0 or tuple(e) != tuple(eyes[0]):
-                src, _, _ = self.draw_eye(view, e, w, h, aspect, opts)
+                src, _, _ = self.draw_eye(view, f, e, w, h)
             GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src)
             GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo)
             GL.glBlitFramebuffer(0, 0, w, h, i * eye_w, 0, (i + 1) * eye_w, eye_h, GL.GL_COLOR_BUFFER_BIT, GL.GL_LINEAR)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
 
-    def picture(self, view, eye, w, h, opts, depth=False):
-        """One eye's view as an RGB array; depth=True: (picture, uint16 depth map, white = near)."""
+    def picture(self, view, eye, w, h, opts, depth=False, now=True):
+        """One eye's view as an RGB array; depth=True: (picture, uint16 depth map, white = near).
+        now=False: splats may be in the order for a moment ago, as on screen, which is quicker."""
         self.upload(view.model)
-        fbo, near, far = self.draw_eye(view, eye, w, h, w / h, opts)
+        f, splats = view.frame(w / h, opts), view.model.splats
+        if splats is not None:
+            self.splat_r.prepare(splats, f, now)
+        fbo, near, far = self.draw_eye(view, f, eye, w, h)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
         GL.glPixelStorei(GL.GL_PACK_ALIGNMENT, 1)
         img = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, outputType=bytes),
@@ -544,10 +679,13 @@ class ModelRenderer:
         img = np.ascontiguousarray(img[::-1])
         d = None
         if depth:
-            z = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, outputType=bytes),
-                              np.float32).reshape(h, w)[::-1]
-            hit = z < 1.0
-            inv = (1.0 - z.astype(np.float64) * (1.0 - near / far)) / near  # 1 / distance
+            if splats is None:
+                z = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, outputType=bytes),
+                                  np.float32).reshape(h, w)[::-1]
+                hit = z < 1.0
+                inv = (1.0 - z.astype(np.float64) * (1.0 - near / far)) / near  # 1 / distance
+            else:
+                inv, hit = self._splat_depth(f, eye, w, h)
             d = np.zeros((h, w), np.uint16)
             if hit.any():
                 lo, hi = np.percentile(inv[hit][::16], [0.5, 99.9])
@@ -555,3 +693,24 @@ class ModelRenderer:
                 d[hit] = (np.clip((inv[hit] - lo) / max(hi - lo, 1e-9), 0, 1) * 65535).astype(np.uint16)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
         return (img, d) if depth else img
+
+    def _splat_depth(self, f, eye, w, h):
+        """1 / distance at each pixel, the mean of its splats as they cover each other, and where there are any."""
+        tex, fbo = GL.glGenTextures(1), GL.glGenFramebuffers(1)
+        try:
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA16F, w, h, 0, GL.GL_RGBA, GL.GL_FLOAT, None)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+            GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, tex, 0)
+            GL.glClearBufferfv(GL.GL_COLOR, 0, np.zeros(4, np.float32))
+            self.splat_r.draw(f, eye, w, h, depth=True)
+            a = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_RGBA, GL.GL_FLOAT, outputType=bytes),
+                              np.float32).reshape(h, w, 4)[::-1]
+        finally:
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+            GL.glDeleteFramebuffers(1, [fbo])
+            GL.glDeleteTextures([tex])
+        hit = a[..., 3] > 0.3
+        return np.where(hit, a[..., 0] / np.maximum(a[..., 3], 1e-6), 0.0).astype(np.float64), hit

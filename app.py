@@ -190,7 +190,8 @@ HELP_LINES = [
     ("Depth focus", "PgUp / PgDn"),
     ("AI depth model", "D  (Small / Large / Apple Depth Pro 2 if installed)"),
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
-    ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis"),
+    ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
+                  "I inside / outside"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
@@ -216,10 +217,14 @@ TOOLBAR_TIPS = {
                  "Tap to step through 3, 5, 10, 20, 30 and 60 seconds.", "+ / − during a slideshow"),
     "play": ("Play / pause", "Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.",
              "Space"),
-    "z-": ("Zoom out", "Make the 3D model smaller. Hold to keep going. Pinch, or turn the mouse wheel, to zoom too.", "−"),
-    "z+": ("Zoom in", "Make the 3D model bigger. Hold to keep going. Pinch, or turn the mouse wheel, to zoom too.", "+"),
+    "z-": ("Zoom out", "Make the 3D model smaller; inside a scene, walk back. Hold to keep going. Pinch, or turn the "
+           "mouse wheel, to zoom too.", "−"),
+    "z+": ("Zoom in", "Make the 3D model bigger; inside a scene, walk forward. Hold to keep going. Pinch, or turn the "
+           "mouse wheel, to zoom too.", "+"),
     "home": ("Reset view", "Show the whole 3D model again, as when it was opened. Drag the model to turn it; drag with "
              "the right mouse button to move it.", "Home"),
+    "inside": ("Inside / outside", "Stand inside the 3D model and look around, or see it from outside and turn it. Scenes "
+               "made from a photo or a panorama open inside.", "I"),
     "up": ("Up axis", "Which of the model's axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to "
            "step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.", "U"),
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
@@ -299,7 +304,7 @@ TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
     "prev": "Open a file first.", "next": "Open a file first.",
     "play": "For videos, slideshows and 3D models.",
-    "z-": "For 3D models.", "z+": "For 3D models.", "home": "For 3D models.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
+    "z-": "For 3D models.", "z+": "For 3D models.", "home": "For 3D models.", "inside": "For 3D models.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
@@ -684,6 +689,8 @@ class App(core.Viewer):
             [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), has_model, repeat=True),
              B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), has_model, repeat=True),
              B("home", "\uE80F", "Reset view", lambda: key(core.VK_HOME), has_model),
+             B("inside", "\uE707", lambda: "Inside" if has_model() and self.model and self.model.inside else "Outside",
+               lambda: key(ord("I")), has_model, lambda: bool(has_model() and self.model and self.model.inside)),
              B("up", "\uE74A", lambda: "Up: " + (model_view.UP_NAMES[self.model.up] if has_model() and self.model else "Y"),
                lambda: key(ord("U")), has_model)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
@@ -729,6 +736,9 @@ class App(core.Viewer):
             m.zoom_by(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
         elif vk == ord("U"):
             m.next_up(self._aspect())
+        elif vk == ord("I"):
+            m.set_inside(not m.inside, self._aspect())
+            self.show_note("inside: drag to look around, wheel to walk" if m.inside else "from outside: drag to turn it")
         elif vk in (core.VK_OEM_4, core.VK_OEM_6) and m.model.points:
             m.point_scale = min(8.0, max(0.125, m.point_scale * (1.25 if vk == core.VK_OEM_6 else 0.8)))
         elif vk in (ord("L"), ord("H")):
@@ -762,7 +772,7 @@ class App(core.Viewer):
                 return True
             cw, ch = self.client_size()
             if what == "turn":
-                self.model.turn((x - x0) * 200.0 / ch, (y - y0) * 200.0 / ch)
+                self.model.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts)
             else:
                 unit = 2.0 * model_view.window(cw / ch, self.opts)[1] / ch
                 self.model.move((x - x0) * unit, (y0 - y) * unit, self.opts)
@@ -1287,12 +1297,13 @@ class App(core.Viewer):
                 message_box("Recording to %s stopped:\n\n%s" % (r.name, r.error))
             elif self.mode == "model" and self.model is not None and not self.card_args:
                 o, now = self.opts, time.perf_counter()
-                key = (self.model.key(), o["depth_strength"], o["depth_focus"], o["swap"], self._aspect())
+                key = (self.model.key(), o["depth_strength"], o["depth_focus"], o["swap"], self._aspect(),
+                       self.model_r.version() if self.model_r else 0)
                 if key != self.rec_key and now - self.rec_at >= 1 / 31.0:
                     self.rec_key, self.rec_at = key, now
                     opts = convert.default_opts(depth_strength=o["depth_strength"], depth_focus=o["depth_focus"],
                                                 swap=o["swap"])
-                    r.push(self.model_frame(1080, depth=r.fmt in ("2d", "rgbd")), opts)
+                    r.push(self.model_frame(1080, depth=r.fmt in ("2d", "rgbd"), now=False), opts)
             elif self.frames and not self.card_args:
                 frame = self.frames[self.frame_i % len(self.frames)]
                 o = self.opts
@@ -1892,7 +1903,7 @@ class App(core.Viewer):
             self._title()
         if self.spin and self.mode == "model" and self.model is not None and \
                 (self.drag is None or self.drag[0] != "turn"):
-            self.model.turn(model_view.SPIN_SPEED * min(dt, 0.1))
+            self.model.spin(min(dt, 0.1))
             self.dirty = True
         super().step()
         self._record_step()

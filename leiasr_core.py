@@ -1046,18 +1046,16 @@ class Viewer:
         self.scene_eyes = None
 
     def composite_model(self):
-        import model_view as mv
         cw, ch = self.client_size()
-        eyes = mv.eye_positions(None if self.flat else self.scene_eyes, self.model, cw / ch, self.opts)
+        eyes = self.model.eyes(self.scene_eyes, cw / ch, self.opts)
         if self.flat:  # 2D: both eyes see it from straight in front
-            eyes = [(0.0, 0.0, mv.EYE_DIST)] * 2
+            eyes = [(0.0, 0.0, self.model.dist())] * 2
         self.model_renderer().draw(self.model, eyes, self.fbo, self.eye_w, self.eye_h, self.model_scale, cw / ch,
                                    self.opts)
 
-    def model_frame(self, height=2160, depth=False):
+    def model_frame(self, height=2160, depth=False, now=True):
         """The model as it is turned now, seen from straight in front, as a source for convert.render:
-        a left and a right view, or (depth=True) a picture and its depth map."""
-        import model_view as mv
+        a left and a right view, or (depth=True) a picture and its depth map. now: see ModelRenderer.picture."""
         cw, ch = self.client_size()
         w, h = int(round(height * cw / ch / 2)) * 2, height
         if w > 3840:
@@ -1065,10 +1063,10 @@ class Viewer:
         r, o = self.model_renderer(), self.opts
         try:
             if depth:
-                frame = r.picture(self.model, (0.0, 0.0, mv.EYE_DIST), w, h, o, depth=True)
+                frame = r.picture(self.model, (0.0, 0.0, self.model.dist()), w, h, o, depth=True, now=now)
             else:  # swapping the eyes is left to convert, as for files
-                eyes = mv.eye_positions(None, self.model, w / h, dict(o, swap=False))
-                frame = tuple(r.picture(self.model, e, w, h, o) for e in eyes)
+                eyes = self.model.eyes(None, w / h, dict(o, swap=False))
+                frame = tuple(r.picture(self.model, e, w, h, o, now=now) for e in eyes)
         finally:
             self.dirty = True
         return {"frames": [frame], "mode": "depth" if depth else "stereo", "par": (1.0, 1.0)}
@@ -1240,9 +1238,16 @@ class Viewer:
                 if shown != self.title_s:
                     self.title_s = shown
                     self._title()
+        model_dt = now - self.last_tick
         self.last_tick = now
         if self.scene is not None or (self.model is not None and self.mode == "model"):
             self.track_scene()
+        if self.model is not None and self.mode == "model":
+            cw, ch = self.client_size()
+            if self.model.settle(min(model_dt, 0.1), cw / ch, self.opts):
+                self.dirty = True
+            if self.model_r is not None and self.model_r.news():
+                self.dirty = True
         if self.fps > 0 and self.playing and len(self.frames) > 1:
             now = time.perf_counter()
             if now - self.last_step >= 1.0 / self.fps:

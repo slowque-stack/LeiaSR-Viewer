@@ -1,6 +1,6 @@
 """
-Reading 3D models: GLB / glTF 2.0, OBJ (with its .mtl), STL and PLY (meshes, point clouds, and
-Gaussian splats shown as points), with NumPy only.
+Reading 3D models: GLB / glTF 2.0, OBJ (with its .mtl), STL and PLY (meshes, point clouds and
+Gaussian splats), with NumPy only.
 
 load(path) returns a Model: triangles and points in the model's own axes, moved so that its centre
 is at 0, with their materials and decoded textures, ready for model_view.ModelRenderer.
@@ -62,19 +62,59 @@ class Part:
 DEFAULT = Material("default")
 
 
+class Splats:
+    """3D Gaussians: pos (n, 3), cov (n, 6) = xx xy xz yy yz zz, size (n) the longest standard deviation,
+    alpha (n) uint8. sh (n, 3 * terms) holds the colours: for each term of the spherical harmonics, red,
+    green, blue; the first term is the plain colour, the others change it with the direction it is seen from."""
+
+    def __init__(self, pos, cov, size, alpha, sh):
+        self.pos, self.cov, self.size, self.alpha, self.sh = pos, cov, size, alpha, sh
+
+    def __len__(self):
+        return len(self.pos)
+
+
 class Model:
-    def __init__(self, path, parts, up="y", notes=(), kind="3D model"):
+    def __init__(self, path, parts, up="y", notes=(), kind="3D model", splats=None, inside=False):
         self.path, self.up, self.kind = path, up, kind
         self.notes = list(notes)  # things in the file that aren't shown
-        self.parts = _finish(parts)
-        if not self.parts:
-            raise ModelError("there is nothing to show in it: no triangles and no points")
-        self.center, self.radius, self.box = _place(self.parts)
+        self.splats = splats
+        self.inside = inside  # it was made from a camera at 0 in the middle of it: start there
+        if splats is None:
+            self.parts = _finish(parts)
+            if not self.parts:
+                raise ModelError("there is nothing to show in it: no triangles and no points")
+            self.center, self.radius, self.box = _place(self.parts)
+        else:
+            self.parts = []
+            self.center, self.radius, self.box = _place_splats(splats)
         self.triangles = sum(len(p.idx) // 3 for p in self.parts if not p.points)
         self.points = sum(len(p.pos) for p in self.parts if p.points)
         self.uploaded = None  # GL objects, made by ModelRenderer.upload
+        self.sample = self._sample()
+
+    def _sample(self, n=40000):
+        """Some of its points, to measure how far away what you see is when you stand in it."""
+        if self.splats is not None:
+            p = self.splats.pos[self.splats.alpha > 90]
+            return p[::max(1, len(p) // n)].copy()
+        total = sum(len(p.pos) for p in self.parts)
+        out = [p.pos[::max(1, total // n)] for p in self.parts]
+        if sum(len(p) for p in out) < n and self.triangles:  # few, big triangles: points all over them too
+            tri = np.concatenate([p.pos[p.idx.reshape(-1, 3)] for p in self.parts if not p.points])
+            a, b, c = tri[:, 0], tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+            area = np.cumsum(np.linalg.norm(np.cross(b, c), axis=1), dtype=np.float64)
+            if np.isfinite(area[-1]) and area[-1] > 0:
+                rng = np.random.default_rng(0)
+                k = np.searchsorted(area, rng.random(n) * area[-1]).clip(0, len(a) - 1)
+                u, v = rng.random((2, n, 1)).astype(np.float32)
+                over = u + v > 1
+                out.append(a[k] + b[k] * np.where(over, 1 - u, u) + c[k] * np.where(over, 1 - v, v))
+        return np.concatenate(out)
 
     def summary(self):
+        if self.splats is not None:
+            return "%s Gaussian splats" % format(len(self.splats), ",")
         out = []
         if self.triangles:
             out.append("%s triangles" % format(self.triangles, ","))
@@ -186,6 +226,21 @@ def _place(parts):
             p.col = np.ascontiguousarray(p.col, np.uint8)
     if not np.isfinite(r) or r <= 0.0:
         r = 1.0  # a single point
+    return c, r, np.maximum(half, r * 1e-4)
+
+
+def _place_splats(s):
+    """_place for splats: the size leaves out the few far away, such as bits of sky."""
+    p = s.pos[s.alpha > 60] if (s.alpha > 60).any() else s.pos
+    p = p[::max(1, len(p) // 200000)]
+    lo, hi = np.percentile(p, 1, axis=0), np.percentile(p, 99, axis=0)
+    c, half = (lo + hi) / 2.0, (hi - lo) / 2.0
+    d = np.abs(p - c)
+    d = d[(d <= half * 1.001).all(1)]
+    r = float(np.sqrt((d ** 2).sum(1).max())) if len(d) else 0.0
+    s.pos = np.ascontiguousarray(s.pos - c, np.float32)
+    if not np.isfinite(r) or r <= 0.0:
+        r = 1.0
     return c, r, np.maximum(half, r * 1e-4)
 
 
@@ -1001,6 +1056,9 @@ def load_ply(path, status):
     vert = got.get("vertex", {})
     types = {n: t for name, _, props in elements if name == "vertex" for n, t, _ in props}
     pos = _pick(vert, ("x", "y", "z"))
+    if "packed_position" in vert:
+        raise ModelError("it holds compressed splats, which this viewer can't read yet. Save it as a plain PLY, "
+                         "for example from SuperSplat")
     if pos is None:
         raise ModelError("there are no points in it, so it can't be shown")
     pos = pos.astype(float)
@@ -1010,16 +1068,9 @@ def load_ply(path, status):
         if not np.abs(nrm).max(initial=0) > 0.5:
             nrm = None  # splat files write zeros
 
-    if "f_dc_0" in vert and "opacity" in vert:  # Gaussian splats: their centres, as points
-        col = np.full((len(pos), 4), 255, np.uint8)
-        dc = _pick(vert, ("f_dc_0", "f_dc_1", "f_dc_2")).astype(float)
-        col[:, :3] = np.clip((0.5 + 0.28209479 * np.nan_to_num(dc)) * 255.0, 0, 255)
-        keep = np.asarray(vert["opacity"], float) > -1.1  # at least a quarter opaque
-        if keep.any():
-            pos, col = pos[keep], col[keep]
-        return Model(path, [Part(pos, None, None, None, col, points=True)], "-y",
-                     ["its splats are shown as points"], "Gaussian splats")
-
+    if "f_dc_0" in vert and "opacity" in vert and "scale_0" in vert and all("rot_%d" % i in vert for i in range(4)):
+        status("building the splats\u2026")
+        return _splat_model(path, pos, vert)
     col = _ply_colors(vert, types)
     face = got.get("face", {})
     faces = face.get("vertex_indices", face.get("vertex_index"))
@@ -1089,3 +1140,64 @@ def load_ply(path, status):
     else:
         uv = None
     return Model(path, [Part(pos, idx, nrm, uv, col, mat, creased=creased)], "y", notes)
+
+
+def _splat_model(path, pos, vert):
+    """Gaussian splats, as 3D Gaussian Splatting (Inria) and most tools since write them."""
+    n = len(pos)
+
+    def column(name):
+        return np.asarray(vert[name]).astype(np.float32)
+    alpha = 1.0 / (1.0 + np.exp(-np.clip(column("opacity"), -30, 30)))
+    log = np.stack([column("scale_%d" % i) if "scale_%d" % i in vert else np.full(n, -14.0, np.float32)
+                    for i in range(3)], 1)  # flat (2D) Gaussians have no third size
+    rot = np.stack([column("rot_%d" % i) for i in range(4)], 1)
+    ok = np.isfinite(pos).all(1) & np.isfinite(rot).all(1) & ~np.isnan(log).any(1) & (log < 30).all(1) & (alpha > 0.008)
+    if not ok.any():
+        raise ModelError("there are no visible splats in it")
+    pos, alpha, rot = pos[ok], alpha[ok], rot[ok]
+    size = np.exp(log[ok])
+    rot /= np.maximum(np.linalg.norm(rot, axis=1, keepdims=True), 1e-12)
+    cov = np.empty((len(pos), 6), np.float32)
+    for at in range(0, len(pos), 1 << 20):  # in pieces: a big scene would need gigabytes otherwise
+        w, x, y, z = rot[at:at + (1 << 20)].T
+        m = np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                      2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)
+        m *= size[at:at + (1 << 20), None, :]
+        c = m @ m.transpose(0, 2, 1)
+        cov[at:at + (1 << 20)] = c[:, [0, 0, 0, 1, 1, 2], [0, 1, 2, 1, 2, 2]]
+    # f_rest_* holds all of red's terms, then green's, then blue's
+    rest = sum(("f_rest_%d" % i) in vert for i in range(45))
+    terms = {9: 4, 24: 9, 45: 16}.get(rest, 1)
+    sh = np.empty((len(pos), 3 * terms), np.float16 if terms > 1 else np.float32)
+    for c in range(3):
+        sh[:, c] = np.clip(np.nan_to_num(column("f_dc_%d" % c)[ok]), -100, 100)
+        for t in range(1, terms):
+            sh[:, 3 * t + c] = np.clip(np.nan_to_num(column("f_rest_%d" % (c * (terms - 1) + t - 1))[ok]), -100, 100)
+    inside, up = _camera_at_origin(pos[alpha > 0.3] if (alpha > 0.3).any() else pos, size.max(1)[alpha > 0.3])
+    return Model(path, [], up, kind="Gaussian splats", inside=inside,
+                 splats=Splats(pos, cov, size.max(1), (alpha * 255 + 0.5).astype(np.uint8), sh))
+
+
+def _camera_at_origin(pos, size):
+    """Splats made from a photo or a panorama have their camera at 0, with the scene in front of it or
+    all around; captures of a thing are walked around. (Was it made from 0?, the axis that points up)."""
+    step = max(1, len(pos) // 200000)
+    p, size = pos[::step], size[::step]
+    front, z = float((p[:, 2] > 0).mean()), np.abs(p[:, 2])
+    if front > 0.98 or front < 0.02:
+        # a photo: what a camera sees is a cone, wider further away, with nothing at its tip. A thing that
+        # stands on the ground at z = 0 is all on one side too
+        wide, (lo, mid, hi) = np.hypot(p[:, 0], p[:, 1]), np.percentile(z, [1, 50, 95])
+        photo = len(p) > 100 and (wide > 3 * z).mean() < 0.02 and lo > 0.03 * mid and \
+            (hi < 2 * lo or np.median(wide[z > mid]) > 1.2 * np.median(wide[z <= mid]))
+        return bool(photo), "y" if photo and front < 0.02 else "-y"  # z out of the picture, as in OpenGL, or into it
+    r = np.linalg.norm(p, axis=1)
+    sides = np.bincount(((p > 0) * [1, 2, 4]).sum(1), minlength=8) / len(p)
+    if sides.min() < 0.06 or len(size) != len(p):
+        return False, "-y"
+    # splats made from a picture's pixels grow with their distance; a trained world reaches far out
+    a, b = np.log(np.maximum(r, 1e-9)), np.log(np.maximum(size, 1e-9))
+    grows = float(np.corrcoef(a, b)[0, 1]) if a.std() > 0 and b.std() > 0 else 0.0
+    return bool(grows > 0.5 or np.percentile(r, 98) > 8 * np.median(r)), "-y"
