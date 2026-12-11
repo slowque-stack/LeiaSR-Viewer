@@ -24,7 +24,7 @@ TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "imag
          "image/bmp": ".bmp", "image/tiff": ".tif", "image/heic": ".heic", "image/avif": ".avif",
          "image/x-mpo": ".mpo", "image/mpo": ".mpo", "video/mp4": ".mp4", "video/webm": ".webm",
          "video/quicktime": ".mov", "video/x-matroska": ".mkv", "video/x-msvideo": ".avi",
-         "video/mpeg": ".mpg"}
+         "video/mpeg": ".mpg", "model/gltf-binary": ".glb", "model/stl": ".stl", "model/obj": ".obj"}
 
 
 class NotMedia(Exception):

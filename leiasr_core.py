@@ -736,6 +736,8 @@ class Viewer:
         self.scene = None       # a SHARP scene (scene.Scene) drawn instead of the depth views
         self.scene_eyes = None  # the eye positions it was last drawn for
         self.scene_scale = 0.5  # eye views drawn at this fraction of the panel size, then scaled up
+        self.model = None       # a 3D model on screen (model_view.View), in mode "model"
+        self.model_scale = 0.5  # as scene_scale, for models
         self.node_opts = {}     # opts as the node last sent them; the difference is what the viewer keys changed
         self.node_id = None     # the ComfyUI node whose content is shown, so its widgets can follow the keys
         self.dirty = True       # recomposite the SBS texture
@@ -911,6 +913,9 @@ class Viewer:
         o = self.opts
         t = self._title_prefix() + "fit=%s conv=%+dpx swap=%s" % (o["fit"], o["convergence"],
                                                             "on" if o["swap"] else "off")
+        if self.mode == "model":
+            t = self._title_prefix() + "depth=%.2f%% focus=%.2f swap=%s" % (
+                o["depth_strength"], o["depth_focus"], "on" if o["swap"] else "off")
         if self.mode == "depth":
             t += " | depth=%.2f%% focus=%.2f" % (o["depth_strength"], o["depth_focus"])
         if self.video and getattr(self.video, "live", False):
@@ -952,6 +957,7 @@ class Viewer:
         self.loc = {n: GL.glGetUniformLocation(self.prog, n)
                     for n in ("img", "dep", "rect", "mode", "sgn", "k", "focus")}
         self.scene_r = None  # the splat renderer and its framebuffer, made on first use
+        self.model_r = None  # the 3D model renderer, likewise
 
     def upload_frame(self):
         a, b = self.frames[self.frame_i % len(self.frames)]
@@ -1026,6 +1032,51 @@ class Viewer:
         self.scene = new
         self.scene_eyes = None
 
+    # ---- 3D models -----------------------------------------------------------------
+    def model_renderer(self):
+        if self.model_r is None:
+            import model_view
+            self.model_r = model_view.ModelRenderer()
+        return self.model_r
+
+    def set_model(self, view):
+        old, self.model = self.model, view
+        if old is not None and self.model_r is not None and (view is None or old.model is not view.model):
+            self.model_r.release(old.model)
+        self.scene_eyes = None
+
+    def composite_model(self):
+        import model_view as mv
+        cw, ch = self.client_size()
+        eyes = mv.eye_positions(None if self.flat else self.scene_eyes, self.model, cw / ch, self.opts)
+        if self.flat:  # 2D: both eyes see it from straight in front
+            eyes = [(0.0, 0.0, mv.EYE_DIST)] * 2
+        self.model_renderer().draw(self.model, eyes, self.fbo, self.eye_w, self.eye_h, self.model_scale, cw / ch,
+                                   self.opts)
+
+    def model_frame(self, height=2160, depth=False):
+        """The model as it is turned now, seen from straight in front, as a source for convert.render:
+        a left and a right view, or (depth=True) a picture and its depth map."""
+        import model_view as mv
+        cw, ch = self.client_size()
+        w, h = int(round(height * cw / ch / 2)) * 2, height
+        if w > 3840:
+            w, h = 3840, int(round(3840 * ch / cw / 2)) * 2
+        r, o = self.model_renderer(), self.opts
+        try:
+            if depth:
+                frame = r.picture(self.model, (0.0, 0.0, mv.EYE_DIST), w, h, o, depth=True)
+            else:  # swapping the eyes is left to convert, as for files
+                eyes = mv.eye_positions(None, self.model, w / h, dict(o, swap=False))
+                frame = tuple(r.picture(self.model, e, w, h, o) for e in eyes)
+        finally:
+            self.dirty = True
+        return {"frames": [frame], "mode": "depth" if depth else "stereo", "par": (1.0, 1.0)}
+
+    def model_failed(self, e):
+        """The graphics card couldn't draw the model."""
+        print("[LeiaSR] can't draw the 3D model: %s" % e, flush=True)
+
     def track_scene(self):
         """Redraw the scene when the eyes moved: about 0.3 mm is below what anyone can see."""
         e = self.sr.eyes() if getattr(self, "sr", None) else None
@@ -1041,6 +1092,14 @@ class Viewer:
             self.dirty = True
 
     def composite(self):
+        if self.mode == "model":
+            if self.model is not None:
+                try:
+                    self.composite_model()
+                except Exception as e:  # a model too big for the card must not take the viewer down
+                    self.set_model(None)
+                    self.model_failed(e)
+            return
         if self.scene is not None and self.mode == "depth" and not self.flat:
             self.composite_scene()
             return
@@ -1116,6 +1175,7 @@ class Viewer:
             else:
                 self.frames = [(to_rgb8(l), to_rgb8(r)) for l, r in msg["frames"]]
             self.set_scene(msg.get("scene"))
+            self.set_model(msg.get("model"))
             self.frame_i = 0
             self.fps = float(msg.get("fps", 0) or 0)
             for k in self.opts:
@@ -1181,7 +1241,7 @@ class Viewer:
                     self.title_s = shown
                     self._title()
         self.last_tick = now
-        if self.scene is not None:
+        if self.scene is not None or (self.model is not None and self.mode == "model"):
             self.track_scene()
         if self.fps > 0 and self.playing and len(self.frames) > 1:
             now = time.perf_counter()

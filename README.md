@@ -1,10 +1,11 @@
 # LeiaSR Viewer
 
-A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a LeiaSR lenticular monitor, such as the Samsung Odyssey 3D (G90XF). It's the standalone sibling of [ComfyUI-LeiaSR-Viewer](https://github.com/slowque-stack/ComfyUI-LeiaSR-Viewer) and uses the same eye-tracked weaving, video player and 2D+depth view synthesis. You don't need ComfyUI.
+A standalone Windows 11 app that shows photos, videos and 3D models in glasses-free 3D on a LeiaSR lenticular monitor, such as the Samsung Odyssey 3D (G90XF). It's the standalone sibling of [ComfyUI-LeiaSR-Viewer](https://github.com/slowque-stack/ComfyUI-LeiaSR-Viewer) and uses the same eye-tracked weaving, video player and 2D+depth view synthesis. You don't need ComfyUI.
 
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
+- **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them.
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
@@ -53,7 +54,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `Ctrl+H` | History: reopen a recent file, or clear the list |
 | `Ctrl+L` | Play list: show / hide its window |
 | `Insert` | Add the file on screen to the play list |
-| `N` / `P`, mouse wheel | Next / previous file in the folder, or in the play list while it plays |
+| `N` / `P`, mouse wheel | Next / previous file in the folder, or in the play list while it plays (for 3D models the wheel zooms) |
 | `F5` | Slideshow of the folder: start / stop. `+` / `-` change the seconds per picture; `Space` pauses. Videos play through once. `Esc` ends the slideshow |
 | `E` | Save the file on screen in another 3D format |
 | `B` | Batch convert: many files or folders at once |
@@ -70,11 +71,12 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `PgUp` / `PgDn` | Depth focus: which depth sits on the screen plane |
 | `D` | AI depth model: Small → Large (downloaded once) → Apple Depth Pro 2, when installed (see below). Kept for next time |
 | `G` | 3D scene with Apple SHARP for 2D photos: on / off (see below). Kept for next time |
-| `K` | Head-tracked look-around in a SHARP scene: on / off |
+| `K` | Head-tracked look-around in a SHARP scene or around a 3D model: on / off |
 | `F` | Fit: contain / cover / stretch |
 | `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
+| Drag, right-drag, wheel, `Space`, `Home`, `U` | 3D models: turn, move, zoom, turntable, reset the view, up axis (see [3D models](#3d-models)) |
 | `F1` | Help |
 | `Esc` | Quit (ends a slideshow first) |
 
@@ -103,6 +105,34 @@ SHARP is not bundled. It needs PyTorch with an NVIDIA GPU (CUDA), Apple's SHARP 
 ```
 
 The viewer runs SHARP in that Python as a helper process, so the model loads once per session (about 12 s). Each photo then takes about 2 s on an RTX 3090 the first time. Its scene is kept in `%APPDATA%\LeiaSR Viewer\scenes` (the last 30), so it opens at once next time. Drawing a million splats twice per frame needs a fast GPU: when SHARP is set up and the 3D monitor is connected to the integrated (Intel) GPU of a PC that also has an NVIDIA card, the viewer asks NVIDIA's driver to run its OpenGL on the NVIDIA card. `"opengl_gpu": "default"` in `settings.json` turns that off, and `"nvidia"` always does it. Eye views are drawn at half the panel size and scaled up; `"scene_scale": 1.0` is sharper but slower. Saving, copying and recording still use the AI depth views. Apple licenses the SHARP model for research use only.
+
+### 3D models
+
+Open a `.glb`, `.gltf`, `.obj`, `.stl` or `.ply` file like any picture. Each eye's view is drawn from where the monitor's eye tracker sees that eye, so the model stands in the screen as a solid object, partly in front of it and partly behind, and moving your head looks around it. Unlike a SHARP scene, a model has all its sides.
+
+| | |
+|---|---|
+| Drag, or one finger; `←` / `→` (`Shift`: 45°) | Turn it |
+| Right-drag, middle-drag or `Shift`+drag | Move it. It then turns around what is in the middle of the screen |
+| Mouse wheel, `+` / `-`, or **Zoom −** / **Zoom +** on the toolbar | Zoom |
+| `Space`, or **Turn** on the toolbar | Turntable: it turns round slowly by itself |
+| `Home`, or **Reset view** | Show the whole model again |
+| `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
+| `[` / `]` | Point clouds: smaller / bigger points |
+| `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
+
+Since the wheel zooms, go through a folder of models with `N` / `P`. At a 3D strength of about 5.5 % the depth is life-size on a 27" monitor seen from 60 cm; the usual 3 % is easier on the eyes.
+
+What is shown:
+
+- **GLB / glTF 2.0**: colours, textures, normal maps, metal and roughness, glow, cut-out and see-through materials. Figures with a skeleton stand in the pose they were saved in; animations aren't played. Files compressed with Draco or Meshopt can't be read yet, and KTX2 textures aren't shown.
+- **OBJ**: with its `.mtl` file and textures, or vertex colours.
+- **STL**: text and binary, with Z up.
+- **PLY**: meshes and point clouds, with their colours or texture. Gaussian splat files are shown as points for now.
+
+Textures and other files that a model names are read only from the model's own folder and the folders in it, so keep them together. Parts that can't be shown are named in the title bar.
+
+**Save as**, **Copy**, the snapshot and **Record** work for models too, in every format: they take the view as you turned it, seen from straight in front, up to 3840 × 2160 for each eye. *Image | depth* gets the model's real depth, not an AI guess. The batch converter is for pictures and videos only. The views on screen are drawn at half the panel size and scaled up; `"model_scale": 1.0` in `settings.json` is sharper but needs a faster GPU.
 
 **History** (`Ctrl+H`, or **History** on the toolbar) lists the files you opened lately, newest first, with the current one ticked. Opening, dropping or pasting a file adds it. Moving through a folder with Next / Previous or a slideshow updates that entry instead of adding every file, so the list shows where you left each folder. **Clear history** at the end of the list empties it.
 
@@ -183,7 +213,7 @@ The play list is kept between sessions.
 
 **16:9 padding.** The display stretches a 3D file to fill its 16:9 screen, so pictures of any other shape are padded with black bars to 16:9 per eye (a half-width side-by-side file comes out exactly 16:9). It is on by default; turn it off with *Pad to 16:9* in the batch converter, which `E` follows too, or `--no-pad` on the command line. For image | depth outputs, the depth map's bars carry the depth of the picture's edge.
 
-Inputs are anything the viewer opens. Outputs:
+Inputs are any pictures and videos the viewer opens; **E** also saves the 3D model on screen. Outputs:
 
 | Format | Pictures | Videos | Written as |
 |---|---|---|---|

@@ -388,18 +388,19 @@ class Converter:
         import depth
         return depth.image_depth(self.estimator(), rgb)
 
-    def convert(self, path, out_path, fmt, opts, progress=None, status=None):
-        """Convert one file; returns the paths written. progress(fraction) is called for videos."""
+    def convert(self, path, out_path, fmt, opts, progress=None, status=None, src=None):
+        """Convert one file; returns the paths written. progress(fraction) is called for videos.
+        src: what to save instead of reading path, as load_still returns it (a 3D model's views)."""
         if fmt not in FORMAT_KEYS:
             raise ValueError("unknown output format: %s" % fmt)
-        k = media.kind(path)
+        k = "image" if src else media.kind(path)
         if k == "video":
             if fmt not in VIDEO_FORMATS:
                 raise RuntimeError("%s is for pictures only" % FORMAT_NAMES[fmt])
             return self.convert_video(path, out_path, fmt, opts, progress, status)
         if k != "image":
             raise RuntimeError("not a picture or video")
-        src = load_still(path, opts.get("layout", "auto"), opts.get("half"), self.estimator, status)
+        src = src or load_still(path, opts.get("layout", "auto"), opts.get("half"), self.estimator, status)
         if self.cancel.is_set():
             raise Cancelled()
         if status:
@@ -546,7 +547,7 @@ def out_dir_for(path, out_dir=None):
     return out_dir or os.path.join(os.path.dirname(os.path.abspath(path)), OUT_SUBDIR)
 
 
-def collect(paths, recursive=False, skip_dirs=()):
+def collect(paths, recursive=False, skip_dirs=(), kinds=("image", "video")):
     """Pictures and videos from files and folders (companion right-eye / depth files are
     left out: they are read with their partner; earlier output folders are skipped)."""
     skip = {os.path.normcase(os.path.abspath(d)) for d in skip_dirs if d}
@@ -554,7 +555,7 @@ def collect(paths, recursive=False, skip_dirs=()):
 
     def add(f):
         key = os.path.normcase(os.path.abspath(f))
-        if key not in seen and media.kind(f):
+        if key not in seen and media.kind(f) in kinds:
             seen.add(key)
             out.append(os.path.abspath(f))
 
@@ -566,7 +567,7 @@ def collect(paths, recursive=False, skip_dirs=()):
                                  key=media._natural) if recursive else []
                 for n in sorted(names, key=media._natural):
                     f = os.path.join(root, n)
-                    if media.kind(f) and not media.is_companion(f):
+                    if media.kind(f) in kinds and not media.is_companion(f):
                         add(f)
         elif os.path.isfile(p):
             add(p)

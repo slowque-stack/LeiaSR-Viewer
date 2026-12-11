@@ -831,10 +831,13 @@ class PlaylistWindow:
             self.tree.selection_set(keep)
         n = len(self.app.playlist)
         videos = sum(1 for p in self.app.playlist if media.kind(p) == "video")
+        models = sum(1 for p in self.app.playlist if media.kind(p) == "model")
+        pics = n - videos - models
         self.status.set("Empty: add this file, files or a folder." if not n else
-                        "%d file%s: %d picture%s, %d video%s. Play shows them as a slideshow; double-click "
-                        "one to show it." % (n, "" if n == 1 else "s", n - videos, "" if n - videos == 1 else "s",
-                                             videos, "" if videos == 1 else "s"))
+                        "%d file%s: %d picture%s, %d video%s%s. Play shows them as a slideshow; double-click "
+                        "one to show it." % (n, "" if n == 1 else "s", pics, "" if pics == 1 else "s",
+                                             videos, "" if videos == 1 else "s",
+                                             ", %d 3D model%s" % (models, "" if models == 1 else "s") if models else ""))
         self.update_buttons()
 
     def update_buttons(self):
@@ -866,11 +869,11 @@ class PlaylistWindow:
             self.app.add_to_playlist([self.app.path])
 
     def add_files(self):
-        exts = " ".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT))
+        exts = " ".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT))
         start = os.path.dirname(self.app.path) if self.app.path else self.app.settings.get("last_dir")
         files = self.panels.modal(filedialog.askopenfilenames, parent=self.top, title="Add to the play list",
                                   initialdir=start or None,
-                                  filetypes=[("Pictures and videos", exts), ("All files", "*.*")])
+                                  filetypes=[("Pictures, videos and 3D models", exts), ("All files", "*.*")])
         if files:
             self.app.add_to_playlist([os.path.normpath(f) for f in files if media.kind(f)])
 
@@ -879,7 +882,7 @@ class PlaylistWindow:
         folder = self.panels.modal(filedialog.askdirectory, parent=self.top, title="Add a folder to the play list",
                                    initialdir=start or None, mustexist=True)
         if folder:
-            self.app.add_to_playlist(convert.collect([os.path.normpath(folder)]))
+            self.app.add_to_playlist(convert.collect([os.path.normpath(folder)], kinds=("image", "video", "model")))
 
     def move(self, d):
         sel = self.selected()

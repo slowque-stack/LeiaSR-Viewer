@@ -1,5 +1,5 @@
 """
-LeiaSR Viewer: a standalone Windows app that shows photos and videos in glasses-free 3D
+LeiaSR Viewer: a standalone Windows app that shows photos, videos and 3D models in glasses-free 3D
 on a LeiaSR lenticular monitor such as the Samsung Odyssey 3D (G90XF).
 
 Stereo files (side-by-side, top-bottom, MPO, L/R pairs) are shown as they are; 2D+depth
@@ -90,6 +90,8 @@ import weblink  # noqa: E402
 import webvideo  # noqa: E402
 import depth_models  # noqa: E402
 import depthpro  # noqa: E402
+import model3d  # noqa: E402
+import model_view  # noqa: E402
 
 
 def _add_depth_pro():
@@ -111,6 +113,9 @@ shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
 
 WM_DROPFILES, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE = 0x0233, 0x0203, 0x0202, 0x0200, 0x0003
+WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP = 0x0201, 0x0204, 0x0205, 0x0207, 0x0208
+WM_CAPTURECHANGED = 0x0215
+user32.SetCapture.argtypes = [wt.HWND]
 TAP_TIMER = 7
 shell32.DragAcceptFiles.argtypes = [wt.HWND, wt.BOOL]
 shell32.DragQueryFileW.argtypes = [wt.HANDLE, wt.UINT, wt.LPWSTR, wt.UINT]
@@ -185,6 +190,7 @@ HELP_LINES = [
     ("Depth focus", "PgUp / PgDn"),
     ("AI depth model", "D  (Small / Large / Apple Depth Pro 2 if installed)"),
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
+    ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
@@ -200,14 +206,22 @@ HELP_LINES = [
 
 # Help bubbles for the touch toolbar: (title, what it does, keyboard keys)
 TOOLBAR_TIPS = {
-    "open": ("Open", "Open a picture or video. You can also drop files or a folder on the window.", "O"),
-    "prev": ("Previous file", "Show the previous picture or video in this folder.", "P or mouse wheel up"),
-    "next": ("Next file", "Show the next picture or video in this folder.", "N or mouse wheel down"),
+    "open": ("Open", "Open a picture, video or 3D model (GLB, glTF, OBJ, STL, PLY). You can also drop files or a "
+             "folder on the window.", "O"),
+    "prev": ("Previous file", "Show the previous picture or video in this folder.", "P or mouse wheel up (for 3D models the wheel zooms)"),
+    "next": ("Next file", "Show the next picture or video in this folder.", "N or mouse wheel down (for 3D models the wheel zooms)"),
     "slides": ("Slideshow", "Play this folder as a slideshow. Pictures stay for the time on the next button; "
                "videos play through once. Tap again to stop.", "F5"),
     "interval": ("Slideshow time", "How long each picture stays on screen in a slideshow. "
                  "Tap to step through 3, 5, 10, 20, 30 and 60 seconds.", "+ / − during a slideshow"),
-    "play": ("Play / pause", "Pause or resume the video, or the slideshow.", "Space"),
+    "play": ("Play / pause", "Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.",
+             "Space"),
+    "z-": ("Zoom out", "Make the 3D model smaller. Hold to keep going. Pinch, or turn the mouse wheel, to zoom too.", "−"),
+    "z+": ("Zoom in", "Make the 3D model bigger. Hold to keep going. Pinch, or turn the mouse wheel, to zoom too.", "+"),
+    "home": ("Reset view", "Show the whole 3D model again, as when it was opened. Drag the model to turn it; drag with "
+             "the right mouse button to move it.", "Home"),
+    "up": ("Up axis", "Which of the model's axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to "
+           "step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.", "U"),
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
@@ -284,16 +298,18 @@ TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["mode
 TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
     "prev": "Open a file first.", "next": "Open a file first.",
-    "play": "For videos and slideshows.", "back": "For videos.", "fwd": "For videos.",
+    "play": "For videos, slideshows and 3D models.",
+    "z-": "For 3D models.", "z+": "For 3D models.", "home": "For 3D models.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
-    "layout": "Open a file first.", "format": "Open a file first.", "swap": "Open a file first.",
+    "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
     "d-": "Only for views made from depth; stereo files keep their own views.",
     "d+": "Only for views made from depth; stereo files keep their own views.",
     "f-": "Only for views made from depth; stereo files keep their own views.",
     "f+": "Only for views made from depth; stereo files keep their own views.",
     "scene": "Apple SHARP was not found.",
-    "c-": "Open a file first.", "c+": "Open a file first.", "c0": "Convergence is already 0.",
+    "c-": "For pictures and videos. Focus moves a 3D model.", "c+": "For pictures and videos. Focus moves a 3D model.",
+    "c0": "Convergence is already 0.",
     "save": "Open a file first. For a camera or stream, use Record.", "copy": "Open a file first.",
     "record": "Open a picture, video, camera or stream first.",
     "paste": "The clipboard is empty. Copy a picture, a file or a file path first.",
@@ -345,7 +361,13 @@ def render_card(title, subtitle="", lines=(), w=1920, h=1080, theme="dark"):
     kw = max((dr.textlength(k, font=f) for k, _ in lines), default=0)
     vw = max((dr.textlength(v, font=f) for _, v in lines), default=0)
     x = int((w - kw - 60 - vw) // 2 + kw + 30)
-    total = 90 + (80 if subtitle else 0) + 48 * len(lines)
+    step = min(48, (h - 230) // max(len(lines), 1))  # a long list is set closer, so that it all fits
+    if step < 48:
+        f = font(34 * step // 48 + 2)
+        kw = max(dr.textlength(k, font=f) for k, _ in lines)
+        vw = max(dr.textlength(v, font=f) for _, v in lines)
+        x = int((w - kw - 60 - vw) // 2 + kw + 30)
+    total = 90 + (80 if subtitle else 0) + step * len(lines)
     y = (h - total) // 2 + 24 if lines else h // 2 - 120
     dr.text((w // 2, y), title, font=font(84, True), fill=c_title, anchor="mm")
     y += 90
@@ -355,16 +377,16 @@ def render_card(title, subtitle="", lines=(), w=1920, h=1080, theme="dark"):
     for k, v in lines:
         dr.text((x - 30, y), k, font=f, fill=c_key, anchor="rm")
         dr.text((x + 30, y), v, font=f, fill=c_val, anchor="lm")
-        y += 48
+        y += step
     a = np.asarray(im)
     return a
 
 
 def first_in_folders(paths):
-    """First picture or video in the first dropped/given folder that has one."""
+    """First picture, video or 3D model in the first dropped/given folder that has one."""
     for p in paths:
         if os.path.isdir(p):
-            files = convert.collect([p])
+            files = convert.collect([p], kinds=("image", "video", "model"))
             if files:
                 return files[0]
     return None
@@ -450,6 +472,9 @@ class App(core.Viewer):
         self.sharp = None  # its worker, started on first use
         self.scene_on = bool(settings.get("sharp_scene", False)) and self.sharp_cfg is not None
         self.scene_scale = float(settings.get("scene_scale", 0.5))
+        self.model_scale = min(1.0, max(0.1, float(settings.get("model_scale", 0.5))))
+        self.spin = False  # 3D models turn round slowly (Space)
+        self.drag = None  # a 3D model being turned or moved: [what, last x, last y, moved far enough]
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -541,7 +566,7 @@ class App(core.Viewer):
         self.show_note("3D scene (Apple SHARP) %s" % ("on, for 2D photos" if self.scene_on else "off: AI depth"))
         if self.toolbar:
             self.toolbar.refresh()
-        if (self.path or self.live) and not self.card_args:
+        if (self.path or self.live) and not self.card_args and self.mode != "model":
             self.reload()
 
     def sharp_service(self):
@@ -590,8 +615,13 @@ class App(core.Viewer):
         B, key = toolbar.Button, self._key
         has_file = lambda: bool(self.path)  # noqa: E731
         has_view = lambda: bool(self.path or self.live)  # noqa: E731
+        has_model = lambda: self.mode == "model"  # noqa: E731
+        is_flat = lambda: has_view() and not has_model()  # noqa: E731  (a picture or video, not a model)
         has_video = lambda: self.video is not None and not getattr(self.video, "live", False)  # noqa: E731
-        is_depth = lambda: has_view() and self.mode == "depth"  # noqa: E731
+        is_depth = lambda: has_view() and self.mode in ("depth", "model")  # noqa: E731
+
+        def turns():  # Space and Play work the turntable
+            return has_model() and not self.slideshow
 
         def interval():
             steps = [s for s in SLIDE_SECONDS if s >= 3]
@@ -624,26 +654,26 @@ class App(core.Viewer):
                toggled=lambda: self.in_playlist)],
             [B("copy", "\uE8C8", "Copy", lambda: self.copy_menu(self._button_anchor("copy")), lambda: has_view() and not self.card_args),
              B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
-            [B("play", lambda: "\uE768" if not self.playing else "\uE769",
-               lambda: "Play" if not self.playing else "Pause", lambda: key(core.VK_SPACE),
-               lambda: self.video is not None or self.slideshow),
+            [B("play", lambda: "\uE769" if (self.spin if turns() else self.playing) else "\uE768",
+               lambda: ("Stop" if self.spin else "Turn") if turns() else "Pause" if self.playing else "Play",
+               lambda: key(core.VK_SPACE), lambda: self.video is not None or self.slideshow or has_model()),
              B("back", "\uEB9E", "−10 s", lambda: key(core.VK_OEM_4), has_video, repeat=True),
              B("fwd", "\uEB9D", "+10 s", lambda: key(core.VK_OEM_6), has_video, repeat=True),
              B("mute", lambda: "\uE74F" if self.muted else "\uE767", lambda: "Muted" if self.muted else "Sound",
                lambda: key(core.VK_M), lambda: self.video is not None and self.video.audio is not None,
                lambda: self.muted)],
-            [B("layout", "\uE80A", "Layout", lambda: key(ord("L")), has_view),
+            [B("layout", "\uE80A", "Layout", lambda: key(ord("L")), is_flat),
              B("format", "\uE799", lambda: {"auto": "Auto size", "half": "Half size", "full": "Full size"}[self.format_choice],
-               lambda: key(ord("H")), has_view),
+               lambda: key(ord("H")), is_flat),
              B("swap", "\uE8AB", "Swap eyes", lambda: key(ord("S")), has_view, lambda: self.opts["swap"]),
              B("fit", "\uE9A6", lambda: self.opts["fit"].capitalize(), lambda: key(ord("F")), has_view)],
             [B("d-", "\uE738", "3D −", lambda: key(core.VK_DOWN), is_depth, repeat=True),
              B("d+", "\uE710", "3D +", lambda: key(core.VK_UP), is_depth, repeat=True),
              B("f-", "\uE70D", "Focus −", lambda: key(core.VK_NEXT), is_depth, repeat=True),
              B("f+", "\uE70E", "Focus +", lambda: key(core.VK_PRIOR), is_depth, repeat=True),
-             B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), has_view, repeat=True),
-             B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), has_view, repeat=True),
-             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: has_view() and self.opts["convergence"] != 0),
+             B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), is_flat, repeat=True),
+             B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), is_flat, repeat=True),
+             B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: is_flat() and self.opts["convergence"] != 0),
              B("model", "\uE81E", lambda: "%s %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]) if self.model_dl
                else "AI " + self.model_short(), self.toggle_depth_model,
                toggled=lambda: self.model_key != depth_models.DEFAULT),
@@ -651,6 +681,11 @@ class App(core.Viewer):
                toggled=lambda: self.scene_on),
              B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
                lambda: self.flat)],
+            [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), has_model, repeat=True),
+             B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), has_model, repeat=True),
+             B("home", "\uE80F", "Reset view", lambda: key(core.VK_HOME), has_model),
+             B("up", "\uE74A", lambda: "Up: " + (model_view.UP_NAMES[self.model.up] if has_model() and self.model else "Y"),
+               lambda: key(ord("U")), has_model)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
                lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
@@ -668,9 +703,98 @@ class App(core.Viewer):
              B("quit", "\uE7E8", "Quit", quit_app)],
         ]
 
+    # ---- 3D models: turn, move, zoom ----------------------------------------------------
+    def _aspect(self):
+        cw, ch = self.client_size()
+        return cw / ch
+
+    def zoom_model(self, factor):
+        if self.mode == "model" and self.model is not None:
+            self.model.zoom_by(factor)
+            self.dirty = True
+            self._title()
+
+    def _model_key(self, vk, ctrl):
+        """The keys that work differently for a 3D model. True if this was one."""
+        m, shift = self.model, user32.GetKeyState(core.VK_SHIFT) < 0
+        if m is None or ctrl:
+            return False
+        if vk == core.VK_SPACE and not self.slideshow:
+            self.spin = not self.spin
+        elif vk == core.VK_HOME:
+            m.reset(self._aspect())
+        elif vk in (core.VK_LEFT, core.VK_RIGHT):
+            m.turn((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
+        elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
+            m.zoom_by(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
+        elif vk == ord("U"):
+            m.next_up(self._aspect())
+        elif vk in (core.VK_OEM_4, core.VK_OEM_6) and m.model.points:
+            m.point_scale = min(8.0, max(0.125, m.point_scale * (1.25 if vk == core.VK_OEM_6 else 0.8)))
+        elif vk in (ord("L"), ord("H")):
+            self.show_note("layouts are for pictures and videos, not 3D models")
+        elif vk not in (ord("0"), core.VK_OEM_COMMA, core.VK_OEM_PERIOD, core.VK_OEM_4, core.VK_OEM_6):
+            return False
+        self.dirty = True
+        self._title()
+        return True
+
+    def _model_mouse(self, msg, wp, lp):
+        """Dragging a 3D model: the left button (or a finger) turns it, the right or middle one, or
+        Shift with the left, moves it. True when the message needs nothing more."""
+        x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
+        if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
+            if self.drag is None and self.mode == "model" and self.model is not None:
+                move = msg != WM_LBUTTONDOWN or user32.GetKeyState(core.VK_SHIFT) < 0
+                self.drag = ["move" if move else "turn", x, y, False]
+                user32.SetCapture(self.hwnd)
+            return False
+        if self.drag is None:
+            return False
+        if msg == WM_CAPTURECHANGED:
+            self.drag = None
+        elif msg == WM_MOUSEMOVE:
+            what, x0, y0, far = self.drag
+            if not far and max(abs(x - x0), abs(y - y0)) < 5 * self.toolbar.scale():
+                return True  # it may still be a tap
+            self.drag = [what, x, y, True]
+            if self.mode != "model" or self.model is None:
+                return True
+            cw, ch = self.client_size()
+            if what == "turn":
+                self.model.turn((x - x0) * 200.0 / ch, (y - y0) * 200.0 / ch)
+            else:
+                unit = 2.0 * model_view.window(cw / ch, self.opts)[1] / ch
+                self.model.move((x - x0) * unit, (y0 - y) * unit, self.opts)
+            self.dirty = True
+            return True
+        elif msg in (WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP):
+            far, self.drag = self.drag[3], None
+            user32.ReleaseCapture()
+            return far  # a tap goes on to show or hide the toolbar
+        return False
+
+    def model_failed(self, e):
+        super().model_failed(e)
+        self.resolved, self.status = ("", False), ""
+        self.show_card("Can't show this 3D model", str(e))
+        self._title()
+
+    def view_source(self, fmt):
+        """What is on screen, as convert.render takes it, and the settings to render it with."""
+        o = self.opts
+        opts = convert.default_opts(**{k: o[k] for k in ("depth_strength", "depth_focus", "swap", "convergence")})
+        opts["ref_w"] = self.eye_w
+        if self.mode == "model":  # drawn now, as it is turned; formats with one picture or a depth map get those
+            opts["convergence"] = 0
+            return self.model_frame(depth=fmt in (None, "2d", "rgbd", "depthmap")), opts
+        return {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
+                "par": tuple(o["par"])}, opts
+
     def toggle_flat(self):
         self.flat = not self.flat
         self.dirty = True
+        self.scene_eyes = None
         self.show_note("2D: the picture shows flat" if self.flat else "3D")
 
     def _title(self):
@@ -722,7 +846,10 @@ class App(core.Viewer):
                 self.open(path)
             elif paths:
                 self.show_card("Can't open that file", os.path.basename(paths[0]) +
-                               " is not a picture or video this viewer knows.")
+                               " is not a picture, video or 3D model this viewer knows.")
+            return 0
+        if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONUP,
+                   WM_MBUTTONUP, WM_CAPTURECHANGED) and self._model_mouse(msg, wp, lp):
             return 0
         if msg == WM_LBUTTONDBLCLK:
             user32.KillTimer(hwnd, TAP_TIMER)
@@ -752,12 +879,17 @@ class App(core.Viewer):
                 self.toolbar.refresh()
         if msg == 0x020A:  # WM_MOUSEWHEEL
             delta = ctypes.c_short(wp >> 16 & 0xFFFF).value
-            self.step_file(-1 if delta > 0 else 1)
+            if self.mode == "model":
+                self.zoom_model(1.15 ** (delta / 120.0))
+            else:
+                self.step_file(-1 if delta > 0 else 1)
             return 0
         return super()._proc(hwnd, msg, wp, lp)
 
     def _key(self, vk):
         ctrl = user32.GetKeyState(VK_CONTROL) < 0
+        if self.mode == "model" and self._model_key(vk, ctrl):
+            return
         if vk == ord("O"):
             self.open_dialog()
         elif vk == ord("N") or (vk == core.VK_RIGHT and ctrl):
@@ -835,9 +967,9 @@ class App(core.Viewer):
             return APP_NAME + " | " + self._rec_status()
         lay, half = self.resolved
         name = media.LAYOUT_NAMES.get(lay, lay)
-        if self.layout_choice == "auto" and lay:
+        if self.layout_choice == "auto" and lay and lay != "model":
             name = "auto: " + name
-        if lay and lay not in ("2d", "depth"):  # half/full only matters for two-view layouts
+        if lay and lay not in ("2d", "depth", "model"):  # half/full only matters for two-view layouts
             name += " | " + ("Half" if half else "Full")
             if self.format_choice == "auto":
                 name += " (auto)"
@@ -864,10 +996,10 @@ class App(core.Viewer):
 
     # ---- file handling ----------------------------------------------------------------
     def open_dialog(self):
-        exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT))
-        flt = "Pictures and videos\0%s\0Pictures\0%s\0Videos\0%s\0Play lists\0*.m3u8;*.m3u\0All files\0*.*\0\0" % (
+        exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT))
+        flt = "Pictures, videos and 3D models\0%s\0Pictures\0%s\0Videos\0%s\0003D models\0%s\0Play lists\0*.m3u8;*.m3u\0All files\0*.*\0\0" % (
             exts, ";".join("*" + e for e in sorted(media.IMAGE_EXT)),
-            ";".join("*" + e for e in sorted(media.VIDEO_EXT)))
+            ";".join("*" + e for e in sorted(media.VIDEO_EXT)), ";".join("*" + e for e in sorted(media.MODEL_EXT)))
         buf = ctypes.create_unicode_buffer(32768)
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
@@ -877,7 +1009,7 @@ class App(core.Viewer):
         ofn.nMaxFile = 32768
         start = os.path.dirname(self.path) if self.path else self.settings.get("last_dir")
         ofn.lpstrInitialDir = start
-        ofn.lpstrTitle = "Open a picture or video"
+        ofn.lpstrTitle = "Open a picture, video or 3D model"
         ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008  # EXPLORER|FILEMUSTEXIST|PATHMUSTEXIST|NOCHANGEDIR
         # The dialog runs its own message loop; keep weaving from a timer meanwhile.
         user32.SetTimer(self.hwnd, 1, 15, None)
@@ -969,8 +1101,16 @@ class App(core.Viewer):
             return self._build_live(token, path, choice, half_choice)
         k = media.kind(path)
         if k is None:
-            raise RuntimeError("not a picture or video")
+            raise RuntimeError("not a picture, video or 3D model")
         base = {"cmd": "show", "path": path}
+        if k == "model":
+            t = time.perf_counter()
+            model = model3d.load(path, lambda text: self._status(token, text))
+            print("[LeiaSR] %s: %s, read in %.0f ms" % (os.path.basename(path), model.summary(),
+                                                        (time.perf_counter() - t) * 1000), flush=True)
+            blank = np.zeros((2, 2, 3), np.uint8)  # the model itself is drawn by composite_model
+            return dict(base, mode="model", frames=[(blank, blank)], par=(1.0, 1.0), resolved=("model", False),
+                        model=model)
         if k == "video":
             lay, half = convert.video_layout(path, choice, half_choice)
             msg = dict(base, video=path, layout="sbs" if lay == "2d" else lay,
@@ -1128,7 +1268,7 @@ class App(core.Viewer):
             self.settings["record_targets"] = self.rec_targets
         self.settings["record_format"] = fmt
         self.recorder = record.Recorder(target, fmt, depth_fn)
-        self.rec_key, self.rec_s = None, -1
+        self.rec_key, self.rec_s, self.rec_at = None, -1, 0.0
         self.show_note("recording: press R to stop", 4)
 
     def stop_record(self, why=""):
@@ -1145,6 +1285,14 @@ class App(core.Viewer):
             if r.error:
                 self.stop_record("recording stopped: %s" % r.error)
                 message_box("Recording to %s stopped:\n\n%s" % (r.name, r.error))
+            elif self.mode == "model" and self.model is not None and not self.card_args:
+                o, now = self.opts, time.perf_counter()
+                key = (self.model.key(), o["depth_strength"], o["depth_focus"], o["swap"], self._aspect())
+                if key != self.rec_key and now - self.rec_at >= 1 / 31.0:
+                    self.rec_key, self.rec_at = key, now
+                    opts = convert.default_opts(depth_strength=o["depth_strength"], depth_focus=o["depth_focus"],
+                                                swap=o["swap"])
+                    r.push(self.model_frame(1080, depth=r.fmt in ("2d", "rgbd")), opts)
             elif self.frames and not self.card_args:
                 frame = self.frames[self.frame_i % len(self.frames)]
                 o = self.opts
@@ -1178,7 +1326,7 @@ class App(core.Viewer):
             self.show_note("a camera, stream or online video is saved with Record (R)")
             return
         if not self.path:
-            self.show_card("Nothing to save yet", "Open a picture or video first (O), then press E.")
+            self.show_card("Nothing to save yet", "Open a picture, video or 3D model first (O), then press E.")
             return
         if self.export:
             if user32.MessageBoxW(self.hwnd, "An export is still running. Stop it?", APP_NAME, 0x24) == 6:
@@ -1241,12 +1389,21 @@ class App(core.Viewer):
         opts.update(ref_w=self.eye_w, layout=self.layout_choice,
                     half={"half": True, "full": False}.get(self.format_choice),
                     pad169=self.settings.get("batch", {}).get("pad169", True))
+        src = None
+        if self.mode == "model":
+            try:
+                src, _ = self.view_source(fmt)
+            except Exception as e:
+                traceback.print_exc()
+                message_box("Could not draw the 3D model to save it:\n\n%s" % e)
+                return
+            opts["convergence"] = 0
         self.export = convert.Converter(self.depth_estimator)
-        self.export_thread = threading.Thread(target=self._export, args=(self.export, self.path, out, fmt, opts),
+        self.export_thread = threading.Thread(target=self._export, args=(self.export, self.path, out, fmt, opts, src),
                                               daemon=True)
         self.export_thread.start()
 
-    def _export(self, conv, path, out, fmt, opts):
+    def _export(self, conv, path, out, fmt, opts, src=None):
         def note(text):
             self.inbox.put({"cmd": "export", "text": text})
         name = os.path.basename(out)
@@ -1254,7 +1411,7 @@ class App(core.Viewer):
         try:
             written = conv.convert(path, out, fmt, opts,
                                    progress=lambda f: note("saving %s %d%%" % (name, f * 100)),
-                                   status=lambda text: note("saving %s: %s" % (name, text)))
+                                   status=lambda text: note("saving %s: %s" % (name, text)), src=src)
             print("[LeiaSR] saved %s" % ", ".join(written), flush=True)
             note("saved " + ", ".join(os.path.basename(w) for w in written))
         except convert.Cancelled:
@@ -1585,14 +1742,11 @@ class App(core.Viewer):
             return
         if self.copying:
             return
-        src = {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
-               "par": tuple(self.opts["par"])}
-        opts = convert.default_opts(**{k: self.opts[k] for k in ("depth_strength", "depth_focus", "swap",
-                                                                 "convergence")})
-        opts.update(ref_w=self.eye_w, pad169=self.settings.get("batch", {}).get("pad169", True))
+        src, opts = self.view_source(fmt)
+        opts["pad169"] = self.settings.get("batch", {}).get("pad169", True)
         path, video = self.path, bool(self.path) and media.kind(self.path) == "video"
         depth_fn = None
-        if fmt == "rgbd" and self.mode != "depth":  # a stereo picture: AI depth of the left view
+        if fmt == "rgbd" and src["mode"] != "depth":  # a stereo picture: AI depth of the left view
             import depth
             est = self.depth_estimator
             depth_fn = lambda rgb: depth.image_depth(est(), rgb)
@@ -1625,10 +1779,8 @@ class App(core.Viewer):
             return
         if self.copying:
             return
-        src = {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
-               "par": tuple(self.opts["par"])}
-        opts = convert.default_opts(swap=self.opts["swap"])
-        opts.update(ref_w=self.eye_w, pad169=False)
+        src, opts = self.view_source("2d")
+        opts["pad169"] = False
         at = " at %s" % panels.clock(self.video.shown) if self.video is not None and \
             not getattr(self.video, "live", False) else ""
         self.copying = True
@@ -1670,7 +1822,7 @@ class App(core.Viewer):
         if path:
             self.open(path)
         elif paths:
-            self.show_note("can't open %s: not a picture or video" % os.path.basename(paths[0].rstrip("\\/")))
+            self.show_note("can't open %s: not a picture, video or 3D model" % os.path.basename(paths[0].rstrip("\\/")))
         else:
             self.show_note("nothing to paste: the clipboard has text, not a picture or a file path")
 
@@ -1738,6 +1890,10 @@ class App(core.Viewer):
         if v is not None and getattr(v, "live", False) and v.error != getattr(self, "live_error", ""):
             self.live_error = v.error  # lost, reconnecting, back
             self._title()
+        if self.spin and self.mode == "model" and self.model is not None and \
+                (self.drag is None or self.drag[0] != "turn"):
+            self.model.turn(model_view.SPIN_SPEED * min(dt, 0.1))
+            self.dirty = True
         super().step()
         self._record_step()
 
@@ -1761,7 +1917,7 @@ class App(core.Viewer):
 
     def show_help(self):
         self.help_shown = True
-        self.show_card(APP_NAME, "Glasses-free 3D for photos and videos", HELP_LINES)
+        self.show_card(APP_NAME, "Glasses-free 3D for photos, videos and 3D models", HELP_LINES)
         self._title()
 
     def handle(self, msg):
@@ -1834,6 +1990,10 @@ class App(core.Viewer):
                 self.status = "3D scene (Apple SHARP%s%s), %s splats" % (
                     " + " + msg["scene_guide"] if msg.get("scene_guide") else "",
                     ", " + msg["scene_device"] if msg.get("scene_device") else "", format(len(msg["scene"]), ","))
+            if msg.get("model") is not None:
+                m = msg["model"]
+                self.status = m.summary() + "".join("; " + n for n in m.notes)
+                msg["model"] = model_view.View(m, self._aspect())
             super().handle(msg)
         else:
             super().handle(msg)
@@ -1978,7 +2138,7 @@ def _shared_estimator(key=depth_models.DEFAULT):
 def main():
     ap = argparse.ArgumentParser(prog=APP_NAME)
     ap.add_argument("file", nargs="*",
-                    help="picture, video, folder, play list, link or camera:Name to open (or files to convert)")
+                    help="picture, video, 3D model, folder, play list, link or camera:Name to open (or files to convert)")
     ap.add_argument("--monitor", type=int, default=-1, help="display index (-1 = primary)")
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--windowed", action="store_true")

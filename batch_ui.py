@@ -186,7 +186,7 @@ class BatchWindow:
     # ---- inputs ---------------------------------------------------------------------
     def _add(self, p):
         p = os.path.abspath(p)
-        if p in self.inputs or not (os.path.isdir(p) or media.kind(p)):
+        if p in self.inputs or not (os.path.isdir(p) or media.kind(p) in ("image", "video")):
             return
         self.inputs.append(p)
         self.listbox.insert("end", (p + os.sep + "  (folder)") if os.path.isdir(p) else p)

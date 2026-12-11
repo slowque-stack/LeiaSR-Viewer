@@ -13,12 +13,13 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".jxr", 
              ".gif", ".tga", ".qoi"}
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".ts", ".m2ts", ".mts", ".mpg",
              ".mpeg", ".flv"}
+MODEL_EXT = {".glb", ".gltf", ".obj", ".stl", ".ply"}  # 3D models, see model3d.py
 
 # Layouts the user can pick (L key). "auto" resolves to one of the others per file.
 LAYOUTS = ["auto", "2d", "sbs", "sbs_rl", "tb", "bt", "depth"]
 LAYOUT_NAMES = {"auto": "Auto", "2d": "2D → 3D (AI depth)", "sbs": "Side-by-side",
                 "sbs_rl": "Side-by-side crossed", "tb": "Top-bottom", "bt": "Bottom-top",
-                "depth": "Image | depth"}
+                "depth": "Image | depth", "model": "3D model"}
 
 LEFT_TAGS = ("_l", "-l", ".l", "_left", "-left", " left")
 RIGHT_TAGS = ("_r", "-r", ".r", "_right", "-right", " right")
@@ -27,7 +28,8 @@ DEPTH_TAGS = ("_depth", "-depth", ".depth", "_depthmap", "-depthmap", " depth", 
 
 def kind(path):
     ext = os.path.splitext(path)[1].lower()
-    return "image" if ext in IMAGE_EXT else "video" if ext in VIDEO_EXT else None
+    return ("image" if ext in IMAGE_EXT else "video" if ext in VIDEO_EXT else "model" if ext in MODEL_EXT
+            else None)
 
 
 # ---- reading ---------------------------------------------------------------------------
@@ -142,6 +144,8 @@ def find_partner(path):
 
 def is_companion(path):
     """Right-eye or depth files whose partner exists; folder browsing skips them."""
+    if kind(path) == "model":  # arm_L.obj and arm_R.obj are two models
+        return False
     p = find_partner(path)
     return p is not None and p[2] == path
 

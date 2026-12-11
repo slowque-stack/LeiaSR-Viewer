@@ -1,0 +1,557 @@
+"""
+Drawing 3D models (model3d.Model) in glasses-free 3D, with OpenGL.
+
+As with SHARP scenes, the screen is a window: each eye's view is drawn from where the LeiaSR eye
+tracker sees that eye, so moving your head looks around the model. The mouse turns, moves and
+zooms the model behind (and a little in front of) that window.
+
+Units: the model is scaled so that its radius is 1, the screen is the plane z = 0 with z towards
+you, and the eyes are normally EYE_DIST in front of it.
+"""
+
+import ctypes
+import math
+
+import numpy as np
+
+from model3d import _unit
+
+GL = None  # PyOpenGL, loaded with the renderer
+
+NEUTRAL_MM = np.array([0.0, 0.0, 600.0])  # straight in front of the screen centre
+IPD_MM = 63.0
+MARGIN = 1.1  # half the screen's smaller side: the model with a little room around it
+EYE_DIST = 3.57 * MARGIN  # 60 cm in front of a 27" 16:9 screen, in the same units
+FRONT = 0.35 * EYE_DIST  # nothing comes further out of the screen than this: it would be hard to look at
+ZOOM_MIN, ZOOM_MAX = 0.1, 200.0
+UPS = ["y", "z", "-y", "-z"]
+UP_NAMES = {"y": "Y", "z": "Z", "-y": "−Y", "-z": "−Z"}
+_UP = {"y": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "z": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+       "-y": [[1, 0, 0], [0, -1, 0], [0, 0, -1]], "-z": [[1, 0, 0], [0, 0, -1], [0, 1, 0]]}
+SPIN_SPEED = 20.0  # degrees per second of the turntable (Space)
+
+
+class View:
+    """How the model is turned, moved and zoomed."""
+
+    def __init__(self, model, aspect=16 / 9):
+        self.model = model
+        self.up = model.up
+        self.point_scale = 1.0
+        self.reset(aspect)
+
+    def reset(self, aspect=16 / 9):
+        """Back to the start: seen a little from the side and above, as big as fits a window of this shape
+        however it is turned around."""
+        self.yaw, self.pitch = -30.0, 15.0
+        box = np.abs(np.array(_UP[self.up], float)) @ self.model.box / self.model.radius
+        hw, hh = window(aspect, {})
+        p = math.radians(self.pitch)
+        wide, tall = math.hypot(box[0], box[2]), box[1]
+        lo, hi = 0.5, 4.0
+        for _ in range(20):
+            z = (lo + hi) / 2
+            fits = wide * z <= hw * 0.92
+            for a in (-wide, wide):  # the front and back edges of the drum it turns in
+                for b in (-tall, tall):
+                    depth = (b * math.sin(p) + a * math.cos(p)) * z
+                    y = (b * math.cos(p) - a * math.sin(p)) * z
+                    fits = fits and depth < EYE_DIST * 0.8 and abs(y) * EYE_DIST / (EYE_DIST - depth) <= hh * 0.95
+            lo, hi = (z, hi) if fits else (lo, z)
+        self.fit = self.zoom = lo
+        self.pivot = np.zeros(3)  # the point of the model at the screen's centre, in the model's units
+
+    def key(self):
+        """Changes whenever the picture does."""
+        return (id(self.model), self.up, self.yaw, self.pitch, self.zoom, tuple(self.pivot), self.point_scale)
+
+    def rotation(self):
+        y, p = math.radians(self.yaw), math.radians(self.pitch)
+        turn = np.array([[math.cos(y), 0, math.sin(y)], [0, 1, 0], [-math.sin(y), 0, math.cos(y)]])
+        tilt = np.array([[1, 0, 0], [0, math.cos(p), -math.sin(p)], [0, math.sin(p), math.cos(p)]])
+        return tilt @ turn @ np.array(_UP[self.up], float)
+
+    def turn(self, yaw, pitch=0.0):
+        self.yaw = (self.yaw + yaw + 180.0) % 360.0 - 180.0
+        self.pitch = min(90.0, max(-90.0, self.pitch + pitch))
+
+    def zoom_by(self, factor):
+        self.zoom = min(ZOOM_MAX, max(ZOOM_MIN, self.zoom / self.fit * factor)) * self.fit
+
+    def next_up(self, aspect=16 / 9):
+        self.up = UPS[(UPS.index(self.up) + 1) % len(UPS)]
+        self.reset(aspect)
+
+    def move(self, dx, dy, opts):
+        """Slide the model by a part of the screen plane (x right, y up); it then turns around what is
+        in the middle of the screen."""
+        at = self.depth_shift(opts)
+        s = self.zoom / self.model.radius * EYE_DIST / (EYE_DIST - at)
+        pivot = self.pivot - self.rotation().T @ np.array([dx, dy, 0.0]) / s
+        lim = np.maximum(self.model.box, self.model.radius * 0.05)
+        self.pivot = np.clip(pivot, -lim, lim)  # never lost off the side
+
+    def depth_shift(self, opts):
+        """How far the pivot sits in front of the screen: depth focus 0.5 puts it on the screen, 1 the
+        model's front, 0 its back. A model zoomed until its front would touch you is moved back."""
+        r = self.rotation()[2]
+        front = self.zoom / self.model.radius * (np.abs(r) @ self.model.box - r @ self.pivot)
+        f = min(max(float(opts.get("depth_focus", 0.5)), 0.0), 1.0)
+        at = -(2.0 * f - 1.0) * min(self.zoom, max(front, 0.0))
+        return at - max(0.0, at + front - FRONT)
+
+
+def window(aspect, opts):
+    """Half width and half height of the screen in view units, for a window of this shape."""
+    if (aspect >= 1.0) == (opts.get("fit") != "cover"):
+        return MARGIN * aspect, MARGIN
+    return MARGIN, MARGIN / aspect
+
+
+def eye_positions(eyes_mm, view, aspect, opts):
+    """The two eyes in view units. eyes_mm: as tracked, in mm in front of the screen; None: straight
+    in front. The 3D strength is the disparity, in % of the picture width, between the front and the
+    back of the model; looking around is scaled with it, so shapes stay solid."""
+    if eyes_mm is None:
+        eyes_mm = (NEUTRAL_MM - (IPD_MM / 2, 0, 0), NEUTRAL_MM + (IPD_MM / 2, 0, 0))
+    left, right = (np.asarray(e, float) for e in eyes_mm)
+    head = (left + right) / 2
+    look = 1.0 if opts.get("lookaround", True) else 0.0
+    d, r = EYE_DIST, min(view.fit, 0.5 * EYE_DIST)  # r: how far the model reaches to the front and back
+    g = float(opts.get("depth_strength", 3.0)) / 100.0 * 2 * window(aspect, opts)[0] * (d * d - r * r) / (2 * r * d) / IPD_MM
+    out = []
+    for e in (left, right):
+        m = ((head - NEUTRAL_MM) * look + (e - head)) * g
+        out.append((m[0], m[1], max(d + m[2], FRONT + 0.2 * d)))
+    if opts.get("swap"):
+        out.reverse()
+    return out
+
+
+VERT = """
+#version 330
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 nrm;
+layout(location = 2) in vec2 uv;
+layout(location = 3) in vec4 col;
+uniform mat3 rot;       // turns the model
+uniform float scale;
+uniform vec3 pivot;
+uniform vec3 eye;       // the eye; the model is at (0, 0, shift)
+uniform float shift;
+uniform mat4 proj;
+uniform vec4 uvm;       // texture transform
+uniform vec2 uvo;
+uniform float pointPx;  // a point's size in pixels at distance 1
+out vec3 P;             // relative to the eye
+out vec3 N;
+out vec2 T;
+out vec4 C;
+
+void main() {
+    P = rot * (pos - pivot) * scale + vec3(0.0, 0.0, shift) - eye;
+    N = rot * nrm;
+    T = mat2(uvm.xy, uvm.zw) * uv + uvo;
+    C = col;
+    gl_Position = proj * vec4(P, 1.0);
+    gl_PointSize = clamp(pointPx / max(-P.z, 0.01), 1.5, 64.0);
+}
+"""
+
+FRAG = """
+#version 330
+in vec3 P;
+in vec3 N;
+in vec2 T;
+in vec4 C;
+uniform vec4 base;
+uniform vec2 metalRough;
+uniform vec3 emissive;
+uniform float normalScale;
+uniform float cutoff;
+uniform int alphaMode;   // 0 opaque, 1 cut out, 2 see-through
+uniform int shading;     // 0 unlit, 1 flat facets, 2 the model's normals, 3 averaged normals
+uniform bool isPoint;
+uniform bool hasBase, hasNormal, hasMR, hasEmissive, hasAO;
+uniform sampler2D tBase, tNormal, tMR, tEmissive, tAO;
+out vec4 frag;
+
+vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 srgb(vec3 c) { c = clamp(c, 0.0, 1.0);
+                    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+
+// A studio: bright above, darker below, a soft light in front
+vec3 room(vec3 d, float rough) {
+    vec3 c = mix(vec3(0.20, 0.19, 0.18), vec3(0.62, 0.64, 0.68), smoothstep(-0.8, 0.9, d.y));
+    float box = smoothstep(0.55 - 0.5 * rough, 0.75 + 0.25 * rough, dot(d, normalize(vec3(-0.35, 0.6, 0.72))));
+    return c + box * mix(1.1, 0.25, rough);
+}
+
+vec3 light(vec3 L, vec3 c, vec3 n, vec3 v, vec3 diff, vec3 f0, float a2) {
+    float nl = max(dot(n, L), 0.0);
+    vec3 h = normalize(L + v);
+    float nh = max(dot(n, h), 0.0), d = nh * nh * (a2 - 1.0) + 1.0;
+    float hl = max(dot(h, L), 0.1);
+    vec3 spec = f0 * a2 / (4.0 * d * d * hl * hl * (2.0 * sqrt(a2) + 1.0));
+    return (diff + min(spec, vec3(4.0))) * c * nl;
+}
+
+void main() {
+    if (isPoint) {
+        vec2 q = gl_PointCoord * 2.0 - 1.0;
+        if (dot(q, q) > 1.0)
+            discard;
+    }
+    vec4 c = base * vec4(linear(C.rgb), C.a);
+    if (hasBase)
+        c *= texture(tBase, T);
+    float alpha = 1.0;
+    if (alphaMode == 1) {
+        alpha = (c.a - cutoff) / max(fwidth(c.a), 1e-4) + 0.5;
+        if (alpha <= 0.0)
+            discard;
+    } else if (alphaMode == 2) {
+        alpha = c.a;
+        if (alpha < 0.004)
+            discard;
+    }
+    if (shading == 0) {
+        frag = vec4(srgb(c.rgb), clamp(alpha, 0.0, 1.0));
+        return;
+    }
+    vec3 v = normalize(-P);
+    vec3 n = N;
+    if (isPoint) {
+        n = normalize(n);
+        n = dot(n, v) < 0.0 ? -n : n;
+    } else {
+        vec3 dx = dFdx(P), dy = dFdy(P);
+        vec3 g = cross(dx, dy);  // the triangle's own normal, towards you
+        g = dot(g, g) > 0.0 ? normalize(g) : v;
+        g = dot(g, v) < 0.0 ? -g : g;
+        float len = length(n);
+        n = shading == 1 || len < 1e-4 ? g : n / len;
+        n = dot(n, g) < 0.0 ? -n : n;  // files often have triangles the wrong way round: light both sides
+        if (shading == 3)
+            n = normalize(mix(g, n, smoothstep(0.64, 0.80, dot(n, g))));  // keep sharp edges sharp
+        if (hasNormal) {  // tangents from the texture coordinates (Mikkelsen's cotangent frame)
+            vec2 tx = dFdx(T), ty = dFdy(T);
+            vec3 a = cross(dy, n), b = cross(n, dx);
+            vec3 t = a * tx.x + b * ty.x, s = -(a * tx.y + b * ty.y);
+            float m = max(dot(t, t), dot(s, s));
+            if (m > 0.0) {
+                vec3 k = texture(tNormal, T).xyz * 2.0 - 1.0;
+                k.xy *= normalScale;
+                float r = inversesqrt(m);
+                n = normalize(t * r * k.x + s * r * k.y + n * max(k.z, 0.05));
+            }
+        }
+    }
+    float metal = metalRough.x, rough = metalRough.y;
+    if (hasMR) {
+        vec3 m = texture(tMR, T).rgb;
+        metal *= m.b;
+        rough *= m.g;
+    }
+    rough = clamp(rough, 0.08, 1.0);
+    float ao = hasAO ? texture(tAO, T).r : 1.0;
+    vec3 diff = c.rgb * (1.0 - metal), f0 = mix(vec3(0.04), c.rgb, metal);
+    float nv = max(dot(n, v), 0.0), a2 = rough * rough * rough * rough;
+    vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    vec3 o = ao * (diff * mix(vec3(0.26, 0.25, 0.24), vec3(0.52, 0.54, 0.57), n.y * 0.5 + 0.5)
+                   + fres * room(reflect(-v, n), rough));
+    o += light(normalize(vec3(-0.45, 0.65, 0.62)), vec3(0.62, 0.60, 0.57), n, v, diff, f0, a2);
+    o += light(normalize(vec3(0.75, 0.10, 0.65)), vec3(0.17, 0.18, 0.20), n, v, diff, f0, a2);
+    o += hasEmissive ? emissive * texture(tEmissive, T).rgb : emissive;
+    if (alphaMode == 2)  // glass still shines
+        alpha = clamp(alpha + (1.0 - alpha) * max(fres.r, max(fres.g, fres.b)), 0.0, 1.0);
+    frag = vec4(srgb(o), clamp(alpha, 0.0, 1.0));
+}
+"""
+
+# Behind the model: it only changes from top to bottom, so both eyes see the same at any depth, and
+# it isn't black, which would show the ghost of the other eye's picture more
+BACK_VERT = """
+#version 330
+out float y;
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    y = p.y;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+BACK_FRAG = """
+#version 330
+in float y;
+out vec4 frag;
+void main() {
+    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    frag = vec4(mix(vec3(0.125, 0.130, 0.145), vec3(0.235, 0.245, 0.270), smoothstep(0.0, 1.0, y)) + n / 255.0, 1.0);
+}
+"""
+_UNIFORMS = ["rot", "scale", "pivot", "eye", "shift", "proj", "uvm", "uvo", "pointPx", "base", "metalRough", "emissive",
+             "normalScale", "cutoff", "alphaMode", "shading", "isPoint", "hasBase", "hasNormal", "hasMR", "hasEmissive",
+             "hasAO", "tBase", "tNormal", "tMR", "tEmissive", "tAO"]
+_SLOTS = [("base", "hasBase", "tBase"), ("normal", "hasNormal", "tNormal"), ("mr", "hasMR", "tMR"),
+          ("emissive", "hasEmissive", "tEmissive"), ("ao", "hasAO", "tAO")]
+
+
+class ModelRenderer:
+    def __init__(self):
+        global GL
+        from OpenGL import GL
+        from leiasr_core import compile_program
+        self.prog = compile_program(VERT, FRAG)
+        self.loc = {n: GL.glGetUniformLocation(self.prog, n) for n in _UNIFORMS}
+        self.back = compile_program(BACK_VERT, BACK_FRAG)
+        self.vao = GL.glGenVertexArrays(1)
+        self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
+        self.samples = min(4, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
+        self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
+
+    # ---- models on the graphics card -----------------------------------------------------
+    def upload(self, model):
+        if model.uploaded:
+            return
+        bufs, texs, vaos, made = [], [], [], {}
+        model.uploaded = (bufs, texs, vaos)  # first, so release() frees what was made if this fails
+
+        def buffer(target, a):
+            b = GL.glGenBuffers(1)
+            bufs.append(b)
+            GL.glBindBuffer(target, b)
+            GL.glBufferData(target, a.nbytes, a, GL.GL_STATIC_DRAW)
+
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        while GL.glGetError():  # left by the weaver or earlier drawing: not this model's
+            pass
+        for p in model.parts:
+            p.draw_tex = {}
+            for k, t in p.mat.tex.items():
+                if id(t) not in made:
+                    made[id(t)] = self._texture(t)
+                    texs.append(made[id(t)])
+                p.draw_tex[k] = made[id(t)]
+            vao = GL.glGenVertexArrays(1)
+            vaos.append(vao)
+            p.vao = vao
+            GL.glBindVertexArray(vao)
+            for at, a, kind, norm in ((0, p.pos, GL.GL_FLOAT, False), (1, p.nrm, GL.GL_FLOAT, False),
+                                      (2, p.uv, GL.GL_FLOAT, False), (3, p.col, GL.GL_UNSIGNED_BYTE, True)):
+                if a is None:
+                    continue
+                buffer(GL.GL_ARRAY_BUFFER, a)
+                GL.glEnableVertexAttribArray(at)
+                GL.glVertexAttribPointer(at, a.shape[1], kind, norm, 0, ctypes.c_void_p(0))
+            if not p.points:
+                buffer(GL.GL_ELEMENT_ARRAY_BUFFER, p.idx)
+        GL.glBindVertexArray(0)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        if GL.glGetError() == GL.GL_OUT_OF_MEMORY:
+            raise MemoryError("the model is too big for the graphics card's memory")
+
+    def _texture(self, t):
+        a = t.pixels
+        while max(a.shape[:2]) > self.max_tex:
+            a = np.ascontiguousarray(a[::2, ::2])
+        tex = GL.glGenTextures(1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_SRGB8_ALPHA8 if t.srgb else GL.GL_RGBA8, a.shape[1], a.shape[0], 0,
+                        GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, a)
+        GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        for axis, w in zip((GL.GL_TEXTURE_WRAP_S, GL.GL_TEXTURE_WRAP_T), t.wrap):
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, axis, {"clamp": GL.GL_CLAMP_TO_EDGE,
+                                                        "mirror": GL.GL_MIRRORED_REPEAT}.get(w, GL.GL_REPEAT))
+        try:
+            GL.glTexParameterf(GL.GL_TEXTURE_2D, 0x84FE, 8.0)  # anisotropic filtering, where there is any
+        except GL.GLError:
+            pass
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        return tex
+
+    def release(self, model):
+        if model is None or not model.uploaded:
+            return
+        bufs, texs, vaos = model.uploaded
+        model.uploaded = None
+        if vaos:
+            GL.glDeleteVertexArrays(len(vaos), vaos)
+        if texs:
+            GL.glDeleteTextures(texs)
+        if bufs:
+            GL.glDeleteBuffers(len(bufs), bufs)
+
+    # ---- drawing -------------------------------------------------------------------------
+    def _target(self, w, h):
+        """A smoothed (multisampled) framebuffer to draw one eye in, and a plain one to resolve it to."""
+        if self.target and self.target[0] == (w, h):
+            return self.target[1]
+        self.free_target()
+        fbos, texs = list(GL.glGenFramebuffers(2)), list(GL.glGenTextures(4))
+        self.target = ((w, h), fbos, texs)
+        for i, fbo in enumerate(fbos):
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+            kind = GL.GL_TEXTURE_2D_MULTISAMPLE if i == 0 else GL.GL_TEXTURE_2D
+            for tex, fmt, at in ((texs[2 * i], GL.GL_RGBA8, GL.GL_COLOR_ATTACHMENT0),
+                                 (texs[2 * i + 1], GL.GL_DEPTH_COMPONENT32F, GL.GL_DEPTH_ATTACHMENT)):
+                GL.glBindTexture(kind, tex)
+                if i == 0:
+                    GL.glTexImage2DMultisample(kind, self.samples, fmt, w, h, True)
+                else:
+                    color = at == GL.GL_COLOR_ATTACHMENT0
+                    GL.glTexImage2D(kind, 0, fmt, w, h, 0, GL.GL_RGBA if color else GL.GL_DEPTH_COMPONENT,
+                                    GL.GL_UNSIGNED_BYTE if color else GL.GL_FLOAT, None)
+                    GL.glTexParameteri(kind, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR if color else GL.GL_NEAREST)
+                    GL.glTexParameteri(kind, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR if color else GL.GL_NEAREST)
+                GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, at, kind, tex, 0)
+                GL.glBindTexture(kind, 0)
+            if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
+                self.free_target()
+                raise RuntimeError("the graphics card can't make a %dx%d picture to draw the model in" % (w, h))
+        return fbos
+
+    def free_target(self):
+        if self.target:
+            _, fbos, texs = self.target
+            self.target = None
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+            GL.glDeleteFramebuffers(len(fbos), fbos)
+            GL.glDeleteTextures(texs)
+
+    def draw_eye(self, view, eye, w, h, aspect, opts):
+        """One eye's view into the plain framebuffer, which is returned with the near and far distance."""
+        model = view.model
+        fbos = self._target(w, h)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[0])
+        GL.glViewport(0, 0, w, h)
+        for cap in (GL.GL_BLEND, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE, GL.GL_STENCIL_TEST, GL.GL_FRAMEBUFFER_SRGB,
+                    GL.GL_DEPTH_TEST):  # the weaver owns GL state between our passes
+            GL.glDisable(cap)
+        GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+        GL.glColorMask(True, True, True, True)
+        GL.glDepthMask(True)
+        GL.glClearDepth(1.0)
+        GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
+        GL.glBindVertexArray(self.vao)
+        GL.glUseProgram(self.back)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        hw, hh = window(aspect, opts)
+        shift = view.depth_shift(opts)
+        rot, scale = view.rotation(), view.zoom / model.radius
+        d = eye[2]
+        near = 0.1 * EYE_DIST
+        reach = float(np.linalg.norm(model.box) + np.linalg.norm(view.pivot)) * scale
+        far = max(d - shift + reach * 1.5, near * 4.0)
+        k = near / d
+        x0, x1, y0, y1 = (-hw - eye[0]) * k, (hw - eye[0]) * k, (-hh - eye[1]) * k, (hh - eye[1]) * k
+        proj = np.array([[2 * near / (x1 - x0), 0, (x1 + x0) / (x1 - x0), 0],
+                         [0, 2 * near / (y1 - y0), (y1 + y0) / (y1 - y0), 0],
+                         [0, 0, -(far + near) / (far - near), -2 * far * near / (far - near)], [0, 0, -1, 0]])
+        L = self.loc
+        GL.glUseProgram(self.prog)
+        GL.glUniformMatrix3fv(L["rot"], 1, True, rot.astype(np.float32))
+        GL.glUniform1f(L["scale"], scale)
+        GL.glUniform3f(L["pivot"], *view.pivot)
+        GL.glUniform3f(L["eye"], *eye)
+        GL.glUniform1f(L["shift"], shift)
+        GL.glUniformMatrix4fv(L["proj"], 1, True, proj.astype(np.float32))
+        for i, (_, _, name) in enumerate(_SLOTS):
+            GL.glUniform1i(L[name], i)
+            if bool(GL.glBindSampler):
+                GL.glBindSampler(i, 0)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glDepthFunc(GL.GL_LEQUAL)
+        GL.glEnable(GL.GL_MULTISAMPLE)
+        GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
+        GL.glEnable(GL.GL_POINT_SPRITE)  # gl_PointCoord needs it in a compatibility context
+        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+
+        order = [p for p in model.parts if p.mat.alpha != "blend"]
+        clear = [p for p in model.parts if p.mat.alpha == "blend"]
+        clear.sort(key=lambda p: rot[2] @ p.center)  # far to near
+        for p in order + clear:
+            m = p.mat
+            blend = m.alpha == "blend"
+            (GL.glEnable if blend else GL.glDisable)(GL.GL_BLEND)
+            (GL.glEnable if m.alpha == "mask" else GL.glDisable)(GL.GL_SAMPLE_ALPHA_TO_COVERAGE)
+            GL.glDepthMask(not blend)
+            GL.glUniform4f(L["base"], *m.base)
+            GL.glUniform2f(L["metalRough"], m.metal, m.rough)
+            GL.glUniform3f(L["emissive"], *m.emissive)
+            GL.glUniform1f(L["normalScale"], m.normal_scale)
+            GL.glUniform1f(L["cutoff"], m.cutoff)
+            GL.glUniform1i(L["alphaMode"], {"mask": 1, "blend": 2}.get(m.alpha, 0))
+            GL.glUniform4f(L["uvm"], *m.uv[:4])
+            GL.glUniform2f(L["uvo"], *m.uv[4:])
+            lit = not m.unlit and not (p.points and p.nrm is None)
+            GL.glUniform1i(L["shading"], 0 if not lit else 1 if p.nrm is None else 3 if p.creased else 2)
+            GL.glUniform1i(L["isPoint"], p.points)
+            for i, (k2, flag, _) in enumerate(_SLOTS):
+                tex = p.draw_tex.get(k2) if p.uv is not None else None
+                GL.glUniform1i(L[flag], tex is not None)
+                if tex is not None:
+                    GL.glActiveTexture(GL.GL_TEXTURE0 + i)
+                    GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glBindVertexArray(p.vao)
+            if p.nrm is None:
+                GL.glVertexAttrib3f(1, 0.0, 0.0, 0.0)
+            if p.col is None:
+                GL.glVertexAttrib4f(3, 1.0, 1.0, 1.0, 1.0)
+            if p.points:  # about the distance between points on a surface, so that they close up
+                size = view.point_scale * 3.0 / math.sqrt(max(len(p.pos), 1)) * view.zoom
+                GL.glUniform1f(L["pointPx"], size * h / (2 * hh) * d)
+                GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
+            else:
+                GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        for i in range(len(_SLOTS)):
+            GL.glActiveTexture(GL.GL_TEXTURE0 + i)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        for cap in (GL.GL_BLEND, GL.GL_SAMPLE_ALPHA_TO_COVERAGE, GL.GL_DEPTH_TEST, GL.GL_PROGRAM_POINT_SIZE,
+                    GL.GL_POINT_SPRITE):
+            GL.glDisable(cap)
+        GL.glDepthMask(True)
+        GL.glBindVertexArray(0)
+        GL.glUseProgram(0)
+        GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, fbos[0])
+        GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbos[1])
+        GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT, GL.GL_NEAREST)
+        return fbos[1], near, far
+
+    def draw(self, view, eyes, fbo, eye_w, eye_h, scale, aspect, opts):
+        """Both eyes' views, side by side into fbo, drawn at `scale` of its size."""
+        self.upload(view.model)
+        w, h = max(16, int(eye_w * scale)), max(16, int(eye_h * scale))
+        for i, e in enumerate(eyes):
+            if i == 0 or tuple(e) != tuple(eyes[0]):
+                src, _, _ = self.draw_eye(view, e, w, h, aspect, opts)
+            GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src)
+            GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo)
+            GL.glBlitFramebuffer(0, 0, w, h, i * eye_w, 0, (i + 1) * eye_w, eye_h, GL.GL_COLOR_BUFFER_BIT, GL.GL_LINEAR)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+
+    def picture(self, view, eye, w, h, opts, depth=False):
+        """One eye's view as an RGB array; depth=True: (picture, uint16 depth map, white = near)."""
+        self.upload(view.model)
+        fbo, near, far = self.draw_eye(view, eye, w, h, w / h, opts)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+        GL.glPixelStorei(GL.GL_PACK_ALIGNMENT, 1)
+        img = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, outputType=bytes),
+                            np.uint8).reshape(h, w, 3)
+        img = np.ascontiguousarray(img[::-1])
+        d = None
+        if depth:
+            z = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, outputType=bytes),
+                              np.float32).reshape(h, w)[::-1]
+            hit = z < 1.0
+            inv = (1.0 - z.astype(np.float64) * (1.0 - near / far)) / near  # 1 / distance
+            d = np.zeros((h, w), np.uint16)
+            if hit.any():
+                lo, hi = np.percentile(inv[hit][::16], [0.5, 99.9])
+                lo -= 0.05 * max(hi - lo, 1e-6)  # the model's back stays in front of the background
+                d[hit] = (np.clip((inv[hit] - lo) / max(hi - lo, 1e-9), 0, 1) * 65535).astype(np.uint16)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        return (img, d) if depth else img
