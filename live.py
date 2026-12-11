@@ -17,6 +17,7 @@ import av
 import av.logging
 
 import leiasr_core as core
+import webvideo
 
 CAMERA_PREFIX = "camera:"
 STREAM_SCHEMES = ("rtsp", "rtsps", "rtmp", "rtmps", "srt", "udp", "tcp", "rtp", "mms", "mmsh")
@@ -35,7 +36,13 @@ def is_stream_url(url):
 
 
 def is_source(text):
-    return bool(text) and (text.startswith(CAMERA_PREFIX) or is_stream_url(text))
+    """A camera, a stream, or a video site's page (played straight from the site, see webvideo)."""
+    return bool(text) and (text.startswith(CAMERA_PREFIX) or is_stream_url(text) or webvideo.is_page(text))
+
+
+def is_link_source(url):
+    """A link the viewer plays from the network rather than downloads."""
+    return is_stream_url(url) or webvideo.is_page(url)
 
 
 def camera(name):
@@ -46,6 +53,8 @@ def describe(source):
     """Short name for the title bar."""
     if source.startswith(CAMERA_PREFIX):
         return source[len(CAMERA_PREFIX):]
+    if webvideo.title(source):
+        return webvideo.title(source)
     u = urllib.parse.urlparse(source)
     tail = os.path.basename(urllib.parse.unquote(u.path.rstrip("/")))
     return "%s://%s%s" % (u.scheme, u.hostname or "", ("/\u2026/" + tail) if tail else "")
@@ -103,9 +112,9 @@ class LiveSource:
 
     live = True
 
-    def __init__(self, source):
+    def __init__(self, source, name=""):
         self.source = source
-        self.name = describe(source)
+        self.name = name or describe(source)
         self.frame_fn = None
         self.fps = 30.0
         self.duration = 0.0

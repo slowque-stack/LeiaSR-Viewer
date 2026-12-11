@@ -12,6 +12,7 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -86,6 +87,7 @@ import panels  # noqa: E402
 import live  # noqa: E402
 import record  # noqa: E402
 import weblink  # noqa: E402
+import webvideo  # noqa: E402
 import depth_models  # noqa: E402
 import depthpro  # noqa: E402
 
@@ -735,7 +737,7 @@ class App(core.Viewer):
             self.open_url_dialog()
         elif vk == 0x2D:  # Insert
             if self.live:
-                self.show_note("a camera or stream can't go in the play list")
+                self.show_note("a camera, stream or online video can't go in the play list")
             else:
                 self.add_to_playlist([self.path] if self.path else [])
         elif vk == ord("R") and not ctrl:
@@ -910,7 +912,10 @@ class App(core.Viewer):
             self._post(token, msg)
         except Exception as e:
             traceback.print_exc()
-            if live.is_source(path):
+            if webvideo.is_page(path):
+                self._post(token, {"cmd": "card", "title": "Can't play this video",
+                                   "subtitle": "%s: %s" % (live.describe(path), e)})
+            elif live.is_source(path):
                 self._post(token, {"cmd": "card", "title": "Can't open this live source",
                                    "subtitle": "%s: %s" % (live.describe(path), e)})
             else:
@@ -921,6 +926,8 @@ class App(core.Viewer):
         self._post(token, {"cmd": "status", "text": text})
 
     def _build(self, token, path, choice, half_choice):
+        if webvideo.is_page(path):
+            return self._build_web(token, path, choice, half_choice)
         if live.is_source(path):
             return self._build_live(token, path, choice, half_choice)
         k = media.kind(path)
@@ -962,9 +969,45 @@ class App(core.Viewer):
                     self._post(token, {"cmd": "note", "text": "Apple SHARP failed, showing AI depth: %s" % e})
         return msg
 
-    def _build_live(self, token, source, choice, half_choice):
+    def _build_web(self, token, url, choice, half_choice):
+        """A video site's page: yt-dlp finds the video's own address, which then plays like a
+        video file (seeking, sound), or live when it is a live broadcast."""
+        self._status(token, "finding the video\u2026")
+        info = webvideo.resolve(url)
+        if info["live"]:
+            return self._build_live(token, info["video"], choice, half_choice, name=info["title"])
+        self._status(token, "loading %s\u2026" % (info["title"] or "the video"))
+        name = re.sub(r"[\\/.]", " ", info["title"])
+        lay, half = choice, False
+        if choice == "auto":  # the title often says the layout ("3D SBS"), as a file name does
+            f = media.video_sample(info["video"])
+            if f is None:
+                raise RuntimeError("could not decode the video")
+            import cv2
+            lay, half = media.detect_layout(cv2.cvtColor(f, cv2.COLOR_BGR2RGB), name)
+        elif choice != "2d":
+            half = media.layout_from_name(name)[1] or False
+        if half_choice is not None:
+            half = half_choice
+        half = half and lay not in ("2d", "depth")
+        layout = "sbs" if lay == "2d" else lay
+        msg = {"cmd": "show", "path": None, "layout": layout,
+               "mode": "depth" if lay in ("2d", "depth") else "stereo",
+               "par": media.par_for(lay, half), "resolved": (lay, half)}
+        frame_fn = None
+        if lay == "2d":
+            self._status(token, "starting AI depth\u2026")
+            import depth
+            est = self.depth_estimator()
+            frame_fn = depth.VideoDepth(est)
+            msg["device"] = est.device
+        msg["live"] = core.VideoSource(info["video"], layout, frame_fn=frame_fn, audio_path=info["audio"],
+                                       duration=info["duration"])
+        return msg
+
+    def _build_live(self, token, source, choice, half_choice, name=""):
         """A camera or stream: its layout comes from the first picture, as for a video file."""
-        src = live.LiveSource(source)
+        src = live.LiveSource(source, name)
         try:
             first = src.first_frame(25.0)
             lay, half = choice, False
@@ -1094,7 +1137,7 @@ class App(core.Viewer):
     # ---- export (E) and batch convert (B) ----------------------------------------------
     def export_dialog(self):
         if self.live:
-            self.show_note("a camera or stream is saved with Record (R)")
+            self.show_note("a camera, stream or online video is saved with Record (R)")
             return
         if not self.path:
             self.show_card("Nothing to save yet", "Open a picture or video first (O), then press E.")
@@ -1273,19 +1316,19 @@ class App(core.Viewer):
         """A link sent from the browser (leiasr://): open it, or add it to the play list."""
         if user32.IsIconic(self.hwnd):
             user32.ShowWindow(self.hwnd, 9)  # SW_RESTORE
-        if item["do"] == "playlist" and not live.is_stream_url(item["url"]):
+        if item["do"] == "playlist" and not live.is_link_source(item["url"]):
             self.open_url(item["url"], item.get("ref", ""), then="playlist")
         else:
             if item["do"] == "playlist":
-                self.show_note("a live stream can't go in the play list; playing it instead", 6)
+                self.show_note("a stream or online video can't go in the play list; playing it instead", 6)
             self.open_url(item["url"], item.get("ref", ""))
             self.bring_to_front()
 
     def open_url(self, url, referer="", then="open"):
         """Download a picture or video from a direct link, then open it (or add it to the play
-        list). Stream links play live."""
+        list). Stream links play live, and video site links (YouTube) stream from the site."""
         url = url.strip()
-        if live.is_stream_url(url):
+        if live.is_link_source(url):
             self.open_live(url)
             return
         self.recent_urls = ([url] + [u for u in self.recent_urls if u != url])[:10]

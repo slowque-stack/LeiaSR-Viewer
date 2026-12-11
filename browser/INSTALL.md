@@ -49,6 +49,6 @@ DuckDuckGo can't add this extension. Use the bookmark button instead:
 | The browser says the folder has no manifest | Select the `chrome-extension` folder itself, not `browser` or a file inside it. |
 | A notice asks you to turn off developer-mode extensions | Click **Not now** or close the notice. **Turn off extensions** switches this one off too. |
 | The extension stopped working after you moved or updated the viewer | Remove it on the extensions page and load the `chrome-extension` folder again from its new place, or click the extension's reload arrow. |
-| A message on the page says the video can't be opened by its address | The site streams its video in pieces (YouTube, Netflix and the like), so there is no single file the viewer can open. |
+| A message on the page says the video can't be opened by its address | The site streams its video in pieces (Netflix and the like; YouTube works), so there is no single file the viewer can open. |
 
 To stop browsers from opening LeiaSR Viewer, remove the extension on the extensions page and run `"LeiaSR Viewer.exe" --unregister`.

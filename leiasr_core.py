@@ -578,7 +578,9 @@ class AudioSource:
 class VideoSource:
     """Decodes a video file on a background thread, a few frames ahead of the playback clock."""
 
-    def __init__(self, path, layout, invert=False, temp=False, frame_fn=None):
+    def __init__(self, path, layout, invert=False, temp=False, frame_fn=None, audio_path=None, duration=0.0):
+        """audio_path: where the sound is when it is not in the video (a video site streams the
+        two apart); duration: the length when the video does not say (a streamed one)."""
         self.cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
         if not self.cap.isOpened():
             raise RuntimeError("cannot open video " + path)
@@ -586,7 +588,7 @@ class VideoSource:
         self.layout, self.invert = layout, invert
         self.frame_fn = frame_fn or (lambda f: split_frame(f, layout, invert))
         self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
-        self.duration = self.cap.get(cv2.CAP_PROP_FRAME_COUNT) / self.fps
+        self.duration = self.cap.get(cv2.CAP_PROP_FRAME_COUNT) / self.fps or duration
         self.q = queue.Queue(maxsize=4)
         self.gen = 0
         self.seek_req = None
@@ -596,11 +598,12 @@ class VideoSource:
         self.force = True     # show the next frame whatever its timestamp (start / after seek)
         self.lap = 0.0        # clock - file time of the frame on screen
         self.audio = None
-        with av.open(path) as c:
+        audio_path = audio_path or path
+        with av.open(audio_path) as c:
             has_audio = bool(c.streams.audio)
         if has_audio:
             try:
-                self.audio = AudioSource(path)
+                self.audio = AudioSource(audio_path)
             except Exception as e:  # play silent rather than not at all
                 print("[LeiaSR] audio disabled: %s" % e, flush=True)
         self.audio_hold = 0.0  # no hard resync before this time
@@ -610,27 +613,39 @@ class VideoSource:
 
     def _decode(self):
         gen, lap, last, got = 0, 0.0, 0.0, False
+        cost = 0.0  # how long frame_fn takes (smoothed): AI depth can be slower than the video
         while self.alive:
             if self.seek_req is not None:
                 t, gen = self.seek_req
                 self.seek_req = None
                 self.cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
                 lap, got = 0.0, False
-            ok, f = self.cap.read()
-            if not ok:
+            if not self.cap.grab():
                 if not got:
                     break  # nothing decodable from here
                 lap += last + 1.0 / self.fps  # loop
                 self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 got = False
                 continue
+            first = not got
             got = True
             last = self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            # a frame that would only be ready after its time is skipped, so a video whose frames
+            # take longer to make than they last shows fewer of them but stays with the sound
+            if not first and not self.force and lap + last < self.clock + cost:
+                continue
+            ok, f = self.cap.retrieve()
+            if not ok:
+                continue
+            t0 = time.perf_counter()
             try:
                 pair = self.frame_fn(f)
             except Exception as e:  # keep playing; a bad frame should not end the video
                 print("[LeiaSR] frame failed: %s" % e, flush=True)
                 continue
+            took = min(time.perf_counter() - t0, 1.0)
+            if not first:  # the first frame after a start or seek includes warming up (Depth Pro 2: ~20 s)
+                cost = took if cost == 0.0 else cost + 0.3 * (took - cost)
             item = (gen, lap + last, last, pair)
             while self.alive and self.seek_req is None:
                 try:
@@ -670,7 +685,7 @@ class VideoSource:
         if a is None:
             return
         vf = self.clock - self.lap
-        if not playing:
+        if not playing or self.force:  # the sound waits for the picture after a start or seek
             if a.state != "stopped":
                 a.stop()
         elif a.state == "stopped" or (a.state == "eof" and vf < a.time() - 0.5):
@@ -1079,8 +1094,10 @@ class Viewer:
                 self.video.close()
                 self.video = None
             self.mode = msg.get("mode", "stereo")
-            if "live" in msg:  # a camera or stream, already connected (live.LiveSource)
+            if "live" in msg:  # a camera, a stream or a video site's video, already connected
                 self.video = msg["live"]
+                if getattr(self.video, "audio", None):
+                    self._apply_volume()
                 self.frames = []
             elif "video" in msg:
                 self.video = VideoSource(msg["video"], msg["layout"], msg.get("depth_invert", False),

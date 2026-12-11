@@ -112,7 +112,8 @@ Settings (fit, convergence, swap, 3D strength, focus, fullscreen, always on top,
 
 **Ctrl+U** (or **Link / live** on the toolbar) opens one dialog for everything that is not a file on this PC:
 
-- **A link to a file.** It shows the picture or video the link points to. The link must lead to the file itself, such as `https://example.com/photo.jpg` or `…/clip.mp4`: in a browser, right-click the picture and choose *Copy image address*. Web pages and video sites such as YouTube do not work, and the viewer says so. The title bar shows the download's progress. Downloads are kept in `%TEMP%\LeiaSR Viewer\Downloads` for a day, so opening the same link again is instant; press **E** to keep one for good.
+- **A link to a file.** It shows the picture or video the link points to. The link must lead to the file itself, such as `https://example.com/photo.jpg` or `…/clip.mp4`: in a browser, right-click the picture and choose *Copy image address*. Other web pages do not work, and the viewer says so. The title bar shows the download's progress. Downloads are kept in `%TEMP%\LeiaSR Viewer\Downloads` for a day, so opening the same link again is instant; press **E** to keep one for good.
+- **A YouTube video.** Paste the video's page link (`youtube.com/watch?v=…`, `youtu.be/…` or a Short). The viewer streams it straight from YouTube, up to 1080p, with sound and seeking, and the title bar shows the video's title. A 3D video whose title says its layout (for example *3D SBS*) is shown that way; a 2D one gets its 3D from AI depth. A live broadcast plays live. Age-restricted, private and members-only videos do not play, since they need you signed in on YouTube. This uses [yt-dlp](https://github.com/yt-dlp/yt-dlp); when YouTube changes its site, an update of the viewer may be needed.
 - **A live stream.** `rtsp://` (IP cameras), `rtmp://`, `srt://`, `udp://`, `tcp://`, or an `http(s)://` link to an HLS stream (`.m3u8`) or an MJPEG camera. It plays live, always showing the newest picture so the delay stays short. If the stream drops, the viewer reconnects by itself and says so in the title bar.
 - **A camera.** Pick it and press **Show camera**. A 3D camera that sends both views side by side is detected; a normal webcam gets its 3D from AI depth, frame by frame. Press `L` to choose the layout yourself, as for files.
 - **A scanner.** **Scan…** opens Windows' own scan dialog (pick the scanner, preview, scan). The scanned picture opens like a file, in 3D from AI depth; scans are kept in `%TEMP%\LeiaSR Viewer\Scans` for a day, so press **E** to keep one.
@@ -127,7 +128,7 @@ Send a picture, video or stream from a web page to the viewer without copying li
 
 1. Run LeiaSR Viewer once. Each start tells Windows that it opens `leiasr://` links, so moving the folder is fine.
 2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked** and pick the `browser\chrome-extension` folder.
-3. On a web page, right-click a picture, a video or a link and choose **Open in LeiaSR Viewer**, or **Add to the LeiaSR Viewer play list**. The extension's toolbar button sends the page's video, or its biggest picture.
+3. On a web page, right-click a picture, a video or a link and choose **Open in LeiaSR Viewer**, or **Add to the LeiaSR Viewer play list**. The extension's toolbar button sends the page's video, or its biggest picture. On YouTube it sends the video you are watching.
 
 ![A web page in Microsoft Edge, right-clicked on a picture: the menu's Open in LeiaSR Viewer entry is open, offering Open in LeiaSR Viewer and Add to the LeiaSR Viewer play list](docs/images/browser_extension.png)
 
@@ -141,7 +142,7 @@ If the viewer is already open, the picture opens in that window; otherwise the v
 
 **DuckDuckGo and other browsers without the extension: the bookmark button.** DuckDuckGo for Windows only accepts a few password-manager extensions. Open `browser\duckduckgo-button.html` in the browser and drag its button onto the bookmarks bar. Clicking it sends the page's video or biggest picture, like the extension's toolbar button. Where neither works, right-click the picture, choose *Copy image address* and press **Ctrl+V** in the viewer.
 
-Videos that a site's player streams in pieces (YouTube, Netflix and most video sites) have no single file to open, and the extension says so. For safety, a web page can only send web links and network streams this way, never a camera, a scanner or a file on your PC. `"LeiaSR Viewer.exe" --unregister` removes the `leiasr://` link handler.
+Videos that a site's player streams in pieces (Netflix and most video sites other than YouTube) have no single file to open, and the extension says so. For safety, a web page can only send web links and network streams this way, never a camera, a scanner or a file on your PC. `"LeiaSR Viewer.exe" --unregister` removes the `leiasr://` link handler.
 
 ## Record in 3D
 

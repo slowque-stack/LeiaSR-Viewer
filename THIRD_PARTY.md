@@ -13,6 +13,7 @@ The portable build bundles these components. Each one keeps its own license.
 | PyOpenGL | BSD-style | |
 | Pillow | MIT-CMU (HPND) | MPO, fonts, icon |
 | Python | PSF License | Runtime, bundled by PyInstaller |
+| yt-dlp (with yt-dlp-ejs) | Unlicense | Reads YouTube pages to find the video's address |
 | Tcl/Tk (tkinter) | Tcl/Tk License (BSD-style) | The batch convert window |
 
 Apple Depth Pro 2 is not bundled. When you pick it as the depth model, the app runs `depthpro_worker.py` in a Python you provide (or Stereo3D Studio's), and that loads Apple's Depth Pro 2 code and the checkpoints from where they are installed. Apple licenses that code under its own terms and the models for research use only.

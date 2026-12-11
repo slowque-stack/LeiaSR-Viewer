@@ -3,6 +3,8 @@
 
 const MEDIA_EXT = /\.(jpe?g|png|webp|bmp|gif|tiff?|jps|mpo|heic|avif|mp4|m4v|mkv|webm|mov|avi|wmv|ts|m2ts|mpe?g|flv|m3u8|mpd)(\?|#|$)/i;
 const SENDABLE = /^(https?|rtsps?|rtmps?|srt|udp|tcp|rtp):\/\//i;
+// Video sites the viewer reads itself (with yt-dlp): their page is sent instead of the player's pieces.
+const VIDEO_PAGE = /^https?:\/\/([^\/?#]+\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)(\/|$)/i;
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
@@ -13,6 +15,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 // A thumbnail inside a link usually links to the full-size picture: take the link then.
 function chosenUrl(info) {
+  if (info.mediaType === "video" && VIDEO_PAGE.test(info.pageUrl || "") && !info.linkUrl) return info.pageUrl;
   if (info.mediaType && info.srcUrl) {
     if (info.linkUrl && MEDIA_EXT.test(info.linkUrl)) return info.linkUrl;
     return info.srcUrl;
@@ -97,7 +100,7 @@ function findMedia() {
 }
 
 chrome.action.onClicked.addListener(async (tab) => {
-  if (tab.url && (MEDIA_EXT.test(tab.url) || /^(rtsps?|rtmps?|srt|udp|tcp|rtp):/i.test(tab.url))) {
+  if (tab.url && (MEDIA_EXT.test(tab.url) || VIDEO_PAGE.test(tab.url) || /^(rtsps?|rtmps?|srt|udp|tcp|rtp):/i.test(tab.url))) {
     return send(tab, tab.url, "", "open");
   }
   const r = await inPage(tab, findMedia, []);

@@ -212,7 +212,7 @@ class UrlDialog:
         ttk.Button(f, text="Paste", command=self.paste).grid(row=1, column=2, **pad)
         ttk.Label(f, text="A direct link to a file (.jpg, .png, .mp4 and so on), or a live stream: rtsp://, "
                           "rtmp://, srt://, udp://, or an http link to an .m3u8 (HLS) stream or an MJPEG "
-                          "camera. Web pages and video sites such as YouTube do not work.",
+                          "camera, or a YouTube video's page. Other web pages do not work.",
                   foreground="#666", wraplength=int(640 * px), justify="left").grid(row=2, column=0, columnspan=3,
                                                                                     sticky="w")
         ttk.Separator(f).grid(row=3, column=0, columnspan=3, sticky="ew", pady=int(12 * px))

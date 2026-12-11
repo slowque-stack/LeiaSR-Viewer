@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Open in LeiaSR Viewer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Right-click a picture, video or link to see it in 3D in LeiaSR Viewer, or add it to the viewer's play list.",
   "permissions": ["contextMenus", "activeTab", "scripting"],
   "background": { "service_worker": "background.js" },
