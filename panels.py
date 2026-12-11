@@ -259,13 +259,18 @@ class BottomBar:
         self.vol_l.grid(row=0, column=5, sticky="w")
         self.volume_parts = (self.sound_b, self.vol, self.vol_l)
         # full screen: at the end of the video row, or beside Open link when there is no video row
-        self.full_bs = (tk.Label(self.row, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8),
-                        tk.Label(self.frame, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8))
-        self.full_bs[0].grid(row=0, column=6, padx=(10, 0))
-        self.full_bs[1].grid(row=1, column=2, sticky="ns", padx=(8, 0))
-        self.full_bs[1].grid_remove()
-        for b in self.full_bs:
-            b.bind("<ButtonRelease-1>", lambda e: (self.app.set_fullscreen(not self.app.fullscreen), self.give_back()))
+        # (the snapshot button before it, likewise)
+        def icon_pair(glyph, col, action):
+            pair = (tk.Label(self.row, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8),
+                    tk.Label(self.frame, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8))
+            pair[0].grid(row=0, column=4 + col, padx=(10 if col == 2 else 2, 0))
+            pair[1].grid(row=1, column=col, sticky="ns", padx=(8 if col == 2 else 2, 0))
+            pair[1].grid_remove()
+            for b in pair:
+                b.bind("<ButtonRelease-1>", lambda e: (action(), self.give_back()))
+            return pair
+        self.snap_bs = icon_pair("", 2, lambda: self.app.snapshot())  # camera
+        self.full_bs = icon_pair("", 3, lambda: self.app.set_fullscreen(not self.app.fullscreen))
         self.full = None
         self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
         self.entry.grid(row=1, column=0, sticky="ew", ipady=5)
@@ -337,7 +342,7 @@ class BottomBar:
         if (video is not None or sound is not None) != self.row_shown:
             self.row_shown = not self.row_shown
             self._show((self.row,), self.row_shown)
-            self._show(self.full_bs[1:], not self.row_shown)
+            self._show(self.full_bs[1:] + self.snap_bs[1:], not self.row_shown)
         if self.app.fullscreen != self.full:
             self.full = self.app.fullscreen
             for b in self.full_bs:  # Segoe Fluent: back to window / full screen
@@ -379,7 +384,7 @@ class BottomBar:
             w.configure(bg=bg)
         for w in (self.now_l, self.end_l, self.vol_l):
             w.configure(bg=bg, fg=dim)
-        for w in (self.sound_b,) + self.full_bs:
+        for w in (self.sound_b,) + self.full_bs + self.snap_bs:
             w.configure(bg=bg, fg=text)
         self.draw_volume()
         self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,

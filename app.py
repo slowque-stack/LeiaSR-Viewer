@@ -152,6 +152,7 @@ class OPENFILENAMEW(ctypes.Structure):
 comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
 comdlg32.GetSaveFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
 VK_F5, VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT = 0x74, 0xBB, 0xBD, 0x6B, 0x6D
+VK_F12 = 0x7B
 SLIDE_SECONDS = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60]
 
 
@@ -191,6 +192,7 @@ HELP_LINES = [
     ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
     ("Save / record", "E save in another 3D format,  B batch convert,  R record"),
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
+    ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T"),
     ("Help / quit", "F1 / Esc"),
 ]
@@ -808,6 +810,8 @@ class App(core.Viewer):
             self.paste()
         elif vk == VK_F5:
             self.set_slideshow(not self.slideshow)
+        elif vk == VK_F12:
+            self.snapshot()
         elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and self.slideshow:
             i = min(range(len(SLIDE_SECONDS)), key=lambda j: abs(SLIDE_SECONDS[j] - self.slide_secs))
             i += 1 if vk in (VK_OEM_PLUS, VK_ADD) else -1
@@ -1611,6 +1615,31 @@ class App(core.Viewer):
             except Exception as e:
                 traceback.print_exc()
                 self.inbox.put({"cmd": "note", "text": "copy failed: %s" % e})
+        threading.Thread(target=work, daemon=True).start()
+
+    def snapshot(self):
+        """F12: the frame on screen to the clipboard as a picture, at its own size and shape (no
+        padding): the picture of a 2D file, the left view of a stereo one."""
+        if not (self.path or self.live) or self.card_args or not self.frames:
+            self.show_note("nothing to snapshot: open a picture or video first")
+            return
+        if self.copying:
+            return
+        src = {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
+               "par": tuple(self.opts["par"])}
+        opts = convert.default_opts(swap=self.opts["swap"])
+        opts.update(ref_w=self.eye_w, pad169=False)
+        at = " at %s" % panels.clock(self.video.shown) if self.video is not None and \
+            not getattr(self.video, "live", False) else ""
+        self.copying = True
+
+        def work():
+            try:
+                items = clipboard.encode_picture(convert.render("2d", src, opts, None)[0][1])
+                self.inbox.put({"cmd": "clip", "items": items, "done": "snapshot%s copied" % at})
+            except Exception as e:
+                traceback.print_exc()
+                self.inbox.put({"cmd": "note", "text": "snapshot failed: %s" % e})
         threading.Thread(target=work, daemon=True).start()
 
     def paste(self):
