@@ -58,8 +58,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `E` | Save the file on screen in another 3D format |
 | `B` | Batch convert: many files or folders at once |
 | `R` | Record what you see, in 3D, to a video file or a live stream; `R` again stops |
-| `Ctrl+C` | Copy the file and its picture (for a video, the frame on screen) |
-| `Ctrl+Shift+C` | Copy the two 3D views side by side, as they are shown now |
+| `Ctrl+C` | Copy: pick the file and its picture, or the picture in a 3D format (side by side, top-bottom, anaglyph, …) |
 | `Ctrl+V` | Paste: open a copied picture, file, folder or file path |
 | `F11`, double-click | Fullscreen ↔ window (3D works in both) |
 | `A` | Always on top of other windows: on / off |
@@ -169,7 +168,7 @@ The play list is kept between sessions.
 
 ## Copy and paste
 
-**Ctrl+C** (or **Copy** on the toolbar) copies the file on screen together with its picture. Paste it in File Explorer, an e-mail or a chat to share the file itself, or in a photo editor or document to get the picture. For a video, the picture is the frame on screen. **Ctrl+Shift+C** copies the two 3D views side by side instead, made with the settings you see: swap, convergence, 3D strength and focus. A 2D photo gets its AI depth views this way.
+**Ctrl+C** (or **Copy** on the toolbar) opens a menu of what to copy, like the format list in Save. **File and picture** copies the file on screen together with its picture: paste it in File Explorer, an e-mail or a chat to share the file itself, or in a photo editor or document to get the picture. For a video, the picture is the frame on screen. The 3D formats below it (side by side full or half width, crossed, top-bottom full or half height, anaglyph, image | depth, 2D) copy the picture in that format, made with the settings you see: swap, convergence, 3D strength and focus. A 2D photo gets its AI depth views this way, and pictures that are not 16:9 are padded like saved files. Your last pick is ticked; pick from the keyboard with the arrow keys and Enter, or the underlined letter.
 
 **Ctrl+V** (or **Paste**) opens what is on the clipboard: a picture copied from a browser, a screenshot or a photo editor, a picture or video file copied in File Explorer, a folder, or a file path copied as text. A pasted picture is kept as a PNG in `%TEMP%\LeiaSR Viewer\Pasted` for a day. Use **E** to save it somewhere for good, in 2D or in 3D.
 

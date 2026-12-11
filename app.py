@@ -118,7 +118,16 @@ user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
 user32.IsIconic.argtypes = [wt.HWND]
 VK_CONTROL, VK_F1 = 0x11, 0x70
-HISTORY_MAX, HISTORY_SHOWN = 30, 20  # files kept in the history, and listed in its menu
+HISTORY_MAX, HISTORY_SHOWN = 30, 20
+# formats that make one picture, with their menu letters (all different, so one key picks)
+COPY_FORMATS = [("sbs", "S"), ("hsbs", "h"), ("sbs_rl", "c"), ("tb", "T"), ("htb", "b"), ("anaglyph", "A"),
+                ("rgbd", "I"), ("2d", "2")]
+
+
+def _mnemonic(text, letter):
+    i = text.replace("&", "&&").find(letter)
+    t = text.replace("&", "&&")
+    return t[:i] + "&" + t[i:] if i >= 0 else t  # files kept in the history, and listed in its menu
 user32.CreatePopupMenu.restype = wt.HMENU
 user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
 user32.TrackPopupMenu.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, ctypes.c_void_p]
@@ -178,7 +187,7 @@ HELP_LINES = [
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
     ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
     ("Save / record", "E save in another 3D format,  B batch convert,  R record"),
-    ("Copy / paste", "Ctrl+C copy,  Ctrl+Shift+C copy 3D views,  Ctrl+V paste"),
+    ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Toolbar", "Tap or click the picture, or T"),
     ("Help / quit", "F1 / Esc"),
 ]
@@ -209,9 +218,9 @@ TOOLBAR_TIPS = {
                 "Clear history at the end of the list empties it.", "Ctrl+H"),
     "ontop": ("Always on top", "Keep the viewer above other windows, even when you work in another "
               "program. Tap again to turn it off. Kept for next time.", "A"),
-    "copy": ("Copy", "Copy this file, and its picture (for a video, the frame on screen). Paste the file "
-             "in File Explorer or a chat, or the picture in a photo editor or document. Ctrl+Shift+C "
-             "copies the two 3D views side by side instead.", "Ctrl+C"),
+    "copy": ("Copy", "Pick what to copy: this file and its picture (for a video, the frame on screen), "
+             "or the picture in a 3D format such as side by side, made as you see it now. Paste the file "
+             "in File Explorer or a chat, or the picture in a photo editor or document.", "Ctrl+C"),
     "paste": ("Paste", "Open what you copied: a picture from another program, a picture or video file, a "
               "folder, or a file path.", "Ctrl+V"),
     "layout": ("Layout", "How the file holds its two views: Auto, 2D → 3D with AI depth, side-by-side, "
@@ -588,7 +597,7 @@ class App(core.Viewer):
              B("interval", "\uE916", lambda: "%d s" % self.slide_secs, interval),
              B("playlist", "\uE90B", "Play list", lambda: self.panels.toggle_playlist(),
                toggled=lambda: self.in_playlist)],
-            [B("copy", "\uE8C8", "Copy", self.copy, lambda: has_view() and not self.card_args),
+            [B("copy", "\uE8C8", "Copy", lambda: self.copy_menu(self._button_anchor("copy")), lambda: has_view() and not self.card_args),
              B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
             [B("play", lambda: "\uE768" if not self.playing else "\uE769",
                lambda: "Play" if not self.playing else "Pause", lambda: key(core.VK_SPACE),
@@ -759,7 +768,7 @@ class App(core.Viewer):
         elif vk == ord("B"):
             self.open_batch()
         elif vk == ord("C") and ctrl:
-            self.copy(stereo=user32.GetKeyState(core.VK_SHIFT) < 0)
+            self.copy_menu()
         elif vk == ord("V") and ctrl:
             self.paste()
         elif vk == VK_F5:
@@ -1377,9 +1386,48 @@ class App(core.Viewer):
         if self.toolbar:
             self.toolbar.show()
 
-    def copy(self, stereo=False):
-        """The file and its picture (for a video, the frame on screen), or with stereo the
-        two 3D views side by side as they are shown now."""
+    def _button_anchor(self, name):
+        """Under a toolbar button when it is showing."""
+        r = self.toolbar.button_rect(name) if self.toolbar else None
+        return (r[0], r[3]) if r else None
+
+    def copy_menu(self, anchor=None):
+        """Copy (Ctrl+C): a menu of what to copy, like Save's format list. The last pick is
+        ticked and kept; arrow keys and Enter, or the underlined letter, pick from the keyboard."""
+        if not (self.path or self.live) or self.card_args or not self.frames:
+            self.show_note("nothing to copy: open a picture or video first")
+            return
+        if self.copying:
+            return
+        first = "&File and picture" if self.path else "&Picture (2D)"
+        items = [("file", first)] + [(f, _mnemonic(convert.FORMAT_NAMES[f], k)) for f, k in COPY_FORMATS]
+        last = self.settings.get("copy_format", "file")
+        menu = user32.CreatePopupMenu()
+        for i, (key, text) in enumerate(items):
+            user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if key == last else 0), i + 1, text)
+            if i == 0:
+                user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        if anchor is None:
+            o = wt.POINT(0, 0)
+            user32.ClientToScreen(self.hwnd, ctypes.byref(o))
+            anchor = (o.x + int(40 * self.toolbar.scale()), o.y + int(40 * self.toolbar.scale()))
+        user32.SetForegroundWindow(self.hwnd)  # or the menu does not close when you tap elsewhere
+        user32.SetTimer(self.hwnd, 1, 15, None)  # the menu runs its own message loop: keep weaving
+        try:
+            pick = user32.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, int(anchor[0]), int(anchor[1]),
+                                         0, self.hwnd, None)
+        finally:
+            user32.KillTimer(self.hwnd, 1)
+            user32.DestroyMenu(menu)
+            user32.PostMessageW(self.hwnd, 0, 0, 0)  # WM_NULL, as TrackPopupMenu asks
+        if 1 <= pick <= len(items):
+            key = items[pick - 1][0]
+            self.settings["copy_format"] = key
+            self.copy(None if key == "file" else key)
+
+    def copy(self, fmt=None):
+        """fmt None: the file and its picture (for a video, the frame on screen); a camera or
+        stream gives just the picture. Otherwise the picture in that 3D format, as shown now."""
         if not (self.path or self.live) or self.card_args or not self.frames:
             self.show_note("nothing to copy: open a picture or video first")
             return
@@ -1389,16 +1437,21 @@ class App(core.Viewer):
                "par": tuple(self.opts["par"])}
         opts = convert.default_opts(**{k: self.opts[k] for k in ("depth_strength", "depth_focus", "swap",
                                                                  "convergence")})
-        opts["ref_w"] = self.eye_w
+        opts.update(ref_w=self.eye_w, pad169=self.settings.get("batch", {}).get("pad169", True))
         path, video = self.path, bool(self.path) and media.kind(self.path) == "video"
+        depth_fn = None
+        if fmt == "rgbd" and self.mode != "depth":  # a stereo picture: AI depth of the left view
+            import depth
+            est = self.depth_estimator
+            depth_fn = lambda rgb: depth.image_depth(est(), rgb)
         self.copying = True
         self.show_note("copying…", 0)
 
         def work():
             try:
-                if stereo:
-                    items = clipboard.encode_picture(convert.render("sbs", src, opts, None)[0][1])
-                    done = "copied the 3D views side by side"
+                if fmt:
+                    items = clipboard.encode_picture(convert.render(fmt, src, opts, depth_fn)[0][1])
+                    done = "copied as %s" % convert.FORMAT_NAMES[fmt].lower()
                 elif path is None:  # a camera or stream: just the picture
                     items = clipboard.encode_picture(convert.render("2d", src, opts, None)[0][1])
                     done = "copied this picture"
