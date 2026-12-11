@@ -12,10 +12,13 @@ import time
 import urllib.parse
 
 HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
-MAX_HEIGHT = 1080  # more is slow to decode, and AI depth works on a smaller picture anyway
-# H.264 decodes fastest and everywhere; VP9 and AV1 are the fallback when a video has no H.264
-FORMAT = ("bv*[vcodec^=avc1][height<={h}]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b"
-          .format(h=MAX_HEIGHT))
+MAX_SIDE = 1080  # the short side (a vertical video too): more is slow to decode, and AI depth works smaller
+FORMAT = "bv*+ba/b"
+# up to 1080 first, then H.264, which decodes fastest; VP9 and AV1 when a video has no H.264 that big
+SORT = ["res:%d" % MAX_SIDE, "vcodec:h264", "acodec:aac"]
+# YouTube refuses the addresses of some videos from one of its clients but not another (it wants a
+# token yt-dlp can't make): each is tried in turn until the video's addresses answer
+CLIENTS = (None, ["visionos"], ["mweb", "web_embedded", "android_vr"])
 KEEP = 1800  # seconds a resolved link is reused (YouTube's addresses last a few hours)
 
 _cache = {}   # page url -> (time, info)
@@ -74,42 +77,73 @@ def _reason(e):
     return text.splitlines()[0] if text else type(e).__name__
 
 
-def resolve(url):
-    """{"title", "live", "video", "audio", "duration", "fps", "height"} for a video page.
-    live: "video" is an HLS address to play live and "audio" is None. Otherwise "video" and
-    "audio" are direct addresses (the same one when the site serves picture and sound together)."""
-    url = url.strip()
-    with _lock:
-        hit = _cache.get(url)
-        if hit and time.time() - hit[0] < KEEP:
-            return hit[1]
+def _answers(url):
+    """The address serves the file to a plain request, as FFmpeg makes it (no cookies or headers)."""
+    import urllib.request
     try:
-        import yt_dlp
-    except ImportError:
-        raise NotPlayable("yt-dlp is not installed (pip install yt-dlp)")
+        req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status in (200, 206)
+    except Exception:
+        return False
+
+
+def _extract(url, clients):
+    import yt_dlp
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
-            "format": FORMAT, "socket_timeout": 20, "logger": _Log(),
+            "format": FORMAT, "format_sort": SORT, "socket_timeout": 20, "logger": _Log(),
             # a JavaScript runtime, when one is installed, lets yt-dlp see every format
             "js_runtimes": {"deno": {}, "node": {}, "bun": {}}}
-    try:
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(url, download=False)
-    except Exception as e:
-        raise NotPlayable(_reason(e))
-    if info.get("_type") == "playlist":
-        raise NotPlayable("this is a play list; open one of its videos")
+    if clients:
+        opts["extractor_args"] = {"youtube": {"player_client": clients}}
+    with yt_dlp.YoutubeDL(opts) as y:
+        return y.extract_info(url, download=False)
+
+
+def _pick(info):
     live = bool(info.get("is_live"))
     picked = info.get("requested_formats") or [info]
     v = next((f for f in picked if f.get("vcodec") not in (None, "none")), picked[0])
     a = next((f for f in picked if f.get("acodec") not in (None, "none")), None)
     if not v.get("url"):
         raise NotPlayable("YouTube gave no address for the video")
-    out = {"title": info.get("title") or "", "live": live,
-           "video": (info.get("manifest_url") or v["url"]) if live else v["url"],
-           "audio": None if live or a is None else a["url"],
-           "duration": float(info.get("duration") or 0), "fps": float(v.get("fps") or 0),
-           "height": v.get("height") or 0}
+    return {"title": info.get("title") or "", "live": live,
+            "video": (info.get("manifest_url") or v["url"]) if live else v["url"],
+            "audio": None if live or a is None else a["url"],
+            "duration": float(info.get("duration") or 0), "fps": float(v.get("fps") or 0),
+            "height": min(v.get("width") or 0, v.get("height") or 0) or v.get("height") or 0}
+
+
+def resolve(url):
+    """{"title", "live", "video", "audio", "duration", "fps", "height"} for a video page.
+    live: "video" is an HLS address to play live and "audio" is None. Otherwise "video" and
+    "audio" are direct addresses (the same one when the site serves picture and sound together).
+    height: the picture's short side."""
+    url = url.strip()
     with _lock:
-        _cache[url] = (time.time(), out)
-        _titles[url] = out["title"]
-    return out
+        hit = _cache.get(url)
+        if hit and time.time() - hit[0] < KEEP:
+            return hit[1]
+    try:
+        import yt_dlp  # noqa: F401
+    except ImportError:
+        raise NotPlayable("yt-dlp is not installed (pip install yt-dlp)")
+    why = None
+    for clients in CLIENTS:
+        try:
+            info = _extract(url, clients)
+        except Exception as e:
+            why = _reason(e)
+            if "requested format is not available" in why.lower():
+                continue  # this client has nothing playable: try the next
+            raise NotPlayable(why)  # private, removed, age-restricted...: the same for every client
+        if info.get("_type") == "playlist":
+            raise NotPlayable("this is a play list; open one of its videos")
+        out = _pick(info)
+        if out["live"] or (_answers(out["video"]) and (out["audio"] is None or _answers(out["audio"]))):
+            with _lock:
+                _cache[url] = (time.time(), out)
+                _titles[url] = out["title"]
+            return out
+        why = "YouTube refused to send the video (403)"
+    raise NotPlayable(why or "YouTube gave no playable format")
