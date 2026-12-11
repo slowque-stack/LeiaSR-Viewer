@@ -434,6 +434,7 @@ class App(core.Viewer):
         self.recent_urls = [u for u in settings.get("recent_urls", []) if isinstance(u, str)][:10]
         self.dl_token = 0  # the download in progress; a newer open cancels it
         self.dl_url = ""  # its link
+        self.volume = min(1.0, max(0.0, float(self.settings.get("volume", 1.0))))  # the viewer's own, not Windows'
         self.link_of = {}  # downloaded file (normcase path) -> the link it came from, for the address box
         self.bar_addr = None  # the address the bottom bar was last given
         self.bar_next = 0.0  # when the bottom bar is next updated
@@ -1390,7 +1391,22 @@ class App(core.Viewer):
         timeline = None
         if v is not None and not getattr(v, "live", False) and getattr(v, "duration", 0) > 0:
             timeline = (v.shown, v.duration)
-        self.panels.update_bar(visible, (o.x + (cw - w) // 2, o.y + ch - int(12 * s), w), self.theme, timeline)
+        sound = (self.volume, self.muted) if v is not None and getattr(v, "audio", None) else None
+        self.panels.update_bar(visible, (o.x + (cw - w) // 2, o.y + ch - int(12 * s), w), self.theme,
+                               timeline, sound)
+
+    def set_volume(self, v):
+        """The viewer's own sound level (0-1), apart from Windows' volume; kept for next time."""
+        self.volume = v
+        self.muted = False
+        self.settings["volume"] = round(v, 2)
+        self._apply_volume()
+        self._title()
+
+    def toggle_mute(self):
+        self.muted = not self.muted
+        self._apply_volume()
+        self._title()
 
     def seek_to(self, t):
         if self.video is not None and not getattr(self.video, "live", False):

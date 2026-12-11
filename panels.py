@@ -239,19 +239,30 @@ class BottomBar:
         top.attributes("-alpha", 0.95)
         self.frame = tk.Frame(top, padx=10, pady=8)
         self.frame.pack(fill="both", expand=True)
-        self.frame.columnconfigure(1, weight=1)
-        self.now_l = tk.Label(self.frame, width=8, anchor="e")
-        self.track = tk.Canvas(self.frame, height=26, highlightthickness=0, cursor="hand2")
-        self.end_l = tk.Label(self.frame, width=8, anchor="w")
+        self.frame.columnconfigure(0, weight=1)
+        # the video row: timeline, then the viewer's own volume (not Windows' volume)
+        self.row = tk.Frame(self.frame)
+        self.row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.row.columnconfigure(1, weight=1)
+        self.now_l = tk.Label(self.row, width=8, anchor="e")
+        self.track = tk.Canvas(self.row, height=26, highlightthickness=0, cursor="hand2")
+        self.end_l = tk.Label(self.row, width=8, anchor="w")
         self.now_l.grid(row=0, column=0, sticky="e")
-        self.track.grid(row=0, column=1, sticky="ew", padx=8, pady=(0, 6))
-        self.end_l.grid(row=0, column=2, columnspan=2, sticky="w")
+        self.track.grid(row=0, column=1, sticky="ew", padx=8)
+        self.end_l.grid(row=0, column=2, sticky="w")
         self.timeline = (self.now_l, self.track, self.end_l)
+        self.sound_b = tk.Label(self.row, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=6)
+        self.vol = tk.Canvas(self.row, width=130, height=26, highlightthickness=0, cursor="hand2")
+        self.vol_l = tk.Label(self.row, width=5, anchor="w")
+        self.sound_b.grid(row=0, column=3, padx=(10, 0))
+        self.vol.grid(row=0, column=4)
+        self.vol_l.grid(row=0, column=5, sticky="w")
+        self.volume_parts = (self.sound_b, self.vol, self.vol_l)
         self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
-        self.entry.grid(row=1, column=0, columnspan=3, sticky="ew", ipady=5)
+        self.entry.grid(row=1, column=0, sticky="ew", ipady=5)
         self.open_b = tk.Button(self.frame, text="Open link", relief="flat", padx=14, command=self.open,
                                 font=("Segoe UI", 10), cursor="hand2")
-        self.open_b.grid(row=1, column=3, sticky="ns", padx=(8, 0))
+        self.open_b.grid(row=1, column=1, sticky="ns", padx=(8, 0))
         self.entry.bind("<Return>", lambda e: self.open())
         self.entry.bind("<Escape>", lambda e: self.give_back())
         self.entry.bind("<Control-a>", lambda e: (self.entry.select_range(0, "end"), "break")[1])
@@ -265,10 +276,19 @@ class BottomBar:
         self.track.bind("<B1-Motion>", self.drag)
         self.track.bind("<ButtonRelease-1>", self.drop)
         self.track.bind("<Configure>", lambda e: self.draw())
+        self.sound_b.bind("<ButtonRelease-1>", lambda e: (self.app.toggle_mute(), self.give_back()))
+        self.vol.bind("<ButtonPress-1>", self.vol_drag)
+        self.vol.bind("<B1-Motion>", self.vol_drag)
+        self.vol.bind("<ButtonRelease-1>", lambda e: self.give_back())
+        for w in self.volume_parts:
+            w.bind("<MouseWheel>", self.vol_wheel)
         self.shown = False
         self.geom = None
         self.theme = None
         self.has_timeline = True
+        self.has_sound = True
+        self.row_shown = True
+        self.sound = (1.0, False)  # volume 0-1, muted
         self.dragging = None  # the time the knob is being dragged to
         self.pos = self.length = 0.0
         panels.own(top)
@@ -289,9 +309,9 @@ class BottomBar:
         user32.GetWindowRect(int(self.top.wm_frame(), 16), ctypes.byref(r))
         return self.shown and r.left <= p.x < r.right and r.top <= p.y < r.bottom
 
-    def update(self, visible, rect, theme, video):
+    def update(self, visible, rect, theme, video, sound=None):
         """rect: (x, y, w) of the bar's bottom edge in screen pixels. video: (position, length)
-        of a video that can seek, or None."""
+        of a video that can seek, or None. sound: (volume 0-1, muted) when what plays has sound."""
         if not visible:
             if self.shown:
                 self.shown = False
@@ -301,12 +321,16 @@ class BottomBar:
             self._colors(theme)
         if (video is not None) != self.has_timeline:
             self.has_timeline = video is not None
-            for w in self.timeline:
-                if self.has_timeline:
-                    w.grid()
-                else:
-                    w.grid_remove()
-            self.geom = None
+            self._show(self.timeline, self.has_timeline)
+        if (sound is not None) != self.has_sound:
+            self.has_sound = sound is not None
+            self._show(self.volume_parts, self.has_sound)
+        if (video is not None or sound is not None) != self.row_shown:
+            self.row_shown = not self.row_shown
+            self._show((self.row,), self.row_shown)
+        if sound is not None and sound != self.sound:
+            self.sound = sound
+            self.draw_volume()
         if video is not None:
             pos, length = video
             if (int(pos), int(length)) != (int(self.pos), int(self.length)) or self.dragging is not None:
@@ -326,13 +350,23 @@ class BottomBar:
             if was == self.app.hwnd:  # appearing doesn't take the keyboard from the 3D window
                 self.give_back()
 
+    def _show(self, widgets, on):
+        for w in widgets:
+            if on:
+                w.grid()
+            else:
+                w.grid_remove()
+        self.geom = None  # the height may change
+
     def _colors(self, theme):
         self.theme = theme
         bg, field, text, btn, btn_text, self.c_track, self.c_on, dim = BAR_COLORS.get(theme, BAR_COLORS["dark"])
-        for w in (self.top, self.frame, self.track):
+        for w in (self.top, self.frame, self.row, self.track, self.vol):
             w.configure(bg=bg)
-        for w in (self.now_l, self.end_l):
+        for w in (self.now_l, self.end_l, self.vol_l):
             w.configure(bg=bg, fg=dim)
+        self.sound_b.configure(bg=bg, fg=text)
+        self.draw_volume()
         self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,
                              highlightthickness=1, highlightbackground=field, highlightcolor=btn)
         self.open_b.configure(bg=btn, fg=btn_text, activebackground=self.c_on, activeforeground=btn_text)
@@ -354,7 +388,36 @@ class BottomBar:
         self.now_l.configure(text=clock(t))
         self.end_l.configure(text=clock(self.length))
 
+    def draw_volume(self):
+        c = self.vol
+        c.delete("all")
+        if not self.theme:
+            return
+        v, muted = self.sound
+        w, h = int(c.cget("width")), int(c.cget("height"))
+        r, y = 6, h // 2
+        x = r + v * (w - 2 * r)
+        on = self.c_track if muted else self.c_on
+        c.create_line(r, y, w - r, y, width=4, fill=self.c_track, capstyle="round")
+        c.create_line(r, y, x, y, width=4, fill=on, capstyle="round")
+        c.create_oval(x - r, y - r, x + r, y + r, fill=on, outline="")
+        # Segoe Fluent: mute, then volume 0 / 1 / 2 / 3
+        icon = "" if muted or v == 0 else "" if v < 0.34 else "" if v < 0.67 else ""
+        self.sound_b.configure(text=icon)
+        self.vol_l.configure(text="muted" if muted else "%d%%" % round(v * 100))
+
     # ---- input ---------------------------------------------------------------------------
+    def vol_drag(self, e):
+        w, r = int(self.vol.cget("width")), 6
+        self.app.set_volume(min(1.0, max(0.0, (e.x - r) / (w - 2 * r))))
+        self.sound = (self.app.volume, self.app.muted)
+        self.draw_volume()
+
+    def vol_wheel(self, e):
+        self.app.set_volume(min(1.0, max(0.0, round(self.app.volume * 20 + (1 if e.delta > 0 else -1)) / 20)))
+        self.sound = (self.app.volume, self.app.muted)
+        self.draw_volume()
+
     def drag(self, e):
         w, r = self.track.winfo_width(), 7
         if self.length > 0 and w > 2 * r:
