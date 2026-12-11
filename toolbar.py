@@ -239,9 +239,12 @@ class Button:
 
 
 class Toolbar:
-    def __init__(self, app, groups):
+    def __init__(self, app, groups, mini_groups=None):
         self.app = app
-        self.groups = groups  # [[Button, ...], ...]
+        self.full_groups = groups  # [[Button, ...], ...]
+        self.mini_groups = mini_groups or groups  # the short toolbar: the same Button objects
+        self.mini = False
+        self.groups = groups
         self.buttons = [b for g in groups for b in g]
         self.hwnd = None
         self.visible = False
@@ -301,6 +304,19 @@ class Toolbar:
             self.hover = self.pressed = None
             self._tip_off()
             user32.ShowWindow(self.hwnd, SW_HIDE)
+
+    def set_mini(self, mini):
+        """Show the short toolbar (the everyday buttons) or the full one."""
+        self.mini = mini
+        self.groups = self.mini_groups if mini else self.full_groups
+        self.buttons = [b for g in self.groups for b in g]
+        for b in (b for g in self.full_groups + self.mini_groups for b in g):
+            b.rect = (0, 0, 0, 0)  # a button the other toolbar has is no longer on screen
+        self.hover = self.pressed = None
+        if self.hwnd:
+            self._tip_off()
+        self.sig = None
+        self.refresh()
 
     def toggle(self):
         if self.visible:

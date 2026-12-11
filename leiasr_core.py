@@ -732,6 +732,7 @@ class Viewer:
         self.last_step = time.perf_counter()
         self.opts = dict(fit="contain", par=(1.0, 1.0), convergence=0, swap=False,
                          depth_strength=3.0, depth_focus=0.5, lookaround=True)
+        self.flat = False       # 2D: both eyes get the same view, so the picture shows flat
         self.scene = None       # a SHARP scene (scene.Scene) drawn instead of the depth views
         self.scene_eyes = None  # the eye positions it was last drawn for
         self.scene_scale = 0.5  # eye views drawn at this fraction of the panel size, then scaled up
@@ -1040,14 +1041,18 @@ class Viewer:
             self.dirty = True
 
     def composite(self):
-        if self.scene is not None and self.mode == "depth":
+        if self.scene is not None and self.mode == "depth" and not self.flat:
             self.composite_scene()
             return
         o = self.opts
         cw, ch = self.client_size()
         a, b = self.frames[self.frame_i % len(self.frames)]
         conv = o["convergence"] / 2.0
-        if self.mode == "stereo":
+        if self.flat:  # 2D: the same unshifted view for both eyes (for depth, the plain picture)
+            tex = self.view_tex[1] if self.mode == "stereo" and o["swap"] else self.view_tex[0]
+            img = b if self.mode == "stereo" and o["swap"] else a
+            eyes = [(tex, self._rect(img, cw, ch, 0), 0.0)] * 2
+        elif self.mode == "stereo":
             views = [(self.view_tex[0], a), (self.view_tex[1], b)]
             if o["swap"]:
                 views.reverse()

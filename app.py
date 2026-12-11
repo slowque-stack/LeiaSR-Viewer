@@ -185,6 +185,7 @@ HELP_LINES = [
     ("AI depth model", "D  (Small / Large / Apple Depth Pro 2 if installed)"),
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
     ("Fit", "F  (contain / cover / stretch)"),
+    ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
     ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
@@ -265,13 +266,21 @@ TOOLBAR_TIPS = {
     "full": ("Full screen", "Switch between full screen and a window. Double-tapping the picture does "
              "the same.", "F11 or double-click"),
     "help": ("Help", "Show or hide the list of keys.", "F1"),
+    "flat": ("2D / 3D", "Show the picture flat in 2D, or in 3D again. In 2D both eyes see the same view; "
+             "your 3D settings are kept for when you switch back.", "3"),
+    "mini": ("Fewer or all buttons", "Switch between the short toolbar, with the buttons used most while "
+             "watching, and the toolbar with every button. Kept for next time.", ""),
     "pin": ("Pin the toolbar", "Keep the toolbar on screen. When it is not pinned, it hides after "
             "5 seconds without use; tap the picture to bring it back.", ""),
     "hide": ("Hide the toolbar", "Hide the toolbar now. Tap the picture to bring it back.", "T"),
     "quit": ("Quit", "Close LeiaSR Viewer. Your settings are kept.", "Esc"),
 }
+# The short toolbar: the buttons used most while watching, by key, in groups
+TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat"],
+                ["copy", "paste", "save"], ["mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
+    "flat": "Open a file first.",
     "prev": "Open a file first.", "next": "Open a file first.",
     "play": "For videos and slideshows.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
@@ -542,10 +551,13 @@ class App(core.Viewer):
         groups = self._toolbar_groups()
         for b in (b for g in groups for b in g):
             b.tip, b.why_off = TOOLBAR_TIPS[b.key], TOOLBAR_WHY_OFF.get(b.key)
-        self.toolbar = toolbar.Toolbar(self, groups)
+        by_key = {b.key: b for g in groups for b in g}
+        mini = [[by_key[k] for k in g] for g in TOOLBAR_MINI]
+        self.toolbar = toolbar.Toolbar(self, groups, mini)
         self.toolbar.create()
         self.panels = panels.Panels(self, APP_NAME, resource("app.ico"))
         self.toolbar.pinned = self.settings.get("toolbar_pinned", False)
+        self.toolbar.set_mini(self.settings.get("toolbar_mini", True))
         self.apply_theme()
         if self.on_top:
             self._apply_on_top()
@@ -588,6 +600,10 @@ class App(core.Viewer):
         def quit_app():
             self.running = False
 
+        def mini():
+            self.toolbar.set_mini(not self.toolbar.mini)
+            self.settings["toolbar_mini"] = self.toolbar.mini
+
         return [
             [B("open", "\uE8E5", "Open", self.open_dialog),
              B("url", "\uE774", "Link / live", self.open_url_dialog),
@@ -625,7 +641,9 @@ class App(core.Viewer):
                else "AI " + self.model_short(), self.toggle_depth_model,
                toggled=lambda: self.model_key != depth_models.DEFAULT),
              B("scene", "\uE890", "3D scene", lambda: key(ord("G")), lambda: self.sharp_cfg is not None,
-               toggled=lambda: self.scene_on)],
+               toggled=lambda: self.scene_on),
+             B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
+               lambda: self.flat)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
                lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
@@ -635,11 +653,18 @@ class App(core.Viewer):
                lambda: "Window" if self.fullscreen else "Full screen", lambda: self.set_fullscreen(not self.fullscreen)),
              B("ontop", "", "On top", lambda: self.set_on_top(not self.on_top), toggled=lambda: self.on_top),
              B("help", "\uE897", "Help", lambda: key(VK_F1)),
+             B("mini", lambda: "\uE712" if self.toolbar.mini else "\uE70E",
+               lambda: "All buttons" if self.toolbar.mini else "Fewer", mini),
              B("pin", lambda: "\uE77A" if self.toolbar.pinned else "\uE718",
                lambda: "Pinned" if self.toolbar.pinned else "Pin", pin, toggled=lambda: self.toolbar.pinned),
              B("hide", "\uE921", "Hide", lambda: self.toolbar.hide()),
              B("quit", "\uE7E8", "Quit", quit_app)],
         ]
+
+    def toggle_flat(self):
+        self.flat = not self.flat
+        self.dirty = True
+        self.show_note("2D: the picture shows flat" if self.flat else "3D")
 
     def _title(self):
         super()._title()
@@ -754,6 +779,8 @@ class App(core.Viewer):
             self.toggle_depth_model()
         elif vk == ord("G"):
             self.toggle_scene()
+        elif vk == ord("3"):
+            self.toggle_flat()
         elif vk == ord("K"):
             self.opts["lookaround"] = not self.opts["lookaround"]
             self.show_note("look-around %s" % ("on: move your head to look around" if self.opts["lookaround"]

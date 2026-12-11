@@ -39,7 +39,7 @@ A standalone Windows 11 app that shows photos and videos in glasses-free 3D on a
 
 Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, paste it with **Ctrl+V**, open a link, a camera, a live stream or a scanner with **Ctrl+U**, pick it from the **History** (`Ctrl+H`) or the **Play list** (`Ctrl+L`), or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder, and `"LeiaSR Viewer.exe" "camera:My Webcam"` or `"LeiaSR Viewer.exe" rtsp://…` starts with a camera or a stream.
 
-**Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. Every command below has a button with an icon and a label. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
+**Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. At first it shows only the buttons used most while watching: **Link / live**, Previous and Next, the video buttons (play, ±10 s, sound), the **AI** depth model, **2D / 3D**, **Copy**, **Paste**, **Save as**, and **All buttons**, which brings every command below as a button with an icon and a label (**Fewer** goes back; your choice is kept). The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
 
 To find out what a button does, rest the mouse on it, or touch and hold it with a finger. A bubble explains the button and names its keyboard key. On a dimmed button, the bubble also says why it is dimmed. Touching and holding a button only shows its bubble and does not run the button, except for the stepping buttons, which keep stepping while the bubble is shown.
 
@@ -72,6 +72,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `G` | 3D scene with Apple SHARP for 2D photos: on / off (see below). Kept for next time |
 | `K` | Head-tracked look-around in a SHARP scene: on / off |
 | `F` | Fit: contain / cover / stretch |
+| `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
 | `F1` | Help |
 | `Esc` | Quit (ends a slideshow first) |
