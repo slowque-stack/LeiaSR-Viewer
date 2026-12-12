@@ -25,6 +25,7 @@ EYE_DIST = 3.57 * MARGIN  # 60 cm in front of a 27" 16:9 screen, in the same uni
 INSIDE_DIST = MARGIN * 16 / 9 / math.tan(math.radians(35.0))  # inside a scene the screen shows 70 degrees
 FRONT = 0.35 * EYE_DIST  # nothing comes further out of the screen than this: it would be hard to look at
 ZOOM_MIN, ZOOM_MAX = 0.1, 200.0
+CLOSE = 7.3  # zoomed in by more than this, the eyes go on towards the middle, through the front if need be
 UPS = ["y", "z", "-y", "-z"]
 UP_NAMES = {"y": "Y", "z": "Z", "-y": "−Y", "-z": "−Z"}
 _UP = {"y": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "z": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
@@ -47,7 +48,11 @@ class Frame:
 
 class View:
     """How the model is turned, moved and zoomed. Seen from outside, it turns around the middle of the
-    screen. Inside, you stand in it: you look around from one place, and zooming walks you forward."""
+    screen. Inside, you stand in it: you look around from one place, and zooming walks you forward.
+    Zoomed in far from outside (away is set), you come up to what is in the middle of the screen, through
+    walls in front of it, while it still turns around the middle."""
+
+    away = after = None
 
     def __init__(self, model, aspect=16 / 9):
         self.model = model
@@ -55,12 +60,14 @@ class View:
         self.inside = model.inside
         self.point_scale = 1.0
         self.gliding = None  # on the way to another view: [from, to, how far along in seconds]
+        self.shown = aspect, {}  # the window's shape and the settings it was last drawn with
         self.reset(aspect)
 
     def reset(self, aspect=16 / 9):
         """Back to the start: inside, the place the scene was made from, or the middle; outside, a little
         from the side and above, as big as fits a window of this shape however it is turned around."""
         self.gliding = None
+        self.away = None  # close up: how far the eyes are from the pivot, in the model's units
         self.yaw, self.pitch = (0.0, 0.0) if self.inside else (-30.0, 15.0)
         self.roll = 0.0  # anticlockwise, about the line of sight
         self.settled = None  # the view that range was last found right for
@@ -88,7 +95,7 @@ class View:
     def key(self):
         """Changes whenever the picture does."""
         return (id(self.model), self.up, self.inside, self.yaw, self.pitch, self.roll, self.zoom,
-                tuple(self.pivot), self.range, self.point_scale)
+                self.away, tuple(self.pivot), self.range, self.point_scale)
 
     def rotation(self):
         y, p, r = math.radians(self.yaw), math.radians(self.pitch), math.radians(self.roll)
@@ -149,20 +156,27 @@ class View:
         self.roll = 0.0
 
     def _state(self):
-        return self.yaw, self.pitch, self.roll, math.log(self.zoom), self.pivot
+        return self.yaw, self.pitch, self.roll, math.log(self.zoom), self.pivot, self.away
 
     def glide(self, change):
         """Do change(), but let the view get there smoothly: glide_on() moves it along."""
-        a = self._state()
+        a, far = self._state(), None if self.inside else self._away()
         change()
         b = self._state()
+        if not self.inside and (a[5] is None) != (b[5] is None):  # close up all the way, and as b says at its end
+            a, b = (*a[:5], far), (*b[:5], self._away())
+            self.after = self.away
+        else:
+            self.after = b[5]
         turns = [x + (y - x + 180.0) % 360.0 - 180.0 for x, y in zip(a[:3], b[:3])]  # the short way round
         self._set_state(a)
         self.gliding = [a, (*turns, *b[3:]), 0.0]
 
     def _set_state(self, s):
         self.yaw, self.pitch, self.roll = ((v + 180.0) % 360.0 - 180.0 for v in s[:3])
-        self.zoom, self.pivot = math.exp(s[3]), np.array(s[4], float)
+        self.zoom, self.pivot, self.away = math.exp(s[3]), np.array(s[4], float), s[5]
+        if self.away is not None and self.range is None:
+            self._come_close()
 
     def glide_on(self, secs):
         """True while it is on its way."""
@@ -171,8 +185,11 @@ class View:
         a, b, t = self.gliding
         t = min(1.0, t + secs / GLIDE)
         k = t * t * (3.0 - 2.0 * t)
-        self._set_state([p + (q - p) * k for p, q in zip(a, b)])
+        away = None if b[5] is None else math.exp(math.log(a[5]) + (math.log(b[5]) - math.log(a[5])) * k)
+        self._set_state([p + (q - p) * k for p, q in zip(a[:5], b[:5])] + [away])
         self.gliding = [a, b, t] if t < 1.0 else None
+        if t >= 1.0 and self.away is not None and self.after is None:
+            self._go_back()
         return True
 
     def spin(self, secs):
@@ -188,8 +205,59 @@ class View:
             near, far = self.range or (0.1 * self.model.radius, self.model.radius)
             step = math.log(factor) / math.log(1.1) * 0.06 * near ** (2 / 3) * far ** (1 / 3)
             self._walk(self.rotation().T @ np.array([0.0, 0.0, -step]))
+        elif self.away is not None or factor > 1.0 and self.zoom * factor > max(CLOSE, 1.5 * self.fit):
+            self._approach(factor)
         else:
             self.zoom = min(ZOOM_MAX, max(ZOOM_MIN, self.zoom / self.fit * factor)) * self.fit
+
+    def _away(self):
+        """How far the eyes are from the pivot, in the model's units."""
+        if self.away is not None:
+            return self.away
+        return (EYE_DIST - self.depth_shift(self.shown[1])) * self.model.radius / self.zoom
+
+    def _come_close(self):
+        """From here on, away says where the eyes are. The depth starts out as it was."""
+        if self.range is None:
+            near = max(self._away() - self._front(), 0.02 * self.model.radius)
+            self.range = near, 3.35 * near
+        self.settled = None
+
+    def _go_back(self):
+        self.away = self.range = self.settled = None
+
+    def _approach(self, factor):
+        """Zoom in or out close up: each step is a part of the way to what is in the middle of the picture,
+        but never so small that you can't get through it, and no more than that part of the way to the pivot."""
+        big = self.model.radius
+        if self.away is None:
+            away = self._away()
+            self._come_close()
+            self.away = away
+        hw, hh = window(*self.shown)
+        p = (self.model.sample - self.pivot) @ self.rotation().T
+        z = self.away - p[:, 2]
+        ahead = z[(z > 1e-3 * big) & (np.abs(p[:, 0]) < 0.2 * z * hw / EYE_DIST) &
+                  (np.abs(p[:, 1]) < 0.2 * z * hh / EYE_DIST)]
+        there = float(np.percentile(ahead, 10)) if len(ahead) >= 8 else self.away
+        part = abs(1.0 - 1.0 / factor)
+        step = min(self.away * part, max(there * part, 0.025 * big * abs(math.log(factor)) / math.log(1.1)))
+        least = 0.02 * big
+        if factor > 1.0:
+            if self.away - step < least:  # at the pivot: take it along, up to what is ahead
+                self._walk(self.rotation().T @ np.array([0.0, 0.0, -there * part]))
+            self.away = max(least, self.away - step)
+            return
+        self.away += step
+        lo, hi = ZOOM_MIN * self.fit, max(CLOSE, 1.5 * self.fit)
+        away, self.away, self.zoom = self.away, None, hi
+        if away < self._away():
+            self.away = away
+            return
+        for _ in range(40):  # far enough: the ordinary view again, from the same place
+            self.zoom = math.sqrt(lo * hi)
+            lo, hi = (self.zoom, hi) if self._away() > away else (lo, self.zoom)
+        self._go_back()
 
     def _walk(self, by):
         home = np.abs(self.model.center) if self.model.inside else 0.0  # it may be outside the box
@@ -206,6 +274,9 @@ class View:
         self.gliding = None
         if self.inside:
             self._walk(-(self.rotation().T @ np.array([dx, dy, 0.0])) * self._screen_at(opts) / INSIDE_DIST)
+            return
+        if self.away is not None:
+            self._walk(-(self.rotation().T @ np.array([dx, dy, 0.0])) * self._screen_at(opts) / EYE_DIST)
             return
         at = self.depth_shift(opts)
         s = self.zoom / self.model.radius * EYE_DIST / (EYE_DIST - at)
@@ -243,6 +314,9 @@ class View:
         spot[2] += f.dist - f.shift
         lim = np.maximum(self.model.box, self.model.radius * 0.05)
         self.pivot = np.clip(self.pivot + f.rot.T @ spot / f.scale, -lim, lim)
+        if self.away is not None:
+            self.away = max(0.02 * self.model.radius, there / f.scale / factor)
+            return
         want = self.zoom * f.dist / there * factor  # its size on the screen, wherever depth focus puts it
         lo, hi = self.zoom * 0.2, ZOOM_MAX * self.fit
 
@@ -259,19 +333,19 @@ class View:
     def _measure(self, aspect, opts):
         hw, hh = window(aspect, opts)
         p = (self.model.sample - self.pivot) @ self.rotation().T
-        z = -p[:, 2]
-        seen = (z > 1e-4 * self.model.radius) & (np.abs(p[:, 0]) < z * hw / INSIDE_DIST) & \
-               (np.abs(p[:, 1]) < z * hh / INSIDE_DIST)
+        z = (self.away or 0.0) - p[:, 2]
+        seen = (z > 1e-4 * self.model.radius) & (np.abs(p[:, 0]) < z * hw / self.dist()) & \
+               (np.abs(p[:, 1]) < z * hh / self.dist())
         if seen.sum() < 30:
             return self.range or (0.2 * self.model.radius, self.model.radius)
         near, far = np.percentile(z[seen], [4, 96])
         return float(near), float(max(far, near * 1.25))
 
     def settle(self, secs, aspect, opts):
-        """Inside, the depth follows what comes into view, smoothly. True if the picture changed."""
-        if not self.inside:
+        """Inside and close up, the depth follows what comes into view, smoothly. True if the picture changed."""
+        if not self.inside and self.away is None:
             return False
-        view = (self.yaw, self.pitch, self.roll, self.up, tuple(self.pivot), window(aspect, opts))
+        view = (self.yaw, self.pitch, self.roll, self.up, self.away, tuple(self.pivot), window(aspect, opts))
         if view == self.settled:
             return False
         want, have = self._measure(aspect, opts), self.range
@@ -294,17 +368,26 @@ class View:
         return 1.0 / (1.0 / far + f * (1.0 / near - 1.0 / far))
 
     # ---- for drawing --------------------------------------------------------------------------
+    def _front(self):
+        """How far the front of the box around the model is before the pivot, in the model's units."""
+        r = self.rotation()[2]
+        return float(np.abs(r) @ self.model.box - r @ self.pivot)
+
     def depth_shift(self, opts):
         """How far the pivot sits in front of the screen: depth focus 0.5 puts it on the screen, 1 the
         model's front, 0 its back. A model zoomed until its front would touch you is moved back."""
-        r = self.rotation()[2]
-        front = self.zoom / self.model.radius * (np.abs(r) @ self.model.box - r @ self.pivot)
+        front = self.zoom / self.model.radius * self._front()
         f = min(max(float(opts.get("depth_focus", 0.5)), 0.0), 1.0)
         at = -(2.0 * f - 1.0) * min(self.zoom, max(front, 0.0))
         return at - max(0.0, at + front - FRONT)
 
     def frame(self, aspect, opts):
         hw, hh = window(aspect, opts)
+        self.shown = aspect, opts
+        if self.away is not None:
+            scale = EYE_DIST / self._screen_at(opts)
+            return Frame(rot=self.rotation(), scale=scale, pivot=self.pivot, hw=hw, hh=hh, dist=EYE_DIST,
+                         shift=EYE_DIST - self.away * scale, nearest=0.5 * self.range[0] * scale)
         if not self.inside:
             return Frame(rot=self.rotation(), scale=self.zoom / self.model.radius, pivot=self.pivot, hw=hw, hh=hh,
                          shift=self.depth_shift(opts), dist=EYE_DIST, nearest=EYE_DIST - 1.3 * FRONT)
@@ -326,7 +409,7 @@ class View:
         look = 1.0 if opts.get("lookaround", True) else 0.0
         d = self.dist()
         width = float(opts.get("depth_strength", 3.0)) / 100.0 * 2 * window(aspect, opts)[0]
-        if self.inside:
+        if self.inside or self.away is not None:
             near, far = self.range or self._measure(aspect, opts)
             base, closest = width / (self._screen_at(opts) * (1.0 / near - 1.0 / far)), 0.6 * d
         else:
@@ -680,7 +763,7 @@ class ModelRenderer:
             self.splat_r.draw(f, eye, w, h)
             return fbos[1], 0.0, 0.0
         hw, hh, rot, scale, shift, d = f.hw, f.hh, f.rot, f.scale, f.shift, eye[2]
-        near = 0.4 * f.nearest if view.inside else 0.1 * EYE_DIST
+        near = 0.4 * f.nearest if view.inside or view.away is not None else 0.1 * EYE_DIST
         reach = float(np.linalg.norm(model.box) + np.linalg.norm(f.pivot)) * scale
         far = max(d - shift + reach * 1.5, near * 4.0)
         k = near / d

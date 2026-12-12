@@ -118,7 +118,7 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 |---|---|
 | Drag, or one finger; `←` / `→` (`Shift`: 45°) | Turn it |
 | Right-drag, middle-drag or `Shift`+drag | Move it. It then turns around what is in the middle of the screen |
-| Mouse wheel, `+` / `-`, or **Zoom −** / **Zoom +** on the toolbar | Zoom |
+| Mouse wheel, `+` / `-`, or **Zoom −** / **Zoom +** on the toolbar | Zoom. Far enough in, you go through what is in front, to the middle of the model |
 | `Space`, or **Turn** on the toolbar | Turntable: it turns round slowly by itself |
 | `Home`, or **Reset view** | Show the whole model again |
 | `X`, or **Navigation** on the toolbar | Show / hide the navigation tools beside the model (below) |
