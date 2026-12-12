@@ -227,6 +227,8 @@ BAR_COLORS = {
 
 # Help bubbles for the bottom bar's buttons: (title, what it does, keyboard keys)
 BAR_TIPS = {
+    "zone": ("Zoom zone", "Press it, then drag a rectangle on the picture: that part fills the window. Then drag to move, "
+             "and turn the mouse wheel to zoom.", "Z"),
     "snap": ("Snapshot", "Copy the frame on screen to the clipboard as a picture, to paste into another program.", "F12"),
     "full": ("Full screen", "Fill the whole monitor with the picture.", "F11, or double-click the picture"),
     "window": ("Back to a window", "Leave full screen.", "F11, or double-click the picture"),
@@ -289,9 +291,10 @@ class BottomBar:
             for b in pair:
                 b.bind("<ButtonRelease-1>", lambda e: self.click(action))
             return pair
-        self.snap_bs = icon_pair("", 2, lambda: self.app.snapshot())  # camera
-        self.full_bs = icon_pair("", 3, lambda: self.app.set_fullscreen(not self.app.fullscreen))
-        self.hide_bs = icon_pair("\uED1A", 4, lambda: self.app.hide_controls())  # a crossed-out eye
+        self.zone_bs = icon_pair("\uE7A8", 2, lambda: self.app.pick_zone())
+        self.snap_bs = icon_pair("", 3, lambda: self.app.snapshot())  # camera
+        self.full_bs = icon_pair("", 4, lambda: self.app.set_fullscreen(not self.app.fullscreen))
+        self.hide_bs = icon_pair("\uED1A", 5, lambda: self.app.hide_controls())  # a crossed-out eye
         self.full = None
         self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
         self.entry.grid(row=1, column=0, sticky="ew", ipady=5)
@@ -317,7 +320,7 @@ class BottomBar:
         self.vol.bind("<ButtonRelease-1>", lambda e: self.give_back())
         for w in self.volume_parts:
             w.bind("<MouseWheel>", self.vol_wheel)
-        for widgets, key in ((self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "hide"), ((self.open_b,), lambda: "open"),
+        for widgets, key in ((self.zone_bs, lambda: "zone"), (self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "hide"), ((self.open_b,), lambda: "open"),
                              (self.full_bs, lambda: "window" if self.app.fullscreen else "full"),
                              ((self.sound_b,), lambda: "unmute" if self.app.muted else "mute"),
                              ((self.vol, self.vol_l), lambda: "vol")):
@@ -407,7 +410,7 @@ class BottomBar:
         if (video is not None or sound is not None) != self.row_shown:
             self.row_shown = not self.row_shown
             self._show((self.row,), self.row_shown)
-            self._show(self.full_bs[1:] + self.snap_bs[1:] + self.hide_bs[1:], not self.row_shown)
+            self._show(self.zone_bs[1:] + self.full_bs[1:] + self.snap_bs[1:] + self.hide_bs[1:], not self.row_shown)
         if self.app.fullscreen != self.full:
             self.full = self.app.fullscreen
             for b in self.full_bs:  # Segoe Fluent: back to window / full screen
@@ -449,7 +452,7 @@ class BottomBar:
             w.configure(bg=bg)
         for w in (self.now_l, self.end_l, self.vol_l):
             w.configure(bg=bg, fg=dim)
-        for w in (self.sound_b,) + self.full_bs + self.snap_bs + self.hide_bs:
+        for w in (self.sound_b,) + self.zone_bs + self.full_bs + self.snap_bs + self.hide_bs:
             w.configure(bg=bg, fg=text)
         self.draw_volume()
         self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,

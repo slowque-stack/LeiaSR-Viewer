@@ -57,6 +57,14 @@ PANO_TIPS = {
              "Tap again to leave it.", "Z"),
     "reset": ("Reset view", "Look ahead again, as when it was opened.", "Home"),
 }
+# and for an ordinary picture or video that is zoomed in: it has no ball and no ring
+FLAT_TIPS = {
+    "move": ("Move", "Hold and drag to see another part of the picture.", "drag on the picture"),
+    "zoom": ("Zoom", "Hold and drag up to zoom in, down to zoom out.", "mouse wheel, + / −"),
+    "zone": ("Zoom to a zone", "Tap, then drag a rectangle on the picture: that part fills the window. Tap again to "
+             "leave it.", "Z"),
+    "reset": ("Reset view", "Show the whole picture again.", "Home, for pictures"),
+}
 PANO_LABELS = {"normal": "Normal", "wide": "Wide", "planet": "Planet", "tunnel": "Tunnel", "map": "Map"}
 
 
@@ -123,6 +131,7 @@ class Navigator:
         self.bubble = tb.Bubble(self)
         self.tips = {k: tb.Tip(t) for k, t in TIPS.items()}
         self.pano_tips = {k: tb.Tip(t) for k, t in PANO_TIPS.items()}
+        self.flat_tips = {k: tb.Tip(t) for k, t in FLAT_TIPS.items()}
 
     def create(self):
         self._wndproc = core.WNDPROC(self._proc)
@@ -142,7 +151,15 @@ class Navigator:
 
     # ---- showing ---------------------------------------------------------------------------
     def view(self):
-        return self.app.turnable()
+        """What the tools work on: a 3D model, a panorama, or a picture once it is zoomed in."""
+        v = self.app.turnable()
+        if v is None and self.app.zoomable() is not None and (self.app.look.on() or self.app.zone is not None):
+            v = self.app.look
+        return v
+
+    def flat(self):
+        """An ordinary picture, with the buttons only."""
+        return not hasattr(self.view(), "rotation")
 
     def poke(self):
         """The picture is being used: show the tools, and start the time until they fade again."""
@@ -200,12 +217,12 @@ class Navigator:
             return
         cw, ch = self.app.client_size()
         self.s = s = max(0.4, min(self.app.toolbar.scale(), ch / (1.6 * HEIGHT), cw / (4.0 * WIDTH)))
-        rot = v.rotation()
+        rot = None if self.flat() else v.rotation()
         zone = self.app.zone is not None
-        sig = (s, self.app.theme, rot.round(3).tobytes(), round(v.roll, 1), self.hover, self.held, zone, getattr(v, "proj", None))
+        sig = (s, self.app.theme, rot is not None and rot.round(3).tobytes(), round(v.roll, 1), self.hover, self.held, zone, getattr(v, "proj", None))
         o = wt.POINT(0, 0)
         user32.ClientToScreen(self.app.hwnd, ctypes.byref(o))
-        w, h = int(round(WIDTH * s)), int(round(HEIGHT * s))
+        w, h = int(round(WIDTH * s)), int(round((HEIGHT if rot is not None else HEIGHT - WIDTH) * s))
         x, y = cw - w - int(10 * s), max(0, (ch - h) // 2)
         bar = self.app.toolbar
         if bar.visible and x < (cw + bar.size[0]) // 2:  # below a toolbar that reaches this far
@@ -242,6 +259,8 @@ class Navigator:
         from PIL import Image, ImageDraw
         bg, btn, btn_hi, on, fg, _, _ = tb.COLORS.get(self.app.theme, tb.COLORS["dark"])
         busy = self.held if self.held is not None else self.hover
+        if rot is None:
+            return self._buttons(w, h, 0, busy, zone, btn, btn_hi, on, fg).tobytes()
         ss = 2 if self.s >= 1.5 else 3  # drawn this many times bigger and scaled down, for smooth edges
         k = self.s * ss
         ball, c = BALL * k, WIDTH / 2 * k
@@ -303,7 +322,7 @@ class Navigator:
         """The buttons' part of the picture; they change less often than the ball."""
         from PIL import Image, ImageDraw
         proj = getattr(self.view(), "proj", None)
-        key = (w, h, busy if isinstance(busy, str) else None, zone, btn, proj)
+        key = (w, h, top, busy if isinstance(busy, str) else None, zone, btn, proj)
         if self.btn_key == key:
             return self.btn_img
         s = self.s
@@ -329,7 +348,7 @@ class Navigator:
     def _rect(self, name):
         i = [b[0] for b in BUTTONS].index(name)
         x = (WIDTH - 2 * BTN_W - GAP) / 2 + (i % 2) * (BTN_W + GAP)
-        y = WIDTH + GAP / 2 + (i // 2) * (BTN_H + GAP)
+        y = (0 if self.flat() else WIDTH) + GAP / 2 + (i // 2) * (BTN_H + GAP)
         return tuple(int(round(v * self.s)) for v in (x, y, x + BTN_W, y + BTN_H))
 
     def _hit(self, x, y):
@@ -337,6 +356,8 @@ class Navigator:
             x0, y0, x1, y1 = self._rect(name)
             if x0 <= x < x1 and y0 <= y < y1:
                 return name
+        if self.flat():
+            return None
         c = WIDTH / 2 * self.s
         x, y = (x - c) / self.s, (y - c) / self.s
         r = math.hypot(x, y)
@@ -351,11 +372,13 @@ class Navigator:
 
     def _tip(self):
         part = "ball" if isinstance(self.hover, tuple) else self.hover
+        tips = self.flat_tips if self.flat() else self.pano_tips if hasattr(self.view(), "proj") else self.tips
+        if part not in tips:
+            return
         r = wt.RECT()
         user32.GetWindowRect(self.hwnd, ctypes.byref(r))
         s = self.app.toolbar.scale()
         y = r.top + (self._rect(part)[1] if part in [b[0] for b in BUTTONS] else int(20 * self.s))
-        tips = self.pano_tips if hasattr(self.view(), "proj") else self.tips
         self.bubble.show(tips[part], (r.left - int(195 * s), y), s, self.app.theme)
 
     def _hovering(self, part):
@@ -400,6 +423,7 @@ class Navigator:
                 app.pan_model(dx, dy)
         elif what == "zoom":
             v.zoom_by(math.exp(-dy / (110.0 * self.s)))
+            app._title()
         app.dirty = True
 
     def _up(self, x, y):
@@ -409,7 +433,7 @@ class Navigator:
         if v is None or what is None or moved or self._hit(x, y) != what:
             return
         app = self.app
-        if isinstance(what, tuple):
+        if isinstance(what, tuple) and not self.flat():
             v.glide(lambda: v.look_along(*what))
         elif what == "reset":
             app.reset_model()
@@ -418,7 +442,7 @@ class Navigator:
         elif what == "move" and hasattr(v, "proj"):
             app.next_proj()
         elif what == "move":
-            app.show_note("hold Move and drag to move the model")
+            app.show_note("hold Move and drag to move the %s" % ("picture" if self.flat() else "model"))
         elif what == "zoom":
             app.show_note("hold Zoom and drag up or down")
 

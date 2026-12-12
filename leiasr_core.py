@@ -310,6 +310,7 @@ uniform vec4 rect;    // image placement in canvas uv (x0, y0, w, h), y down
 uniform int mode;     // 0 = stereo view, 1 = image + depth
 uniform float sgn;    // +1 left eye, -1 right eye
 uniform float k;      // half disparity per unit depth, in image widths
+uniform float zoom;   // how much the picture is enlarged: its edges are looked for in steps as big as without
 uniform float focus;  // depth value that sits on the screen plane
 varying vec2 uv;
 const int N = 64;
@@ -323,7 +324,7 @@ void main() {
         // Find source x whose shifted position lands on p.x; prefer the nearest surface,
         // and fill disocclusions from the background side of a depth edge.
         float reach = k * max(focus, 1.0 - focus) + 1e-6;
-        float stp = 2.0 * reach / float(N);
+        float stp = 2.0 * reach * zoom / float(N);
         float x0 = p.x - reach;
         float pd = texture2D(dep, vec2(x0, p.y)).r;
         float pe = x0 + shift(pd) - p.x;
@@ -756,6 +757,7 @@ class Viewer:
         self.opts = dict(fit="contain", par=(1.0, 1.0), convergence=0, swap=False,
                          depth_strength=3.0, depth_focus=0.5, lookaround=True)
         self.flat = False       # 2D: both eyes get the same view, so the picture shows flat
+        self.look = None      # zoom for ordinary pictures and videos, see picture.View
         self.scene = None       # a SHARP scene (scene.Scene) drawn instead of the depth views
         self.scene_eyes = None  # the eye positions it was last drawn for
         self.scene_scale = 0.5  # eye views drawn at this fraction of the panel size, then scaled up
@@ -979,7 +981,7 @@ class Viewer:
         self.depth_tex = new_texture(False, nearest=True)  # filtered edges = fake depths
         self.prog = compile_program(VERT, FRAG)
         self.loc = {n: GL.glGetUniformLocation(self.prog, n)
-                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "focus")}
+                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "zoom", "focus")}
         self.scene_r = None  # the splat renderer and its framebuffer, made on first use
         self.model_r = None  # the 3D model renderer, likewise
         self.pano_r = None  # the panorama renderer, likewise
@@ -1007,7 +1009,7 @@ class Viewer:
                             GL.GL_RED, GL.GL_UNSIGNED_BYTE if u8 else GL.GL_UNSIGNED_SHORT, b)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
 
-    def _rect(self, img, cw, ch, dx):
+    def _rect(self, img, cw, ch, dx, side=0):
         o = self.opts
         h, w = img.shape[:2]
         ew, eh = w * o["par"][0], h * o["par"][1]
@@ -1016,7 +1018,10 @@ class Viewer:
         else:
             s = (min if o["fit"] == "contain" else max)(cw / ew, ch / eh)
             nw, nh = ew * s, eh * s
-        return ((cw - nw) / 2 + dx) / cw, (ch - nh) / 2 / ch, nw / cw, nh / ch
+        x, y, w, h = (cw - nw) / 2 / cw, (ch - nh) / 2 / ch, nw / cw, nh / ch
+        if self.look is not None:  # zoomed in on a part of it
+            x, y, w, h = self.look.place((x, y, w, h), side)
+        return x + dx / cw, y, w, h
 
     def composite_scene(self):
         import scene as sc
@@ -1046,6 +1051,9 @@ class Viewer:
         GL.glClearColor(0, 0, 0, 1)
         cw, ch = self.client_size()
         o = dict(self.opts)
+        if self.look is not None:
+            self._rect(self.frames[0][0], cw, ch, 0)  # tells it where the picture is
+            o["zoom"] = self.look.z, self.look.x, self.look.y
         self.scene_r.draw(self.scene, sc.eye_positions(self.scene, self.scene_eyes, o), w, h, o, cw / ch)
         GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, fbo[0])
         GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, self.fbo)
@@ -1221,18 +1229,19 @@ class Viewer:
             img = b if self.mode == "stereo" and o["swap"] else a
             eyes = [(tex, self._rect(img, cw, ch, 0), 0.0)] * 2
         elif self.mode == "stereo":
-            views = [(self.view_tex[0], a), (self.view_tex[1], b)]
+            views = [(self.view_tex[0], a, 1), (self.view_tex[1], b, -1)]
             if o["swap"]:
                 views.reverse()
-            eyes = [(views[0][0], self._rect(views[0][1], cw, ch, conv), 1.0),
-                    (views[1][0], self._rect(views[1][1], cw, ch, -conv), -1.0)]
+            eyes = [(views[0][0], self._rect(views[0][1], cw, ch, conv, views[0][2]), 1.0),
+                    (views[1][0], self._rect(views[1][1], cw, ch, -conv, views[1][2]), -1.0)]
         else:
             sgn = -1.0 if o["swap"] else 1.0
             eyes = [(self.view_tex[0], self._rect(a, cw, ch, conv), sgn),
                     (self.view_tex[0], self._rect(a, cw, ch, -conv), -sgn)]
-        self._draw_eyes(eyes, self.mode == "depth", 0.5 * o["depth_strength"] / 100.0, self.depth_tex)
+        zoom = self.look.z if self.look is not None else 1.0  # the depth on the screen stays the same
+        self._draw_eyes(eyes, self.mode == "depth", 0.5 * o["depth_strength"] / 100.0 / zoom, self.depth_tex, zoom)
 
-    def _draw_eyes(self, eyes, depth, k, depth_tex):
+    def _draw_eyes(self, eyes, depth, k, depth_tex, zoom=1.0):
         """Both eyes' views, [(texture, placement, left or right)], side by side into the texture to weave."""
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
         for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE):
@@ -1242,6 +1251,7 @@ class Viewer:
         GL.glUniform1i(self.loc["dep"], 1)
         GL.glUniform1i(self.loc["mode"], 1 if depth else 0)
         GL.glUniform1f(self.loc["k"], k)
+        GL.glUniform1f(self.loc["zoom"], zoom)
         GL.glUniform1f(self.loc["focus"], self.opts["depth_focus"])
         GL.glActiveTexture(GL.GL_TEXTURE1)
         GL.glBindTexture(GL.GL_TEXTURE_2D, depth_tex)

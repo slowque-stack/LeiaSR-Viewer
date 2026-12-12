@@ -83,6 +83,7 @@ import convert  # noqa: E402
 import toolbar  # noqa: E402
 import nav  # noqa: E402
 import waiting  # noqa: E402
+import picture  # noqa: E402
 import clipboard  # noqa: E402
 import download  # noqa: E402
 import panels  # noqa: E402
@@ -194,7 +195,8 @@ HELP_LINES = [
     ("AI depth model", "D  (Small / Large / Apple Depth Pro 2 if installed)"),
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
     ("Panoramas", "V view: normal, wide, planet, tunnel, map,  Y source format,  drag look around,  wheel zoom,  [ ] width"),
-    ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas,  Z zoom to a zone"),
+    ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas"),
+    ("Zoom", "Z drag a rectangle around a zone,  + / \u2212,  Ctrl+wheel;  then drag, wheel,  Home whole picture"),
     ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
                   "I inside / outside"),
     ("Fit", "F  (contain / cover / stretch)"),
@@ -214,27 +216,31 @@ HELP_LINES = [
 TOOLBAR_TIPS = {
     "open": ("Open", "Open a picture, video or 3D model (GLB, glTF, OBJ, STL, PLY, and Gaussian splats in PLY, SPLAT, "
              "KSPLAT and SPZ files). You can also drop files or a folder on the window.", "O"),
-    "prev": ("Previous file", "Show the previous picture or video in this folder.", "P or mouse wheel up (for 3D models the wheel zooms)"),
-    "next": ("Next file", "Show the next picture or video in this folder.", "N or mouse wheel down (for 3D models the wheel zooms)"),
+    "prev": ("Previous file", "Show the previous picture or video in this folder.", "P or mouse wheel up (for 3D models and zoomed-in pictures the wheel zooms)"),
+    "next": ("Next file", "Show the next picture or video in this folder.", "N or mouse wheel down (for 3D models and zoomed-in pictures the wheel zooms)"),
     "slides": ("Slideshow", "Play this folder as a slideshow. Pictures stay for the time on the next button; "
                "videos play through once. Tap again to stop.", "F5"),
     "interval": ("Slideshow time", "How long each picture stays on screen in a slideshow. "
                  "Tap to step through 3, 5, 10, 20, 30 and 60 seconds.", "+ / − during a slideshow"),
     "play": ("Play / pause", "Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.",
              "Space"),
-    "z-": ("Zoom out", "Make the 3D model smaller; inside a scene, walk back. Hold to keep going. Pinch, or turn the "
-           "mouse wheel, to zoom too.", "−"),
-    "z+": ("Zoom in", "Make the 3D model bigger; inside a scene, walk forward. Hold to keep going. Pinch, or turn the "
-           "mouse wheel, to zoom too.", "+"),
-    "home": ("Reset view", "Show the whole 3D model again, as when it was opened. Drag the model to turn it; drag with "
-             "the right mouse button to move it.", "Home"),
+    "z-": ("Zoom out", "Make the picture or the 3D model smaller; inside a scene, walk back. Hold to keep going.",
+           "−, or the mouse wheel (for pictures, with Ctrl or once zoomed in)"),
+    "z+": ("Zoom in", "Make the picture or the 3D model bigger; inside a scene, walk forward. Hold to keep going. Drag a "
+           "picture that is zoomed in to see another part.",
+           "+, or the mouse wheel (for pictures, with Ctrl or once zoomed in)"),
+    "zone": ("Zoom zone", "Press it, then drag a rectangle on the picture: that part fills the window. Works for "
+             "pictures and videos, in 2D and 3D, for panoramas and for 3D models.", "Z"),
+    "home": ("Reset view", "Show the whole picture or 3D model again, as when it was opened. Drag the model to turn it; drag with "
+             "the right mouse button to move it.", "Home (for videos, this button)"),
     "pano": ("Panorama", "How this file holds a panorama: equirectangular (360° or VR180), cubemap, EAC, pyramid, barrel, "
              "cylindrical or a normal photo. Automatic finds most by themselves; pick the format here when a panorama "
              "opens as a flat picture, or the other way round. Remembered for the file.", "Y"),
     "proj": ("Panorama view", "How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for "
              "the next one.", "V"),
     "nav": ("Navigation tools", "Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that "
-            "leans it, and Move, Zoom, Zoom zone and Reset. They fade away when you don't use them. Kept for next time.",
+            "leans it, and Move, Zoom, Zoom zone and Reset. A picture that is zoomed in has the buttons only. They fade "
+            "away when you don't use them. Kept for next time.",
             "X"),
     "inside": ("Inside / outside", "Stand inside the 3D model and look around, or see it from outside and turn it. Scenes "
                "made from a photo or a panorama open inside.", "I"),
@@ -319,8 +325,8 @@ TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
     "prev": "Open a file first.", "next": "Open a file first.",
     "play": "For videos, slideshows, 3D models and panoramas.",
-    "z-": "For 3D models and panoramas.", "z+": "For 3D models and panoramas.", "home": "For 3D models and panoramas.",
-    "nav": "For 3D models and panoramas.", "inside": "For 3D models.",
+    "z-": "Open a file first.", "z+": "Open a file first.", "zone": "Open a file first.", "home": "Open a file first.",
+    "nav": "Open a file first.", "inside": "For 3D models.",
     "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
@@ -504,6 +510,9 @@ class App(core.Viewer):
         kinds = settings.get("panoramas")
         self.pano_kinds = dict(kinds) if isinstance(kinds, dict) else {}  # file or link -> what Y picked for it
         self.pano_proj = "normal"  # how panoramas are drawn (V), kept from file to file
+        self.look = picture.View()  # zoom for ordinary pictures and videos
+        self.look_id = None  # the file it is for
+        self.wheel_free = 0.0  # zoomed all the way out with the wheel: until then it doesn't go to the next file
         self.zone = None  # zoom to a zone: () picked, (x0, y0, x1, y1) being drawn, in pixels
         self.mouse_at = None
         self.drag = None  # a 3D model being turned or moved: [what, last x, last y, moved far enough]
@@ -670,6 +679,7 @@ class App(core.Viewer):
         has_view = lambda: bool(self.path or self.live)  # noqa: E731
         has_model = lambda: self.mode == "model"  # noqa: E731
         can_turn = lambda: self.turnable() is not None  # noqa: E731
+        can_zoom = lambda: self.zoomable() is not None  # noqa: E731
         is_flat = lambda: has_view() and not has_model()  # noqa: E731  (a picture or video, not a model)
         has_video = lambda: self.video is not None and not getattr(self.video, "live", False)  # noqa: E731
         is_depth = lambda: has_view() and self.mode in ("depth", "model")  # noqa: E731
@@ -735,10 +745,11 @@ class App(core.Viewer):
                toggled=lambda: self.scene_on),
              B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
                lambda: self.flat)],
-            [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), can_turn, repeat=True),
-             B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), can_turn, repeat=True),
-             B("home", "\uE80F", "Reset view", self.reset_model, can_turn),
-             B("nav", "\uE7AD", "Navigation", self.toggle_nav, can_turn, lambda: self.nav is not None and self.nav.on),
+            [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), can_zoom, repeat=True),
+             B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), can_zoom, repeat=True),
+             B("zone", "\uE7A8", "Zoom zone", self.pick_zone, can_zoom, lambda: self.zone is not None),
+             B("home", "\uE80F", "Reset view", self.reset_model, can_zoom),
+             B("nav", "\uE7AD", "Navigation", self.toggle_nav, can_zoom, lambda: self.nav is not None and self.nav.on),
              B("pano", "\uE909", "Panorama", lambda: self.pano_menu(self._button_anchor("pano")), is_flat,
                lambda: self.pano is not None),
              B("proj", "\uE7B3", lambda: pano.VIEW_NAMES[self.pano.proj] if self.pano else "View", self.next_proj,
@@ -774,14 +785,43 @@ class App(core.Viewer):
         """What the mouse and the navigation tools turn: the 3D model or the panorama on screen, or None."""
         return self.model if self.mode == "model" else self.pano if self.frames or self.video else None
 
+    def zoomable(self):
+        """What can be zoomed: the same, or the ordinary picture or video on screen."""
+        v = self.turnable()
+        if v is None and self.mode != "model" and self.frames and (self.path or self.live) and not self.card_args:
+            v = self.look
+        return v
+
+    def _look_key(self, vk, ctrl):
+        """The keys that zoom an ordinary picture or video. True if this was one."""
+        if ctrl:
+            return False
+        if vk == ord("Z") or vk == core.VK_ESCAPE and self.zone is not None:
+            self.arm_zone()
+        elif vk == ord("X"):
+            self.toggle_nav()
+        elif vk == core.VK_HOME and self.video is None:
+            self.reset_model()
+        elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
+            self.zoom_model(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
+        else:
+            return False
+        return True
+
     def _converge(self, step):
         self.opts["convergence"] += step
         self.dirty = True
         self._title()
 
-    def zoom_model(self, factor):
-        if self.turnable() is not None:
-            self.turnable().zoom_by(factor)
+    def zoom_model(self, factor, at=(0.5, 0.5)):
+        """at: for an ordinary picture, the place in the window that stays where it is."""
+        v = self.zoomable()
+        if v is not None:
+            if v is self.look:
+                v.zoom_by(factor, at)
+                self.nav.poke()
+            else:
+                v.zoom_by(factor)
             self.dirty = True
             self._title()
 
@@ -789,6 +829,9 @@ class App(core.Viewer):
         """Move the model by pixels on the screen, right and down."""
         cw, ch = self.client_size()
         self.dirty = True
+        if self.zoomable() is self.look:
+            self.look.drag(dx / cw, dy / ch)
+            return
         if self.mode != "model":
             self.pano.drag(dx / ch, dy / ch, cw / ch)
             return
@@ -797,8 +840,9 @@ class App(core.Viewer):
 
     def reset_model(self):
         self._set_zone(None)
-        v = self.turnable()
-        v.glide(lambda: v.reset(self._aspect()))
+        v = self.zoomable()
+        if v is not None:
+            v.glide(v.away if v is self.look else lambda: v.reset(self._aspect()))
 
     def hide_controls(self):
         """The bottom bar's Hide button: nothing but the picture, until a click on it or T."""
@@ -815,11 +859,23 @@ class App(core.Viewer):
 
     def arm_zone(self):
         """Zoom to a zone: the next drag on the picture draws it. Again: not after all."""
+        if self.zoomable() is None:
+            self.show_note("nothing to zoom: open a picture, video or 3D model first")
+            return
         self._set_zone(() if self.zone is None else None)
 
+    def pick_zone(self):
+        """The buttons' Zoom zone: the toolbar makes room, so that all of the picture can be picked."""
+        self.arm_zone()
+        if self.zone is not None and not self.toolbar.pinned:
+            self.toolbar.hide()
+            self.bar_next = 0.0
+
     def _set_zone(self, zone):
-        """Its hint goes on the title only: the toolbar would cover a part of the picture."""
+        """Its hint is not a note: the toolbar would come with it and cover a part of the picture."""
         if (zone is None) != (self.zone is None):
+            if self.glass is not None:
+                self.glass.say("Drag a rectangle around what to zoom to. Esc leaves it." if zone is not None else "", 8.0)
             self.note, self.note_clear = "" if zone is None else "drag a rectangle around what to zoom to", 0.0
         self.zone = zone
         self._title()
@@ -828,7 +884,7 @@ class App(core.Viewer):
         zone = self.zone
         self._set_zone(None)
         cw, ch = self.client_size()
-        v = self.turnable()
+        v = self.zoomable()
         if zone and v is not None and min(abs(zone[2] - zone[0]), abs(zone[3] - zone[1])) >= 8:
             part = [min(1.0, max(0.0, v / size)) for v, size in zip(zone, (cw, ch, cw, ch))]
             v.glide(lambda: v.zoom_to(*part, cw / ch, self.opts))
@@ -1022,7 +1078,8 @@ class App(core.Viewer):
         or middle one, or Shift with the left, moves it. True when the message needs nothing more."""
         x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
-            if self.drag is None and self.turnable() is not None:
+            if self.drag is None and (self.turnable() is not None or self.zoomable() is not None and
+                                      (self.look.on() or self.zone is not None)):
                 move = msg != WM_LBUTTONDOWN or user32.GetKeyState(core.VK_SHIFT) < 0
                 self.drag = ["move" if move else "turn" if self.zone is None else "zone", x, y, False]
                 if self.drag[0] == "zone":
@@ -1040,7 +1097,7 @@ class App(core.Viewer):
             if not far and max(abs(x - x0), abs(y - y0)) < 5 * self.toolbar.scale():
                 return True  # it may still be a tap
             self.drag = [what, x, y, True]
-            v = self.turnable()
+            v = self.zoomable()
             if v is None:
                 return True
             if what == "zone":
@@ -1048,7 +1105,9 @@ class App(core.Viewer):
                     self.zone = (*self.zone[:2], x, y)
                 return True
             cw, ch = self.client_size()
-            if what == "turn" and v is self.pano:
+            if v is self.look:
+                self.pan_model(x - x0, y - y0)
+            elif what == "turn" and v is self.pano:
                 v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, at=((x - cw / 2) / ch, (y - ch / 2) / ch))
             elif what == "turn":
                 v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts)
@@ -1083,8 +1142,11 @@ class App(core.Viewer):
             if self.mode == "stereo" and not self.pano.round():
                 opts["convergence"] -= pano.STEREO_BACK * self.eye_w
             return self.pano_frame(height), opts
-        return {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
-                "par": tuple(o["par"])}, opts
+        frame = self.frames[self.frame_i % len(self.frames)]
+        if self.look.on() and fmt is not None:  # the part that is seen
+            frame, k = self.look.cut(frame, self.mode == "stereo")
+            opts["depth_strength"] *= k
+        return {"frames": [frame], "mode": self.mode, "par": tuple(o["par"])}, opts
 
     def toggle_flat(self):
         self.flat = not self.flat
@@ -1160,7 +1222,7 @@ class App(core.Viewer):
         if msg == toolbar.WM_SETCURSOR and self.glass is not None and self.glass.instead and (lp & 0xFFFF) == 1:
             user32.SetCursor(None)  # the hourglass is there instead
             return 1
-        if msg == toolbar.WM_SETCURSOR and self.zone is not None and self.turnable() is not None and (lp & 0xFFFF) == 1:  # HTCLIENT
+        if msg == toolbar.WM_SETCURSOR and self.zone is not None and (lp & 0xFFFF) == 1:  # HTCLIENT
             user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(32515)))  # IDC_CROSS
             return 1
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONUP,
@@ -1185,7 +1247,7 @@ class App(core.Viewer):
         if msg == WM_MOUSEMOVE and self.toolbar:  # the mouse at the top or bottom edge brings the toolbar
             y = ctypes.c_short(lp >> 16 & 0xFFFF).value
             edge = max(48 * self.toolbar.scale(), self.client_size()[1] * 0.06)
-            if y < edge or y > self.client_size()[1] - edge:
+            if self.zone is None and (y < edge or y > self.client_size()[1] - edge):
                 self.toolbar.show()
         if msg in (core.WM_SIZE, WM_MOVE, core.WM_EXITSIZEMOVE) and self.toolbar:
             if msg == core.WM_SIZE and wp == 1:  # minimized
@@ -1197,6 +1259,14 @@ class App(core.Viewer):
             delta = ctypes.c_short(wp >> 16 & 0xFFFF).value
             if self.turnable() is not None:
                 self.zoom_model(1.15 ** (delta / 120.0))
+            elif self.zoomable() is not None and (self.look.on() or wp & 0x0008):  # with Ctrl; a pinch comes so too
+                p = wt.POINT(ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value)
+                user32.ScreenToClient(self.hwnd, ctypes.byref(p))
+                cw, ch = self.client_size()
+                self.zoom_model(1.15 ** (delta / 120.0), (p.x / cw, p.y / ch))
+                self.wheel_free = time.perf_counter() + 0.7
+            elif time.perf_counter() < self.wheel_free:
+                self.wheel_free = time.perf_counter() + 0.7  # still the same turn of the wheel that zoomed out
             else:
                 self.step_file(-1 if delta > 0 else 1)
             return 0
@@ -1207,6 +1277,8 @@ class App(core.Viewer):
         if self.mode == "model" and self._model_key(vk, ctrl):
             return
         if self.mode != "model" and self.turnable() is not None and self._pano_key(vk, ctrl):
+            return
+        if self.zoomable() is self.look and self._look_key(vk, ctrl):
             return
         if vk == ord("O"):
             self.open_dialog()
@@ -1304,6 +1376,8 @@ class App(core.Viewer):
             pos = " [%d/%d%s]" % (self.files.index(self.path) + 1, len(self.files),
                                   " in the play list" if self.in_playlist else "")
         status = (" | " + self.status) if self.status else ""
+        if self.zoomable() is self.look and self.look.on():
+            status += " | zoom \u00d7%.1f" % self.look.z
         if self.slideshow:
             status += " | slideshow %d s%s" % (self.slide_secs, "" if self.playing else " paused")
         if self.export_status:
@@ -1675,12 +1749,18 @@ class App(core.Viewer):
             elif self.frames and not self.card_args:
                 frame = self.frames[self.frame_i % len(self.frames)]
                 o = self.opts
-                key = (id(frame), self.mode, o["depth_strength"], o["depth_focus"], o["swap"], o["convergence"])
-                if key != self.rec_key:
-                    self.rec_key = key
+                zoom, now = self.look.on(), time.perf_counter()
+                key = (id(frame), self.mode, o["depth_strength"], o["depth_focus"], o["swap"], o["convergence"],
+                       self.look.key() if zoom else None)
+                if key != self.rec_key and (self.rec_key is None or key[0] != self.rec_key[0] or
+                                            now - self.rec_at >= 1 / 31.0):
+                    self.rec_key, self.rec_at = key, now
                     opts = convert.default_opts(depth_strength=o["depth_strength"], depth_focus=o["depth_focus"],
                                                 swap=o["swap"], convergence=o["convergence"])
                     opts["ref_w"] = self.eye_w
+                    if zoom:
+                        frame, k = self.look.cut(frame, self.mode == "stereo")
+                        opts["depth_strength"] *= k
                     r.push({"frames": [frame], "mode": self.mode, "par": tuple(o["par"])}, opts,
                            640 if self.video else 1280)
             s = int(r.seconds())
@@ -2307,6 +2387,15 @@ class App(core.Viewer):
             self.dirty = True
         if turned is not None and turned.glide_on(min(dt, 0.1)):
             self.dirty = True
+        if self.look.on() and self.zoomable() is self.look:
+            stereo = self.mode == "stereo" and not self.flat
+            if self.look.glide_on(min(dt, 0.1)):
+                self.dirty = True
+                if self.look.gliding is None:
+                    self._title()
+            if self.look.settle(self.frames[self.frame_i % len(self.frames)] if stereo else None,
+                                self.video is not None, min(dt, 0.1)):
+                self.dirty = True
         if self.nav:
             self.nav.tick(now)
         super().step()
@@ -2315,6 +2404,8 @@ class App(core.Viewer):
     # ---- messages ---------------------------------------------------------------------
     def show_card(self, title, subtitle="", lines=()):
         self.card_args = (title, subtitle, lines)
+        self.look.reset()
+        self._set_zone(None)
         cw, ch = self.client_size()
         h = 1080  # drawn at the window's shape so no bars show around it
         w = max(1900, int(round(h * cw / max(ch, 1))))  # the longest help line needs ~1800 px
@@ -2417,6 +2508,9 @@ class App(core.Viewer):
             if msg.get("pano") is not None:
                 msg["pano"] = pano.View(msg["pano"], self._aspect(), self.pano_proj)
             self._set_zone(None)
+            if self.look_id != self._pano_id():  # the same file again, as with another depth model, stays zoomed in
+                self.look_id = self._pano_id()
+                self.look.reset()
             super().handle(msg)
             self.nav.poke()
             self._title()

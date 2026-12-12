@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_submodules, collect_dynamic_libs, collect_data_files
 
 hidden = collect_submodules("OpenGL.platform") + collect_submodules("OpenGL.arrays") + [
-    "OpenGL.GL", "OpenGL.WGL", "OpenGL.WGL.EXT.swap_control", "depth", "depth_models", "convert", "batch_ui", "toolbar", "nav", "waiting", "pano", "clipboard", "download", "panels", "live", "record", "weblink", "webvideo", "scene", "depthpro", "model3d", "model_view", "splat_view", "splat_files", "zstandard"] + collect_submodules("yt_dlp") + collect_submodules("yt_dlp_ejs")
+    "OpenGL.GL", "OpenGL.WGL", "OpenGL.WGL.EXT.swap_control", "depth", "depth_models", "convert", "batch_ui", "toolbar", "nav", "waiting", "picture", "pano", "clipboard", "download", "panels", "live", "record", "weblink", "webvideo", "scene", "depthpro", "model3d", "model_view", "splat_view", "splat_files", "zstandard"] + collect_submodules("yt_dlp") + collect_submodules("yt_dlp_ejs")
 
 a = Analysis(
     ["app.py"],

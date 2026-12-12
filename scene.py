@@ -319,15 +319,17 @@ class SceneRenderer:
         GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
         GL.glEnable(GL.GL_SCISSOR_TEST)
         wx, wy, zf = window(scene, aspect or vp_w / vp_h, opts)
+        zoom, mx, my = opts.get("zoom", (1.0, 0.5, 0.5))  # enlarged around this place of the window
         for i, e in enumerate(eyes):
             GL.glViewport(i * vp_w, 0, vp_w, vp_h)
             GL.glScissor(i * vp_w, 0, vp_w, vp_h)
             GL.glClear(GL.GL_COLOR_BUFFER_BIT)
             dist = zf - e[2]  # eye to the screen plane
-            fx, fy = dist * vp_w / (2 * wx), dist * vp_h / (2 * wy)
+            fx, fy = zoom * dist * vp_w / (2 * wx), zoom * dist * vp_h / (2 * wy)
             GL.glUniform3f(self.loc["eye"], *e)
             GL.glUniform2f(self.loc["focal"], fx, fy)
-            GL.glUniform2f(self.loc["center"], vp_w / 2 * (wx + e[0]) / wx, vp_h / 2 * (wy + e[1]) / wy)
+            GL.glUniform2f(self.loc["center"], vp_w * (((wx + e[0]) / wx / 2 - mx) * zoom + 0.5),
+                           vp_h * (((wy + e[1]) / wy / 2 - my) * zoom + 0.5))
             GL.glUniform2f(self.loc["vp"], vp_w, vp_h)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, 6 * n)
         GL.glDisable(GL.GL_SCISSOR_TEST)
@@ -368,7 +370,7 @@ def mm_to_scene(scene, opts):
     width = zf * scene.width / scene.f_px
     span = zf * (1.0 / scene.z_near - 1.0 / scene.z_far)
     baseline = float(opts.get("depth_strength", 3.0)) / 100.0 * width / max(span, 1e-6)
-    return baseline / IPD_MM
+    return baseline / opts.get("zoom", (1.0,))[0] / IPD_MM  # zoomed in, the depth on the screen stays the same
 
 
 def eye_positions(scene, eyes_mm, opts):
