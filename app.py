@@ -1470,8 +1470,12 @@ class App(core.Viewer):
             if f is None:
                 raise RuntimeError("could not decode the video")
             f = f[..., ::-1].copy()
-            kind = pano.kind_from_name(name, f.shape[1], f.shape[0]) or ("equirect" if pano.looks_equirect(f) else None)
-            got = self._pano_video(token, url, name, f, choice, (kind, None))
+            kind, lay = pano.web_tags(info)  # what the site says about it
+            if kind is None:
+                kind = pano.kind_from_name(name, f.shape[1], f.shape[0]) or \
+                    ("equirect" if pano.looks_equirect(f) else None)
+            got = self._pano_video(token, url, name, f, choice, (kind, lay))
+            lay = choice
             if got:
                 fn = got.pop("frame_fn", None)
                 return dict(got, cmd="show", path=None, live=core.VideoSource(

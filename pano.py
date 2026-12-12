@@ -12,6 +12,7 @@ Directions: x right, y up, -z ahead (the middle of the picture), as in model_vie
 import math
 import os
 import re
+import zlib
 
 import cv2
 import numpy as np
@@ -23,10 +24,10 @@ GL = None  # PyOpenGL, loaded with the renderer
 
 # What the user can pick (Y key): key -> name
 KINDS = {"auto": "Automatic", "off": "Not a panorama", "equirect": "Equirectangular 360°",
-         "equi180": "Equirectangular 180° (VR180)", "cube": "Cubemap (3×2, cross or strip)",
+         "equi180": "Equirectangular 180° (VR180)", "vr180": "VR180 (YouTube)", "cube": "Cubemap (3×2, cross or strip)",
          "eac": "Equi-angular cubemap, EAC (YouTube)", "pyramid": "Pyramid (truncated square)",
          "barrel": "Barrel (Facebook)", "cylinder": "Cylindrical", "flat": "Rectilinear (normal photo)"}
-SHORT = {"equirect": "equirectangular", "equi180": "180° equirectangular", "cube": "cubemap", "eac": "EAC cubemap",
+SHORT = {"equirect": "equirectangular", "equi180": "180° equirectangular", "vr180": "YouTube VR180", "cube": "cubemap", "eac": "EAC cubemap",
          "pyramid": "pyramid", "barrel": "barrel", "cylinder": "cylindrical", "flat": "rectilinear"}
 VIEWS = ["normal", "wide", "planet", "tunnel", "map"]  # V key
 VIEW_NAMES = {"normal": "Normal", "wide": "Wide", "planet": "Little planet", "tunnel": "Tunnel", "map": "Whole map"}
@@ -48,7 +49,7 @@ GRIDS = {"3x2": ((3, 2), [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0),
          "cross": ((4, 3), [(2, 1, 0), (0, 1, 0), (1, 0, 0), (1, 2, 0), (1, 1, 0), (3, 1, 0)]),
          "tall cross": ((3, 4), [(2, 1, 0), (0, 1, 0), (1, 0, 0), (1, 2, 0), (1, 1, 0), (1, 3, 2)]),
          "eac": ((3, 2), [(2, 0, 0), (0, 0, 0), (2, 1, 3), (0, 1, 3), (1, 0, 0), (1, 1, 1)])}
-_MODES = {"equirect": 0, "equi180": 0, "cylinder": 1, "flat": 2, "cube": 3, "eac": 3, "pyramid": 4, "barrel": 5}
+_MODES = {"equirect": 0, "equi180": 0, "vr180": 0, "cylinder": 1, "flat": 2, "cube": 3, "eac": 3, "pyramid": 4, "barrel": 5}
 BARREL_PAD = 0.99
 
 
@@ -60,7 +61,7 @@ class Source:
         picture shows. wide: the degrees a cylinder or a flat picture spans."""
         self.kind, self.aspect = kind, aspect
         self.own_depth = False  # the depth map came with the file, laid out as its picture
-        self.crop = crop or ((0.25, 0.0, 0.5, 1.0) if kind == "equi180" else (0.0, 0.0, 1.0, 1.0))
+        self.crop = crop or ((0.25, 0.0, 0.5, 1.0) if kind in ("equi180", "vr180") else (0.0, 0.0, 1.0, 1.0))
         self.grid = "eac" if kind == "eac" else min(("3x2", "6x1", "1x6", "cross", "tall cross"), key=lambda g: abs(
             math.log(aspect * GRIDS[g][0][1] / GRIDS[g][0][0])))
         if wide is None:
@@ -108,6 +109,9 @@ class Source:
                 if mode == 0:
                     cx, cy, cw, ch = self.crop
                     u, v = (u - cx) / cw, (0.5 - np.arcsin(np.clip(y, -1, 1)) / np.pi - cy) / ch
+                    if self.kind == "vr180":  # more of the picture for what is in front
+                        u, v = (np.where(np.abs(t - 0.5) < 0.5, 0.5 + np.arctan(2 * np.tan(np.pi * (t - 0.5))) / np.pi, t)
+                                for t in (u, v))
                 else:
                     u, v = (u - 0.5) * 360.0 / self.wide + 0.5, 0.5 - y / np.hypot(x, z) / self.tall / 2
             elif mode == 2:
@@ -146,7 +150,7 @@ class Source:
 
     def name(self):
         (a, b), _ = self.spans()
-        return SHORT[self.kind] + ("" if self.kind == "equi180" else " %.0f°" % (b - a))
+        return SHORT[self.kind] + ("" if self.kind in ("equi180", "vr180") else " %.0f°" % (b - a))
 
 
 def _pyramid(f, s, t):
@@ -203,14 +207,54 @@ def video_tags(path):
                 raw += f.read()
     except OSError:
         return None, None
-    kind = lay = None
     if raw[:4] == b"\x1aE\xdf\xa3":  # Matroska, WebM
-        head = raw[:1 << 16]
-        m = re.search(rb"\x76\x70.{1,8}?\x76\x71\x81([\x00-\x03])", head, re.S)
-        kind = {1: "equirect", 2: "cube"}.get(m[1][0]) if m else None
-        m = re.search(rb"\x53\xb8\x81([\x00-\x0e])", head)
-        lay = {1: "sbs", 2: "bt", 3: "tb", 11: "sbs_rl"}.get(m[1][0]) if m else None
-        return kind, lay
+        return _webm_tags(raw)
+    return _mp4_tags(raw)
+
+
+def web_tags(info):
+    """(kind, layout) of a video from a site, as webvideo.resolve found it: from the notes at the start of the
+    stream, or else from what the site says."""
+    sphere, raw = info.get("sphere"), info.get("head") or b""
+    if not sphere:
+        return None, None
+    kind, lay = _webm_tags(raw) if raw[:4] == b"\x1aE\xdf\xa3" else _mp4_tags(raw)
+    if sphere == "mesh":  # YouTube's own two: one for VR180, and the EAC for what is all round
+        behind = _mesh_behind(raw)
+        kind = "eac" if behind or (behind is None and lay != "sbs") else "vr180"
+    return kind or "equirect", lay or "2d"
+
+
+def _mesh_behind(raw):
+    """Whether the mesh in a stream's notes (Spherical Video V2, deflated) goes on behind you; None: unreadable."""
+    i = raw.find(b"dfl8")
+    try:
+        box = zlib.decompressobj(-15).decompress(raw[i + 4:]) if i >= 0 else b""
+        i = box.index(b"mesh") + 4
+        n = int.from_bytes(box[i:i + 4], "big") & 0x7FFFFFFF
+        at = np.frombuffer(box, ">f4", n, i + 4)
+        i += 4 + 4 * n
+        count = int.from_bytes(box[i:i + 4], "big") & 0x7FFFFFFF
+        # for each corner x, y, z, u, v: which of those numbers, as the step from the corner before
+        size = math.ceil(math.log2(2 * n))
+        bits = np.unpackbits(np.frombuffer(box, np.uint8, (count * 5 * size + 7) // 8, i + 4))[:count * 5 * size]
+        step = bits.reshape(count, 5, size).astype(np.int64) @ (1 << np.arange(size - 1, -1, -1))
+        z = at[np.cumsum((step >> 1) ^ -(step & 1), axis=0)[:, 2]]
+        return bool(z.max() > 0.1 * np.abs(z).max())
+    except (ValueError, IndexError, zlib.error):
+        return None
+
+
+def _webm_tags(raw):
+    head = raw[:1 << 16]
+    m = re.search(rb"\x76\x70.{1,8}?\x76\x71\x81([\x00-\x03])", head, re.S)
+    kind = {1: "equirect", 2: "cube"}.get(m[1][0]) if m else None
+    m = re.search(rb"\x53\xb8\x81([\x00-\x0e])", head)
+    return kind, {1: "sbs", 2: "bt", 3: "tb", 11: "sbs_rl"}.get(m[1][0]) if m else None
+
+
+def _mp4_tags(raw):
+    kind = lay = None
     i = raw.find(b"sv3d")
     if i >= 0:
         box = raw[i:i + 400]
@@ -284,7 +328,7 @@ def eye_layout(kind, w, h, name):
     a = w / h
     if kind == "equirect" and a < 1.05 or kind == "equi180" and a < 0.6:
         return "tb"
-    if kind == "equirect" and a > 3.9 or kind == "equi180" and a > 1.9:
+    if kind == "equirect" and a > 3.9 or kind == "equi180" and a > 1.9 or kind == "vr180":
         return "sbs"
     return "2d"
 
@@ -623,6 +667,7 @@ uniform int mode;       // the source, see _MODES
 uniform vec4 crop;      // equirectangular: the part of the sphere it shows
 uniform vec2 size;      // cylinder, flat: half its width in radians or as a tangent, tangent of half its height
 uniform bool eac;
+uniform bool vr180;     // YouTube's: more of the picture for what is in front
 uniform bool wraps;
 uniform vec2 grid;
 uniform vec3 cell[6];
@@ -645,7 +690,12 @@ int part(vec3 d) {
 vec2 place(vec3 d, int f, float rim) {
     if (mode == 0) {
         d = normalize(d);
-        return (vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI) - crop.xy) / crop.zw;
+        vec2 t = (vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI) - crop.xy) / crop.zw;
+        if (vr180 && abs(t.x - 0.5) < 0.5)
+            t.x = 0.5 + atan(2.0 * tan(PI * (t.x - 0.5))) / PI;
+        if (vr180 && abs(t.y - 0.5) < 0.5)
+            t.y = 0.5 + atan(2.0 * tan(PI * (t.y - 0.5))) / PI;
+        return t;
     }
     if (mode == 1)
         return vec2(0.5 + atan(d.x, -d.z) / size.x / 2.0, 0.5 - d.y / length(d.xz) / size.y / 2.0);
@@ -714,7 +764,7 @@ void main() {
     frag = vec4(textureGrad(img, t, gx, gy).rgb, 1.0);
 }
 """
-_UNIFORMS = ["side", "img", "back", "proj", "mode", "crop", "size", "eac", "wraps", "grid", "cell"]
+_UNIFORMS = ["side", "img", "back", "proj", "mode", "crop", "size", "eac", "vr180", "wraps", "grid", "cell"]
 
 
 class PanoRenderer:
@@ -792,6 +842,7 @@ class PanoRenderer:
         half = math.radians(source.wide / 2)
         GL.glUniform2f(L["size"], half if mode == 1 else math.tan(min(half, 1.5)), source.tall)
         GL.glUniform1i(L["eac"], source.kind == "eac")
+        GL.glUniform1i(L["vr180"], source.kind == "vr180")
         GL.glUniform1i(L["wraps"], source.wraps())
         (cols, rows), cells = GRIDS[source.grid]
         GL.glUniform2f(L["grid"], cols, rows)
