@@ -206,7 +206,7 @@ HELP_LINES = [
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
-    ("Help / quit", "F1 / Esc"),
+    ("Help / quit", "F1 these keys,  Ctrl+F1 the full help with search,  Esc quit"),
 ]
 
 
@@ -299,7 +299,9 @@ TOOLBAR_TIPS = {
               "window.", "B"),
     "full": ("Full screen", "Switch between full screen and a window. Double-tapping the picture does "
              "the same.", "F11 or double-click"),
-    "help": ("Help", "Show or hide the list of keys.", "F1"),
+    "help": ("Help", "Open the full help in your web browser, with contents, an index and search. It works without "
+             "the internet.", "Ctrl+F1"),
+    "keys": ("Keys", "Show or hide the list of keys.", "F1"),
     "flat": ("2D / 3D", "Show the picture flat in 2D, or in 3D again. In 2D both eyes see the same view; "
              "your 3D settings are kept for when you switch back.", "3"),
     "mini": ("Fewer or all buttons", "Switch between the short toolbar, with the buttons used most while "
@@ -311,7 +313,7 @@ TOOLBAR_TIPS = {
 }
 # The short toolbar: the buttons used most while watching, by key, in groups
 TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat"],
-                ["copy", "paste", "save"], ["mini"]]
+                ["copy", "paste", "save"], ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
@@ -639,6 +641,23 @@ class App(core.Viewer):
         self._apply_on_top()
         self.show_note("always on top" if on else "not on top any more")
 
+    def open_help(self):
+        """The help page in the web browser. A viewer that is always on top lets it through until it is used again."""
+        path = next((p for p in (resource("help", "index.html"), resource("docs", "help.html")) if os.path.isfile(p)), None)
+        if path is None:
+            self.show_note("the help file is missing: it belongs in the help folder beside the program")
+            return
+        if self.on_top:
+            user32.SetWindowPos(self.hwnd, wt.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # as in _apply_on_top
+        self.show_note("the help opens in your web browser")
+
+        def work():  # starting a browser can take a moment, and the picture must go on
+            try:
+                os.startfile(path)
+            except OSError as e:
+                self.inbox.put({"cmd": "note", "text": "can't open the help (%s): %s" % (e.strerror or e, path)})
+        threading.Thread(target=work, daemon=True).start()
+
     def bring_to_front(self):
         super().bring_to_front()  # passes through topmost and back to normal
         if getattr(self, "on_top", False):
@@ -736,7 +755,8 @@ class App(core.Viewer):
              B("full", lambda: "\uE73F" if self.fullscreen else "\uE740",
                lambda: "Window" if self.fullscreen else "Full screen", lambda: self.set_fullscreen(not self.fullscreen)),
              B("ontop", "", "On top", lambda: self.set_on_top(not self.on_top), toggled=lambda: self.on_top),
-             B("help", "\uE897", "Help", lambda: key(VK_F1)),
+             B("help", "\uE897", "Help", self.open_help),
+             B("keys", "\uE765", "Keys", lambda: key(VK_F1)),
              B("mini", lambda: "\uE712" if self.toolbar.mini else "\uE70E",
                lambda: "All buttons" if self.toolbar.mini else "Fewer", mini),
              B("pin", lambda: "\uE77A" if self.toolbar.pinned else "\uE718",
@@ -1106,6 +1126,8 @@ class App(core.Viewer):
             if self.theme != ("dark" if system_dark() else "light"):
                 self.apply_theme()
             return 0
+        if msg == 0x0006 and wp & 0xFFFF and getattr(self, "on_top", False):  # WM_ACTIVATE: on top again after the help
+            self._apply_on_top()
         if msg == weblink.WM_COPYDATA:  # a leiasr:// link from the browser, passed on by a second start
             item = weblink.received(lp) if lp else None
             if item:
@@ -1252,6 +1274,8 @@ class App(core.Viewer):
             self._title()
         elif vk == core.VK_ESCAPE and self.slideshow:
             self.set_slideshow(False)  # Esc ends the slideshow first, then quits
+        elif vk == VK_F1 and ctrl:
+            self.open_help()
         elif vk in (VK_F1, 0xBF):  # F1, /?
             if self.help_shown and (self.path or self.live):
                 self.reload()

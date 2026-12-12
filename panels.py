@@ -15,6 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 import convert
 import download
 import media
+import toolbar
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
@@ -224,6 +225,20 @@ BAR_COLORS = {
 }
 
 
+# Help bubbles for the bottom bar's buttons: (title, what it does, keyboard keys)
+BAR_TIPS = {
+    "snap": ("Snapshot", "Copy the frame on screen to the clipboard as a picture, to paste into another program.", "F12"),
+    "full": ("Full screen", "Fill the whole monitor with the picture.", "F11, or double-click the picture"),
+    "window": ("Back to a window", "Leave full screen.", "F11, or double-click the picture"),
+    "hide": ("Hide the controls", "Leave only the picture: the toolbar, this bar and the navigation tools go away. "
+             "Click or tap the picture, or press T, to bring them back.", ""),
+    "mute": ("Mute", "Turn the viewer's sound off.", "M"),
+    "unmute": ("Sound on", "Turn the viewer's sound on again.", "M"),
+    "vol": ("Volume", "Drag it, or turn the mouse wheel over it. It sets only the viewer's sound, not Windows' volume.", ""),
+    "open": ("Open link", "Open the link or file path in the box. With the box empty, pick a file instead.", "Enter"),
+}
+
+
 class BottomBar:
     """Under the picture, shown with the toolbar: a timeline for videos, and the address of
     what is on screen, which can be copied, edited or pasted over and opened. Its text is the
@@ -260,6 +275,11 @@ class BottomBar:
         self.volume_parts = (self.sound_b, self.vol, self.vol_l)
         # full screen: at the end of the video row, or beside Open link when there is no video row
         # (the snapshot button before it, likewise)
+        self.bubble = toolbar.Bubble(self)
+        self.bubble.create(self.app.hwnd, "LeiaSRViewerBarBubble")
+        self.tip_timer = None
+        self.tip_held = False  # a finger was held on a button to read its bubble: letting go does nothing
+
         def icon_pair(glyph, col, action):
             pair = (tk.Label(self.row, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8),
                     tk.Label(self.frame, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8))
@@ -267,7 +287,7 @@ class BottomBar:
             pair[1].grid(row=1, column=col, sticky="ns", padx=(8 if col == 2 else 2, 0))
             pair[1].grid_remove()
             for b in pair:
-                b.bind("<ButtonRelease-1>", lambda e: (action(), self.give_back()))
+                b.bind("<ButtonRelease-1>", lambda e: self.click(action))
             return pair
         self.snap_bs = icon_pair("", 2, lambda: self.app.snapshot())  # camera
         self.full_bs = icon_pair("", 3, lambda: self.app.set_fullscreen(not self.app.fullscreen))
@@ -291,12 +311,21 @@ class BottomBar:
         self.track.bind("<B1-Motion>", self.drag)
         self.track.bind("<ButtonRelease-1>", self.drop)
         self.track.bind("<Configure>", lambda e: self.draw())
-        self.sound_b.bind("<ButtonRelease-1>", lambda e: (self.app.toggle_mute(), self.give_back()))
+        self.sound_b.bind("<ButtonRelease-1>", lambda e: self.click(self.app.toggle_mute))
         self.vol.bind("<ButtonPress-1>", self.vol_drag)
         self.vol.bind("<B1-Motion>", self.vol_drag)
         self.vol.bind("<ButtonRelease-1>", lambda e: self.give_back())
         for w in self.volume_parts:
             w.bind("<MouseWheel>", self.vol_wheel)
+        for widgets, key in ((self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "hide"), ((self.open_b,), lambda: "open"),
+                             (self.full_bs, lambda: "window" if self.app.fullscreen else "full"),
+                             ((self.sound_b,), lambda: "unmute" if self.app.muted else "mute"),
+                             ((self.vol, self.vol_l), lambda: "vol")):
+            for w in widgets:
+                toolbar.disable_press_and_hold(w.winfo_id())
+                w.bind("<Enter>", lambda e, w=w, key=key: self.tip_soon(w, key), add="+")
+                w.bind("<Leave>", lambda e: self.tip_off(), add="+")
+                w.bind("<ButtonPress-1>", lambda e, w=w, key=key: self.tip_press(w, key), add="+")
         self.shown = False
         self.geom = None
         self.theme = None
@@ -307,6 +336,40 @@ class BottomBar:
         self.dragging = None  # the time the knob is being dragged to
         self.pos = self.length = 0.0
         panels.own(top)
+
+    # ---- help bubbles ------------------------------------------------------------------
+    def tip_soon(self, widget, key, held=False):
+        """Show its bubble if the mouse rests on it, or a finger is held on it."""
+        self.tip_off()
+        self.tip_timer = self.top.after(toolbar.TIP_DELAY_MS, lambda: self.tip_show(widget, key, held))
+
+    def tip_show(self, widget, key, held):
+        self.tip_timer = None
+        if not self.shown or not widget.winfo_ismapped():
+            return
+        self.tip_held = held
+        s = self.app.toolbar.scale()
+        self.bubble.show(toolbar.Tip(BAR_TIPS[key()]), (widget.winfo_rootx() + widget.winfo_width() // 2,
+                         self.top.winfo_rooty() - int((24 if held else 6) * s)), s, self.app.theme, above=True)
+
+    def tip_press(self, widget, key):
+        self.tip_held = False
+        self.tip_off()
+        if toolbar.from_touch():
+            self.tip_soon(widget, key, held=True)
+
+    def tip_off(self):
+        if self.tip_timer is not None:
+            self.top.after_cancel(self.tip_timer)
+            self.tip_timer = None
+        self.bubble.hide()
+
+    def click(self, action):
+        held, self.tip_held = self.tip_held, False
+        self.tip_off()
+        if not held:
+            action()
+        self.give_back()
 
     # ---- what it shows -----------------------------------------------------------------
     def typing(self):
@@ -330,6 +393,7 @@ class BottomBar:
         if not visible:
             if self.shown:
                 self.shown = False
+                self.tip_off()
                 self.top.withdraw()
             return
         if theme != self.theme:
@@ -462,6 +526,10 @@ class BottomBar:
         user32.SetForegroundWindow(self.app.hwnd)
 
     def open(self):
+        held, self.tip_held = self.tip_held, False
+        self.tip_off()
+        if held:
+            return
         text = self.var.get().strip().strip('"')
         if not text:
             self.give_back()

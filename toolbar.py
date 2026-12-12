@@ -108,6 +108,17 @@ def from_touch():
     return (user32.GetMessageExtraInfo() & 0xFFFFFF00) == 0xFF515700  # MI_WP_SIGNATURE (low 32 bits)
 
 
+class Tip:
+    """What a Bubble wants to know of something that isn't a Button."""
+    why_off = None
+
+    def __init__(self, tip):
+        self.tip = tip
+
+    def enabled(self):
+        return True
+
+
 class Bubble:
     """The help bubble for a toolbar button: a click-through popup above the toolbar."""
 
@@ -135,8 +146,8 @@ class Bubble:
         corner = ctypes.c_int(3)  # DWMWCP_ROUNDSMALL
         dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(corner), 4)
 
-    def show(self, button, anchor, s, theme):
-        """anchor: (x centre, y top) in screen pixels."""
+    def show(self, button, anchor, s, theme, above=False):
+        """anchor: (x centre, y top, or with above y bottom) in screen pixels."""
         from PIL import Image, ImageDraw
         title, text, keys = button.tip
         bg, border, fg, sub, accent = BUBBLE_COLORS.get(theme, BUBBLE_COLORS["dark"])
@@ -173,7 +184,7 @@ class Bubble:
         user32.GetMonitorInfoW(user32.MonitorFromWindow(self.owner.app.hwnd, 2), ctypes.byref(mon))
         r = mon.rcWork
         x = max(r.left + 4, min(anchor[0] - w // 2, r.right - w - 4))
-        y = max(r.top + 4, min(anchor[1], r.bottom - h - 4))
+        y = max(r.top + 4, min(anchor[1] - (h if above else 0), r.bottom - h - 4))
         user32.SetWindowPos(self.hwnd, wt.HWND(-1), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)  # topmost
         user32.InvalidateRect(self.hwnd, None, False)
         self.shown_for = button

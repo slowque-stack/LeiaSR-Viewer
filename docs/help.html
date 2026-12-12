@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeiaSR Viewer Help</title>
+<!-- One page that works without the internet. The contents list, the A-Z index and the search are made from the
+     sections below when the page opens: each section has an id, a heading, and in data-index the words to list in
+     the index, with ; between them. docs/make_help.py fills in the toolbar table and checks the page. -->
+<style>
+:root{--bg:#f7f8fa;--side:#eceef2;--card:#fff;--line:#d5d9e1;--text:#1b1e26;--soft:#565d6e;--link:#0058ad;--pick:#d5e5f8;--mark:#ffdf94;--kbd:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#14161c;--side:#1b1e26;--card:#20242d;--line:#363b48;--text:#e9ecf3;--soft:#a7aebd;--link:#8cc4ff;--pick:#233f61;--mark:#6f5312;--kbd:#2b303b;color-scheme:dark}}
+*{box-sizing:border-box}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+a{color:var(--link);text-underline-offset:2px}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:3px}
+#side{position:fixed;inset:0 auto 0 0;width:330px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+#top{padding:18px 18px 12px}
+#top b{display:block;font-size:19px;font-weight:600;margin-bottom:12px}
+#q{width:100%;font:inherit;padding:8px 11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}
+#q::placeholder{color:var(--soft);opacity:1}
+#tabs{display:flex;gap:6px;margin-top:10px}
+#tabs button{flex:1;font:inherit;font-size:15px;padding:5px 0;border:1px solid transparent;border-radius:6px;background:none;color:var(--text);cursor:pointer}
+#tabs button[aria-pressed=true]{background:var(--card);border-color:var(--line);font-weight:600}
+#lists{flex:1;overflow-y:auto;padding:4px 12px 30px}
+#lists a{display:block;padding:4px 9px;border-radius:5px;color:var(--text);text-decoration:none;font-size:15px;line-height:1.4}
+#lists a:hover,#lists a.on{background:var(--pick)}
+#lists a.sub{padding-left:25px;color:var(--soft)}
+#lists a.sub:hover,#lists a.sub.on{color:var(--text)}
+#contents>div>div{display:none}
+#contents>div.open>div{display:block}
+#az h3{margin:14px 9px 3px;font-size:15px;color:var(--soft)}
+#az a small{color:var(--soft);font-size:13px}
+#found p{margin:8px 9px;color:var(--soft);font-size:14px}
+#found a{margin-bottom:4px;padding:7px 9px}
+#found a b{display:block;font-weight:600}
+#found a small{display:block;color:var(--soft);font-size:13.5px}
+mark,::highlight(found){background:var(--mark);color:inherit}
+main{margin-left:330px;padding:34px 48px 120px}
+main>*{max-width:860px}
+h1{font-size:33px;line-height:1.2;font-weight:600;margin:0 0 10px}
+section>h2{font-size:26px;line-height:1.25;font-weight:600;margin:62px 0 10px;padding-top:22px;border-top:1px solid var(--line)}
+section>h3{font-size:19px;font-weight:600;margin:34px 0 6px}
+p{margin:0 0 13px}
+li{margin:4px 0}
+ul,ol{padding-left:24px;margin:0 0 14px}
+kbd{font:600 13.5px/1 "Segoe UI",system-ui,sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;background:var(--kbd);padding:2px 6px;white-space:nowrap}
+code{font:14px/1.5 "Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:0 0 14px}
+pre code{overflow-wrap:normal}
+.wide{overflow-x:auto;margin:0 0 16px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:8px 14px 8px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--soft);font-size:14px}
+td:first-child{min-width:130px}
+.g{font:20px/1 "Segoe Fluent Icons","Segoe MDL2 Assets";display:inline-block;width:30px;vertical-align:-4px;font-style:normal}
+.note{border:1px solid var(--line);background:var(--card);border-radius:6px;padding:11px 15px}
+figure{margin:18px 0 22px}
+figure img{max-width:100%;height:auto;display:block;border-radius:6px;border:1px solid var(--line)}
+figcaption{font-size:14px;color:var(--soft);margin-top:7px}
+#menu{display:none}
+@media (max-width:860px){
+ #side{position:static;width:auto;border-right:0;border-bottom:1px solid var(--line)}
+ #menu{display:block;margin-top:10px;width:100%;font:inherit;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}
+ #lists,#tabs{display:none}
+ #side.open #lists{display:block;max-height:60vh}
+ #side.open #tabs{display:flex}
+ main{margin:0;padding:24px 18px 90px}
+}
+@media print{#side{display:none}main{margin:0;padding:0}main>*{max-width:none}section>h3{break-after:avoid}}
+</style>
+</head>
+<body>
+<nav id="side" aria-label="Help">
+ <div id="top">
+  <b>LeiaSR Viewer Help</b>
+  <input id="q" type="search" placeholder="Search the help" aria-label="Search the help" autocomplete="off" spellcheck="false">
+  <div id="tabs"><button type="button" data-list="contents" aria-pressed="true">Contents</button><button type="button" data-list="az" aria-pressed="false">Index A–Z</button></div>
+  <button type="button" id="menu" aria-expanded="false">Show contents and index</button>
+ </div>
+ <div id="lists"><div id="contents"></div><div id="az" hidden></div><div id="found" hidden aria-live="polite"></div></div>
+</nav>
+<main>
+<h1>LeiaSR Viewer</h1>
+<p>LeiaSR Viewer shows photos, videos, panoramas and 3D models in 3D without glasses, on a LeiaSR lenticular monitor such as the Samsung Odyssey 3D (G90XF).</p>
+<p>Type a word or a key, such as <em>convergence</em> or <em>F12</em>, in the search box at the left. <kbd>/</kbd> takes you to that box, the arrow keys and <kbd>Enter</kbd> pick a result, and <kbd>Esc</kbd> clears it. This page works without the internet.</p>
+
+<section id="start" data-index="getting started; first steps">
+<h2>Getting started</h2>
+<ol>
+<li>Make sure the monitor's LeiaSR software is installed and its <em>Simulated Reality Service</em> is running.</li>
+<li>Run <strong>LeiaSR Viewer.exe</strong>. The start screen lists the keys.</li>
+<li>Drop a photo, a video, a 3D model or a folder on the window, or press <kbd>O</kbd> to pick one.</li>
+<li>Sit straight in front of the monitor. It follows your eyes and gives each one its own picture.</li>
+<li>If the 3D is too strong or too weak, press <kbd>↓</kbd> or <kbd>↑</kbd>. Press <kbd>3</kbd> to compare with flat 2D.</li>
+</ol>
+<p>An ordinary 2D photo or video needs nothing special: the viewer works out its depth with AI and makes it 3D.</p>
+<section id="needs" data-index="requirements; system requirements; Windows; graphics card; Simulated Reality Service; installing the viewer; portable app; moving the viewer">
+<h3>What you need</h3>
+<ul>
+<li>Windows 10 or 11 (64-bit) and a graphics card with DirectX 12.</li>
+<li>A LeiaSR 3D monitor with its platform software. The viewer looks for it in <code>C:\Program Files\LeiaSR\Platform\bin</code>. If yours is elsewhere, set the Windows environment variable <code>LEIASR_BIN</code> to that folder.</li>
+<li>For <a href="#sharp">3D scenes with Apple SHARP</a> and <a href="#depthpro">Apple Depth Pro 2</a>, which are optional: an NVIDIA graphics card and some extra software.</li>
+</ul>
+<p>The viewer is portable: unzip it anywhere and run it. You can move the folder later, but after moving it, run the viewer once so that links from the browser find it again.</p>
+</section>
+<section id="examples" data-index="example files; assets folder; samples">
+<h3>Example files</h3>
+<p>The <code>assets</code> folder beside the program has a small example of each main kind of file. Open the first and go through the rest with <kbd>N</kbd>.</p>
+<div class="wide"><table>
+<tr><th>File</th><th>What it shows</th></tr>
+<tr><td><code>photo_2D.jpg</code></td><td>An ordinary photo, made 3D with AI depth</td></tr>
+<tr><td><code>stereo_SBS.jpg</code>, <code>stereo_camera.mpo</code></td><td>A stereo photo, side by side and as a 3D camera saves it</td></tr>
+<tr><td><code>depth_pair.jpg</code> with <code>depth_pair_depth.png</code></td><td>A photo with its own depth map</td></tr>
+<tr><td><code>video_SBS.mp4</code>, <code>video_360.mp4</code></td><td>A stereo video and a 360° video</td></tr>
+<tr><td><code>panorama_…jpg</code></td><td>Panoramas: 360°, stereo 360°, VR180, cubemap and cylindrical</td></tr>
+<tr><td><code>model.glb</code>, <code>model.obj</code></td><td>A 3D model in two formats</td></tr>
+<tr><td><code>points.ply</code></td><td>A point cloud of 200,000 points</td></tr>
+<tr><td><code>scene.splat</code></td><td>A Gaussian splat scene that opens with you standing inside</td></tr>
+</table></div>
+</section>
+</section>
+
+<section id="open" data-index="opening files; drag and drop; Open with">
+<h2>Opening files</h2>
+<ul>
+<li><strong>Drop</strong> a file or a folder on the window. A folder opens at its first picture, video or model.</li>
+<li>Press <kbd>O</kbd>, or <strong>Open</strong> on the toolbar, and pick a file.</li>
+<li><strong>Paste</strong> with <kbd>Ctrl+V</kbd>: a copied picture, file, folder, file path or link. See <a href="#paste">Pasting</a>.</li>
+<li>Type or paste a path or a link in the <a href="#bar">address box</a> under the picture.</li>
+<li>Open a link, a live stream, a camera or a scan with <kbd>Ctrl+U</kbd>. See <a href="#links">Links, cameras and streams</a>.</li>
+<li>Reopen a file from the <a href="#history">history</a> (<kbd>Ctrl+H</kbd>) or the <a href="#playlist">play list</a> (<kbd>Ctrl+L</kbd>).</li>
+<li>In File Explorer, use <em>Open with</em> and choose LeiaSR Viewer, or start it from the <a href="#cli">command line</a>.</li>
+</ul>
+<section id="formats" data-index="file formats; supported files; JPEG; PNG; MPO; JPS; MP4; MKV; GLB; glTF; OBJ; STL; PLY; SPLAT; KSPLAT; SPZ">
+<h3>Files it can open</h3>
+<div class="wide"><table>
+<tr><th>Kind</th><th>File types</th></tr>
+<tr><td>Pictures</td><td>JPG, JPEG, PNG, WebP, BMP, TIF, TIFF, JXR, GIF (first picture only), TGA, QOI</td></tr>
+<tr><td>Stereo pictures</td><td>MPO, JPS, PNS, and any of the picture types above holding two views</td></tr>
+<tr><td>Videos</td><td>MP4, MKV, MOV, AVI, WebM, M4V, WMV, TS, M2TS, MTS, MPG, MPEG, FLV</td></tr>
+<tr><td>3D models</td><td>GLB, glTF, OBJ, STL, PLY</td></tr>
+<tr><td>Gaussian splats</td><td>PLY, SPLAT, KSPLAT, SPZ</td></tr>
+<tr><td>Play lists</td><td>M3U8, M3U</td></tr>
+</table></div>
+<p>The viewer looks at each file and picks how to show it. When it guesses wrong, change the <a href="#layout">layout</a> with <kbd>L</kbd> or the <a href="#panoformats">panorama format</a> with <kbd>Y</kbd>.</p>
+</section>
+<section id="browse" data-index="next file; previous file; folder, browsing a; mouse wheel">
+<h3>Going through a folder</h3>
+<p><kbd>N</kbd> and <kbd>P</kbd>, the mouse wheel, or <strong>Next</strong> and <strong>Previous</strong> go through the files in the same folder, by name. <kbd>Ctrl+→</kbd> and <kbd>Ctrl+←</kbd> do the same. After the last file comes the first one again.</p>
+<p>With a 3D model or a panorama on screen the wheel zooms instead, so use <kbd>N</kbd> and <kbd>P</kbd>. The right-eye file of a left/right pair and the depth map of a picture aren't shown separately. While the play list plays, next and previous go through the list.</p>
+</section>
+<section id="history" data-index="history; recent files; clearing the history">
+<h3>History</h3>
+<p><kbd>Ctrl+H</kbd>, or <strong>History</strong>, lists the last 20 files you opened, newest first, with the current one ticked. Pick one to open it again. Going through a folder updates one entry instead of adding every file, so the list shows where you left each folder.</p>
+<p><strong>Clear history</strong> at the end of the list empties it, after asking. Links and streams aren't in this list; the last ones are in the <a href="#links">link window</a>.</p>
+</section>
+</section>
+
+<section id="screen" data-index="window, parts of the">
+<h2>The window and its controls</h2>
+<p>All controls lie on top of the picture as flat, ordinary 2D, so they stay sharp. They come when you need them and go away by themselves.</p>
+<section id="toolbar" data-index="toolbar; All buttons; Fewer buttons; pinning the toolbar; hiding the toolbar">
+<h3>The toolbar</h3>
+<p>Click or tap the picture, press <kbd>T</kbd>, or move the mouse to the top or bottom edge. Click the picture again, or press <kbd>T</kbd>, to hide it. Without use it goes after 5 seconds, unless you press <strong>Pin</strong>.</p>
+<p>At first you see the buttons used most. <strong>All buttons</strong> brings the rest, and <strong>Fewer</strong> goes back; your choice is kept. Dimmed buttons don't apply to what is on screen. Hold <strong>3D</strong>, <strong>Focus</strong>, <strong>Conv</strong>, <strong>Zoom</strong> or <strong>±10 s</strong> to keep stepping.</p>
+<p>The line under the buttons shows the file, its layout and the current settings, the same as the title bar. <a href="#buttons">Every toolbar button</a> is explained further down.</p>
+<figure><img src="images/toolbar.png" alt="The toolbar with all its buttons in four rows, and the help bubble of the Save as button" loading="lazy"><figcaption>The toolbar with all buttons. The mouse rests on Save as, which shows its help bubble.</figcaption></figure>
+</section>
+<section id="bar" data-index="bottom bar; address box; timeline; Open link button; volume">
+<h3>The bar under the picture</h3>
+<p>This bar comes and goes with the toolbar. It has:</p>
+<ul>
+<li>The <strong>address box</strong>, with the path or link of what is on screen. Copy it from there, or type or paste another one and press <kbd>Enter</kbd> or <strong>Open link</strong>. With the box empty, <strong>Open link</strong> lets you pick a file. <kbd>Esc</kbd> or a click on the picture gives the keys back to the viewer.</li>
+<li>For videos, a <strong>timeline</strong>: drag it or click it to jump.</li>
+<li>For videos with sound, the <strong>speaker</strong>, which mutes, and the <strong>volume</strong>: drag it, or turn the wheel over it.</li>
+<li><i class="g" aria-hidden="true">&#xE722;</i><strong>Snapshot</strong> (<kbd>F12</kbd>), <i class="g" aria-hidden="true">&#xE740;</i><strong>Full screen</strong> (<kbd>F11</kbd>) and <i class="g" aria-hidden="true">&#xED1A;</i><strong>Hide the controls</strong>.</li>
+</ul>
+</section>
+<section id="hide" data-index="hiding all controls; controls, hiding; picture only">
+<h3>Seeing only the picture</h3>
+<p>The crossed-out eye at the right end of the bottom bar hides the toolbar, the bar and the navigation tools. They stay away, even when the mouse moves to an edge. Click or tap the picture, or press <kbd>T</kbd>, to bring them back.</p>
+</section>
+<section id="bubbles" data-index="help bubbles; tooltips; help button; F1 key">
+<h3>Help inside the viewer</h3>
+<ul>
+<li>Rest the mouse on a button, or hold a finger on it. A bubble says what it does, names its key, and says why a dimmed button is dimmed. Holding a finger on a button doesn't press it, except for buttons that keep stepping.</li>
+<li><strong>Help</strong> on the toolbar, or <kbd>Ctrl+F1</kbd>, opens this page in your web browser.</li>
+<li><strong>Keys</strong> on the toolbar, or <kbd>F1</kbd>, shows the list of keys on the 3D screen. Press it again to go back.</li>
+</ul>
+</section>
+<section id="hourglass" data-index="hourglass; waiting; buffering; busy">
+<h3>The hourglass</h3>
+<p>While the viewer fetches a link, buffers a stream or works out the 3D, an hourglass takes the place of the mouse pointer on the picture, with a line saying what it is doing. Without a pointer there, such as on a touch screen, it is in the middle.</p>
+<p>During work in the background, such as <strong>Save as</strong>, you keep your pointer, and the hourglass is beside it while the mouse moves.</p>
+</section>
+<section id="fullscreen" data-index="full screen; window; always on top; On top button">
+<h3>Full screen and always on top</h3>
+<p><kbd>F11</kbd>, a double-click or a double tap switches between full screen and a window. 3D works in both.</p>
+<p><kbd>A</kbd>, or <strong>On top</strong>, keeps the viewer above other windows, for example to watch a video while you work. Both are kept for next time. When you open this help with the viewer on top, the viewer lets it through until you click the viewer again.</p>
+</section>
+<section id="touch" data-index="touch screen; tablet; keyboard, without a">
+<h3>With a touch screen</h3>
+<p>Everything works without a keyboard. Tap the picture for the toolbar, double-tap for full screen, and hold a button to read about it. Drag with one finger to turn a model or look around in a panorama. In the link window, <strong>Keyboard</strong> brings up the touch keyboard.</p>
+</section>
+<section id="title" data-index="title bar; status line; theme, light or dark">
+<h3>Title bar and colours</h3>
+<p>The title bar shows the file, its place in the folder, the layout that was found, the fit, convergence, 3D strength and focus, and for videos the time. The controls follow the light or dark app mode set in Windows.</p>
+</section>
+</section>
+
+<section id="depth" data-index="3D settings; 2D to 3D; AI depth">
+<h2>Getting good 3D</h2>
+<p>A 2D photo or video gets a <em>depth map</em>: a picture of how near everything is. The viewer makes a left and a right view from it, live while a video plays. This runs on your own PC.</p>
+<figure><img src="images/ai_depth.png" alt="A 2D picture beside its depth map, in which near things are white and far things black" loading="lazy"><figcaption>A 2D picture and the depth map made for it. White is near.</figcaption></figure>
+<section id="strength" data-index="3D strength; depth strength; stronger or weaker 3D">
+<h3>3D strength</h3>
+<p><kbd>↑</kbd> and <kbd>↓</kbd>, or <strong>3D +</strong> and <strong>3D −</strong>, set how deep it looks, in steps of 0.1%. With <kbd>Shift</kbd> the steps are ten times as big. It starts at 3%. Lower it when edges look torn or your eyes get tired.</p>
+<p>This works for views made from depth: 2D files, files with a depth map, SHARP scenes and 3D models. A stereo file has its own two views, so its strength is fixed.</p>
+</section>
+<section id="focus" data-index="depth focus; screen plane; pop out of the screen">
+<h3>Depth focus</h3>
+<p><kbd>PgUp</kbd> and <kbd>PgDn</kbd>, or <strong>Focus +</strong> and <strong>Focus −</strong>, choose which depth lies exactly on the screen. With <kbd>PgDn</kbd> more of the scene comes out of the screen; with <kbd>PgUp</kbd> more of it sits behind. It works for the same files as 3D strength.</p>
+</section>
+<section id="convergence" data-index="convergence; moving the picture forward or back">
+<h3>Convergence</h3>
+<p><kbd>→</kbd> brings the whole picture towards you and <kbd>←</kbd> pushes it back, by shifting the two views sideways. <kbd>Shift</kbd> makes the steps five times as big, and <kbd>0</kbd> resets it. Use it for stereo photos and videos whose depth sits too far in front of or behind the screen.</p>
+<p>For 3D models and panoramas these arrow keys turn the view. Panoramas can use the <strong>Conv</strong> buttons instead; models use depth focus.</p>
+</section>
+<section id="swap" data-index="swapping the eyes; inside-out 3D; left and right reversed">
+<h3>Swap eyes</h3>
+<p>If near things look far away, or the picture is hard to look at, the two views may be the wrong way round. Press <kbd>S</kbd>. This stays on for the next files until you press it again.</p>
+</section>
+<section id="flat" data-index="2D, showing flat; switching 3D off">
+<h3>2D or 3D</h3>
+<p><kbd>3</kbd>, or <strong>3D</strong> on the toolbar, shows the picture flat, with the same view for both eyes, and again in 3D. Your 3D settings are kept.</p>
+</section>
+<section id="fit" data-index="fit; black bars; crop; stretch">
+<h3>Fit</h3>
+<p><kbd>F</kbd> steps through <strong>Contain</strong> (the whole picture, with bars where it doesn't fill the screen), <strong>Cover</strong> (fills the screen and cuts off the edges) and <strong>Stretch</strong> (fills it without keeping the shape).</p>
+</section>
+<section id="models-ai" data-index="AI depth model; Small depth model; Large depth model; Depth Anything; downloading the Large model">
+<h3>Choosing the depth model</h3>
+<p><kbd>D</kbd>, or the <strong>AI</strong> button, steps through the models. Your choice is kept.</p>
+<div class="wide"><table>
+<tr><th>Model</th><th>What it is good for</th></tr>
+<tr><td>Small</td><td>Comes with the viewer (99 MB). Fast enough for live video.</td></tr>
+<tr><td>Large</td><td>Finer depth, above all at edges and small things, but several times slower, so 2D videos may not play smoothly. Downloaded once, about 1.3 GB, after asking. For non-commercial use only (CC BY-NC 4.0).</td></tr>
+<tr><td>Apple Depth Pro 2</td><td>Sharp, detailed and steady depth. Only there when it is <a href="#depthpro">installed</a>. For research use only.</td></tr>
+</table></div>
+<p>The button shows the progress of the Large download. Press it again to stop; the download goes on where it stopped when you pick Large again. The file <code>depth_anything_v2_large.onnx</code> goes in the <code>models</code> folder beside the program. If you move to a newer version of the viewer, copy it into the new <code>models</code> folder to save downloading it again.</p>
+</section>
+<section id="comfort" data-index="comfortable viewing; eye strain; ghosting; double edges">
+<h3>If the 3D is tiring or looks double</h3>
+<ul>
+<li>Sit straight in front of the monitor with your face in view of its eye tracker. The 3D is made for one person at a time.</li>
+<li>Lower the <a href="#strength">3D strength</a>. Strong depth shows more double edges.</li>
+<li>Move the part you look at most onto the screen with <a href="#focus">depth focus</a> or <a href="#convergence">convergence</a>.</li>
+<li>Check the <a href="#layout">layout</a> and try <a href="#swap">swap eyes</a>.</li>
+</ul>
+<p>Screenshots of the viewer look striped or double, because they hold the woven picture for both eyes. Use the <a href="#snapshot">snapshot</a> instead.</p>
+</section>
+</section>
+
+<section id="stereo" data-index="stereo photos and videos">
+<h2>Stereo and depth files</h2>
+<p>A stereo file holds a left and a right view. The viewer finds out how they are arranged and shows them as they are.</p>
+<section id="layout" data-index="layout; side by side; SBS; top-bottom; over-under; crossed; bottom-top; image and depth">
+<h3>Layout</h3>
+<p>If the picture shows twice, or looks squeezed or doubled, press <kbd>L</kbd> to step through the layouts. <strong>Auto</strong> is the first.</p>
+<div class="wide"><table>
+<tr><th>Layout</th><th>What the file holds</th></tr>
+<tr><td>Auto</td><td>The viewer decides, from the name and then from the picture</td></tr>
+<tr><td>2D → 3D</td><td>One picture, which gets AI depth</td></tr>
+<tr><td>Side-by-side</td><td>Left view at the left, right view at the right</td></tr>
+<tr><td>Side-by-side crossed</td><td>Right view at the left, for cross-eyed viewing</td></tr>
+<tr><td>Top-bottom</td><td>Left view above the right view</td></tr>
+<tr><td>Bottom-top</td><td>Right view above the left view</td></tr>
+<tr><td>Image | depth</td><td>A picture at the left and its depth map at the right</td></tr>
+</table></div>
+</section>
+<section id="half" data-index="half width; HSBS; view size; squeezed picture">
+<h3>Half or full size</h3>
+<p>Many 3D films squeeze each view to half its width or height to fit in a normal frame. <kbd>H</kbd> steps through <strong>Auto size</strong>, <strong>Half size</strong> and <strong>Full size</strong>. If people look too thin or too wide, try this. The choice is kept for the next files, so set it back to Auto afterwards.</p>
+</section>
+<section id="names" data-index="file names; naming files for 3D">
+<h3>Names the viewer understands</h3>
+<p>A word in the file's name decides the layout before the picture is looked at. Separate it with a space, <code>_</code>, <code>-</code> or a dot, as in <code>holiday_SBS.jpg</code>.</p>
+<div class="wide"><table>
+<tr><th>Layout</th><th>Words</th></tr>
+<tr><td>Side-by-side</td><td><code>SBS</code>, <code>FSBS</code>, <code>LR</code>, <code>3DSBS</code>, <code>parallel</code>; half width: <code>HSBS</code></td></tr>
+<tr><td>Crossed</td><td><code>RL</code>, <code>crossed</code>, <code>crosseye</code></td></tr>
+<tr><td>Top-bottom</td><td><code>TB</code>, <code>OU</code>, <code>TAB</code>, <code>overunder</code>; half height: <code>HTB</code>, <code>HOU</code></td></tr>
+<tr><td>Bottom-top</td><td><code>BT</code></td></tr>
+<tr><td>Image | depth</td><td><code>RGBD</code>, <code>2DZ</code></td></tr>
+<tr><td>Any of them, squeezed</td><td>Add <code>half</code> or <code>H</code></td></tr>
+</table></div>
+</section>
+<section id="pairs" data-index="left and right files; depth map files; pairs of files">
+<h3>Pictures in two files</h3>
+<ul>
+<li><strong>Left and right:</strong> <code>name_L.jpg</code> and <code>name_R.jpg</code>, or <code>name_left</code> and <code>name_right</code>, in the same folder. Open either one.</li>
+<li><strong>Picture and depth map:</strong> <code>name.jpg</code> and <code>name_depth.png</code>. White is near. A 16-bit PNG or TIFF gives the smoothest depth. This depth map is used instead of the AI's.</li>
+</ul>
+</section>
+</section>
+
+<section id="video" data-index="videos; playing videos">
+<h2>Videos</h2>
+<p>A video plays as soon as it opens, and starts again at the end. A 2D video gets its 3D while it plays.</p>
+<div class="wide"><table>
+<tr><th>Key</th><th>What it does</th></tr>
+<tr><td><kbd>Space</kbd></td><td>Pause or play</td></tr>
+<tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>10 seconds back or ahead</td></tr>
+<tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>One frame back or ahead</td></tr>
+<tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
+<tr><td><kbd>M</kbd></td><td>Sound off or on</td></tr>
+</table></div>
+<p>The <a href="#bar">timeline</a> in the bottom bar jumps to any place.</p>
+<section id="sound" data-index="sound; mute; volume">
+<h3>Sound</h3>
+<p>The volume in the bottom bar sets only the viewer's sound, not that of Windows, and is kept. Live streams and cameras play without sound.</p>
+</section>
+<section id="smooth" data-index="slow or jerky video; frame rate">
+<h3>When a video isn't smooth</h3>
+<p>A 2D video needs a depth map for every picture. When the graphics card can't keep up, the viewer skips pictures so that the sound stays right. Use the <a href="#models-ai">Small</a> model, close other programs that use the graphics card, or convert the video first with <a href="#save">Save as</a>: the file then plays without AI.</p>
+<p>When a stream stalls, picture and sound wait together, and the hourglass says it is buffering.</p>
+</section>
+</section>
+
+<section id="slideshow" data-index="slideshow; seconds per picture">
+<h2>Slideshow</h2>
+<p><kbd>F5</kbd>, or <strong>Slideshow</strong>, plays the folder of the file on screen, starting with that file. Videos play through once. <kbd>Space</kbd> pauses it. <kbd>F5</kbd> or <kbd>Esc</kbd> ends it.</p>
+<p><kbd>+</kbd> and <kbd>-</kbd> change the time for each picture, from 1 to 60 seconds. The button with the stopwatch does the same in fewer steps. To choose the files and their order yourself, use a <a href="#playlist">play list</a>.</p>
+</section>
+
+<section id="playlist" data-index="play list; M3U8 files; Insert key">
+<h2>Play list</h2>
+<p>Your own list of pictures, videos and models, from any folders, in the order you choose. <kbd>Ctrl+L</kbd>, or <strong>Play list</strong>, shows or hides its window. The list is kept when you close the viewer.</p>
+<ul>
+<li><strong>Add this file</strong>, or <kbd>Insert</kbd> in the viewer, adds what is on screen. <strong>Add files…</strong> and <strong>Add folder…</strong> add more. A file isn't added twice.</li>
+<li><strong>Move up</strong>, <strong>Move down</strong>, or dragging a row changes the order.</li>
+<li><strong>Remove</strong>, or <kbd>Delete</kbd>, takes out the selected rows. <strong>Clear</strong> empties the list, after asking. Your files themselves are never deleted.</li>
+<li><strong>Play</strong> starts a slideshow from the selected row. Double-click a row to show only that file.</li>
+<li><strong>Save list…</strong> writes an <code>.m3u8</code> file, and <strong>Open list…</strong> loads one. You can also open, drop or paste an <code>.m3u</code> or <code>.m3u8</code> file.</li>
+</ul>
+<p>While the list plays, the title bar says <em>in the play list</em>. Opening a file in another way goes back to browsing its folder. Files that are gone are grey. Cameras, streams and YouTube videos can't go in the list.</p>
+<figure><img src="images/playlist.png" alt="The play list window with four pictures, and the buttons to play, add, move and save" loading="lazy"><figcaption>The play list. The file on screen is on the blue row.</figcaption></figure>
+</section>
+
+<section id="models" data-index="3D models; turntable; turning a model; zooming a 3D model">
+<h2>3D models</h2>
+<p>A model stands in the screen as a solid thing, partly in front of it and partly behind. Move your head to look around it.</p>
+<div class="wide"><table>
+<tr><th>To do this</th><th>Use</th></tr>
+<tr><td>Turn it</td><td>Drag, or <kbd>←</kbd> <kbd>→</kbd> (with <kbd>Shift</kbd>, 45° at a time)</td></tr>
+<tr><td>Move it</td><td>Drag with the right or middle mouse button, or <kbd>Shift</kbd> and drag. It then turns around what is in the middle of the screen</td></tr>
+<tr><td>Zoom</td><td>Mouse wheel, <kbd>+</kbd> <kbd>-</kbd>, or <strong>Zoom</strong> on the toolbar. Far enough in, you go through the front to the middle of the model</td></tr>
+<tr><td>Zoom to a part</td><td><kbd>Z</kbd>, then drag a rectangle around it</td></tr>
+<tr><td>Let it turn by itself</td><td><kbd>Space</kbd>, or <strong>Turn</strong></td></tr>
+<tr><td>See all of it again</td><td><kbd>Home</kbd>, or <strong>Reset view</strong></td></tr>
+<tr><td>Stand inside it</td><td><kbd>I</kbd></td></tr>
+<tr><td>Set it upright</td><td><kbd>U</kbd></td></tr>
+<tr><td>Stop it following your head</td><td><kbd>K</kbd></td></tr>
+<tr><td>Change the 3D</td><td><kbd>↑</kbd> <kbd>↓</kbd> for strength, <kbd>PgUp</kbd> <kbd>PgDn</kbd> for which depth lies on the screen</td></tr>
+</table></div>
+<p>At a 3D strength of about 5.5% the depth is life-size on a 27-inch monitor seen from 60 cm. The usual 3% is easier on the eyes.</p>
+<section id="nav" data-index="navigation tools; X Y Z ball; ring; Zoom zone; leaning the view">
+<h3>Navigation tools</h3>
+<p>These are at the right edge of the picture, for models and panoramas. <kbd>X</kbd>, or <strong>Navigation</strong>, shows or hides them.</p>
+<ul>
+<li><strong>The ball</strong> shows how the model is turned. Drag it to turn the model. Tap X, Y, Z or a small dot to look from that side, and tap again for the other side. In a panorama the marks are F, B, L, R, U and D, for front, back, left, right, up and down.</li>
+<li><strong>The ring</strong> around it leans the view left or right. It catches at level and at each quarter turn.</li>
+<li><strong>Move</strong> and <strong>Zoom</strong>: hold and drag. Drag Zoom up to come closer.</li>
+<li><strong>Zoom zone</strong> (<kbd>Z</kbd>): drag a rectangle, and that part fills the window. <kbd>Esc</kbd> leaves it.</li>
+<li><strong>Reset</strong> goes back to how it opened.</li>
+</ul>
+<p>They fade away after 5 seconds without use and come back when you move the mouse or touch the picture. With the toolbar pinned they stay.</p>
+<figure><img src="images/navigation_ball.png" alt="A 3D model with the navigation ball, its ring and the buttons Move, Zoom, Zoom zone and Reset at the right" loading="lazy"><figcaption>The navigation tools. The model looks double here because the screenshot holds both eyes' views.</figcaption></figure>
+</section>
+<section id="inside" data-index="inside a scene; walking through a scene; scenes; room">
+<h3>Inside a scene</h3>
+<p>Scenes made from a photo or a panorama open with you standing where the camera was. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up or down. <kbd>Space</kbd> looks round slowly, and <kbd>Home</kbd> takes you back to the start.</p>
+<p><kbd>I</kbd> switches any model between inside and outside, such as a room or the inside of a car. Far from where the camera stood you see holes and smears, because the scene has nothing there.</p>
+</section>
+<section id="up" data-index="up axis; model on its side; model upside down">
+<h3>A model that lies on its side</h3>
+<p>Files don't agree on which direction is up. <kbd>U</kbd>, or <strong>Up</strong>, steps through Y, Z, −Y and −Z.</p>
+</section>
+<section id="kinds" data-index="point clouds; point size; Gaussian splats; textures; animations; Draco">
+<h3>What is shown of each kind</h3>
+<ul>
+<li><strong>GLB and glTF 2.0:</strong> colours, textures, normal maps, metal and roughness, glow, and cut-out or see-through parts. Animations aren't played; figures stand in their saved pose. Files compressed with Draco or Meshopt can't be read, and KTX2 textures aren't shown.</li>
+<li><strong>OBJ:</strong> with its <code>.mtl</code> file and textures, or colours in the file. <strong>STL:</strong> text and binary.</li>
+<li><strong>PLY:</strong> surfaces and point clouds. For point clouds, <kbd>[</kbd> and <kbd>]</kbd> make the points smaller or bigger.</li>
+<li><strong>Gaussian splats</strong> in PLY (also SuperSplat's compressed kind), SPLAT, KSPLAT and SPZ. A scene of 10 million splats takes about 7 seconds to open and needs about 2.5 GB of memory meanwhile.</li>
+</ul>
+<p>Keep a model's textures and other files in its own folder or in folders inside it. Others aren't read. What can't be shown is named in the title bar.</p>
+</section>
+</section>
+
+<section id="panoramas" data-index="panoramas; 360° pictures and videos; VR180; looking around">
+<h2>Panoramas and 360° videos</h2>
+<p>You stand in the middle and look around, in 3D. Stereo panoramas give each eye its own view, and 2D ones get AI depth.</p>
+<div class="wide"><table>
+<tr><th>To do this</th><th>Use</th></tr>
+<tr><td>Look around</td><td>Drag, or <kbd>←</kbd> <kbd>→</kbd> (with <kbd>Shift</kbd>, 45° at a time)</td></tr>
+<tr><td>Zoom</td><td>Mouse wheel, or <kbd>+</kbd> <kbd>-</kbd></td></tr>
+<tr><td>Change the view</td><td><kbd>V</kbd></td></tr>
+<tr><td>Zoom to a part</td><td><kbd>Z</kbd>, then drag a rectangle around it</td></tr>
+<tr><td>Look round slowly</td><td>Pictures: <kbd>Space</kbd>, or <strong>Turn</strong></td></tr>
+<tr><td>Back to the start view</td><td>Pictures: <kbd>Home</kbd>. Videos: <strong>Reset</strong> beside the picture</td></tr>
+</table></div>
+<p>For videos, <kbd>Space</kbd>, <kbd>Home</kbd>, <kbd>[</kbd> and <kbd>]</kbd> do what they do for every video. The <a href="#nav">navigation tools</a> work here too.</p>
+<section id="views" data-index="little planet; tunnel view; wide view; whole map; panorama views">
+<h3>Views</h3>
+<ul>
+<li><strong>Normal:</strong> as a camera sees it, up to 120° wide.</li>
+<li><strong>Wide:</strong> up to the full 360° side by side.</li>
+<li><strong>Little planet:</strong> looking down, with the ground as a small globe.</li>
+<li><strong>Tunnel:</strong> looking up, with the sky in the middle.</li>
+<li><strong>Whole map:</strong> the panorama laid out flat.</li>
+</ul>
+<p>The planet and tunnel views of a <em>stereo</em> panorama are flat, because its two eyes only match when you look towards the horizon.</p>
+<figure><img src="images/little_planet.png" alt="A village square as a little planet, with trees and houses standing out all round" loading="lazy"><figcaption>A 360° panorama as a little planet, shown flat for this picture.</figcaption></figure>
+</section>
+<section id="panoformats" data-index="panorama formats; equirectangular; cubemap; EAC; pyramid format; barrel format; cylindrical panorama; rectilinear; Not a panorama">
+<h3>Panorama formats</h3>
+<p>Most panoramas are recognised by themselves. If one opens as a flat picture, or an ordinary picture opens as a panorama, press <kbd>Y</kbd> and pick the format, or <strong>Not a panorama</strong>. The choice is kept for that file.</p>
+<div class="wide"><table>
+<tr><th>Format</th><th>What it is</th><th>Recognised from</th></tr>
+<tr><td>Equirectangular 360°</td><td>One 2:1 picture of everything around; stereo as top-bottom or side by side</td><td>Notes in the file, words such as <code>360</code> or <code>equirectangular</code> in the name, or the picture</td></tr>
+<tr><td>Equirectangular 180° (VR180)</td><td>The front half, usually side by side</td><td>Notes in the file, or <code>VR180</code> in the name</td></tr>
+<tr><td>VR180 (YouTube)</td><td>The same, with more of the picture given to the front</td><td>YouTube's notes</td></tr>
+<tr><td>Cubemap</td><td>Six square faces in one picture, or six files such as <code>sky_px</code>, <code>sky_nx</code> … or <code>sky_right</code>, <code>sky_left</code> …</td><td><code>cubemap</code> in the name, or the six files</td></tr>
+<tr><td>EAC</td><td>YouTube's equi-angular cubemap</td><td>YouTube's notes, or <code>EAC</code> in the name</td></tr>
+<tr><td>Pyramid</td><td>A sharp front with smaller sides</td><td><code>pyramid</code> or <code>TSP</code> in the name</td></tr>
+<tr><td>Barrel</td><td>Facebook's format: a cylinder with two caps</td><td><code>barrel</code> in the name</td></tr>
+<tr><td>Cylindrical</td><td>A sweep that goes part of the way round</td><td>Notes in the file, or <code>panorama</code> in the name of a wide picture</td></tr>
+<tr><td>Rectilinear</td><td>An ordinary photo to look around in</td><td>Pick it with <kbd>Y</kbd></td></tr>
+</table></div>
+<p>A name only counts when the picture has the right shape, so a holiday photo called <code>pyramid.jpg</code> stays a photo. If a cylindrical or rectilinear picture looks stretched, make it narrower or wider with <kbd>[</kbd> and <kbd>]</kbd>.</p>
+</section>
+<section id="panosave" data-index="saving a panorama; converting a 360° video">
+<h3>Saving and recording panoramas</h3>
+<p>Copy, the snapshot, Record, and Save as for pictures take the view you see. Save as for a <em>video</em> converts the whole panorama, not the view. It can't make 3D files from 2D cubemap, EAC, pyramid or barrel videos; <a href="#record">record</a> those. The batch converter treats panoramas as ordinary pictures.</p>
+</section>
+</section>
+
+<section id="sharp" data-index="Apple SHARP; 3D scene from a photo; look-around">
+<h2>3D scenes from a photo (Apple SHARP)</h2>
+<p><kbd>G</kbd>, or <strong>3D scene</strong>, turns 2D photos into real 3D scenes instead of pictures with a depth map. The screen becomes a window: move your head and you look around the things in it. Press it again to go back to AI depth.</p>
+<ul>
+<li>The first photo takes about 12 seconds more while the model loads, then about 2 seconds for each new photo on an RTX 3090. The last 30 scenes are kept and open at once.</li>
+<li><kbd>K</kbd> stops the scene following your head. It stays in 3D.</li>
+<li><kbd>↑</kbd> <kbd>↓</kbd> and <kbd>PgUp</kbd> <kbd>PgDn</kbd> set strength and focus. Convergence doesn't apply.</li>
+<li>Lean far to one side and you see holes and smears, because the photo doesn't show what is there.</li>
+<li>Saving, copying and recording still use AI depth.</li>
+</ul>
+<section id="sharpsetup" data-index="setting up SHARP; Stereo3D Studio; NVIDIA graphics card">
+<h3>Setting it up</h3>
+<p>SHARP doesn't come with the viewer. It needs an NVIDIA graphics card, PyTorch, Apple's SHARP code and the model file <code>sharp_2572gikvuh.pt</code> (2.8 GB). If Stereo3D Studio is installed, the viewer finds all of this by itself. Otherwise close the viewer and add this to <a href="#settings"><code>settings.json</code></a>; <code>code</code> can be empty when SHARP is installed in that Python:</p>
+<pre><code>"sharp": {"python": "C:\\path\\to\\python.exe",
+          "code": "C:\\folder\\that\\holds\\the\\sharp\\package",
+          "checkpoint": "C:\\path\\to\\sharp_2572gikvuh.pt"}</code></pre>
+<p>Apple licenses the SHARP model for research use only.</p>
+</section>
+<section id="depthpro" data-index="Apple Depth Pro 2; installing Depth Pro 2">
+<h3>Apple Depth Pro 2</h3>
+<p>When it is installed, its models follow Small and Large on <kbd>D</kbd>. It needs an NVIDIA graphics card with PyTorch. Loading takes about 13 seconds for the biggest one; after that a photo takes about 0.3 seconds, and 2D videos play at about 10 pictures a second on an RTX 3090. With SHARP on, the scene takes its depth from Depth Pro 2.</p>
+<p>Stereo3D Studio's copy is found by itself. Otherwise add this to <a href="#settings"><code>settings.json</code></a>:</p>
+<pre><code>"depth_pro": {"python": "C:\\path\\to\\python.exe",
+              "code": "C:\\folder\\that\\holds\\depth_pro_2",
+              "checkpoints": ["C:\\path\\to\\depthpro2-h-eivtm5w7m5.pt"]}</code></pre>
+<p>Apple licenses these models for research use only.</p>
+</section>
+</section>
+
+<section id="links" data-index="links; opening a link; web pictures; downloads">
+<h2>Links, cameras, streams and scanners</h2>
+<p><kbd>Ctrl+U</kbd>, or <strong>Link / live</strong>, opens one window for everything that isn't a file on this PC. A link you just copied is filled in already. <kbd>Ctrl+V</kbd> in the viewer opens a copied link straight away.</p>
+<section id="weblink" data-index="direct link; image address; keeping a download">
+<h3>A link to a picture or video</h3>
+<p>The link must lead to the file itself, such as <code>https://example.com/photo.jpg</code>. In a browser, right-click a picture and choose <em>Copy image address</em>. Links to ordinary web pages don't work, apart from YouTube.</p>
+<p>The viewer downloads the file and keeps it for a day. Press <kbd>E</kbd> to keep it for good.</p>
+</section>
+<section id="youtube" data-index="YouTube; YouTube 360° videos; Sign in to confirm you're not a bot">
+<h3>YouTube</h3>
+<p>Paste the link of a video's page, a <code>youtu.be</code> link or a Short. It plays straight from YouTube in up to 1080p, with sound and seeking.</p>
+<ul>
+<li>360° and VR180 videos open as <a href="#panoramas">panoramas</a> by themselves, in up to 1440p.</li>
+<li>A 3D video whose title says how it is made, such as <em>3D SBS</em>, opens that way. Otherwise press <kbd>L</kbd>.</li>
+<li>A live broadcast plays live.</li>
+<li>Age-restricted, private and members-only videos don't play.</li>
+<li>A start time in the link, such as <code>t=70</code>, is ignored. Use the timeline.</li>
+</ul>
+<p>If YouTube asks you to <em>confirm you're not a bot</em>, wait a while and try again. When YouTube changes its site, you may need a newer version of the viewer.</p>
+</section>
+<section id="streams" data-index="live streams; RTSP; RTMP; SRT; UDP; HLS; MJPEG; IP camera">
+<h3>Live streams</h3>
+<p>Enter an address that starts with <code>rtsp://</code> (IP cameras), <code>rtmp://</code>, <code>srt://</code>, <code>udp://</code> or <code>tcp://</code>, or a web link to an HLS stream (<code>.m3u8</code>) or an MJPEG camera. The viewer shows the newest picture, to keep the delay short, and connects again by itself when the stream drops. <kbd>Space</kbd> freezes the picture. Sound isn't played.</p>
+</section>
+<section id="camera" data-index="camera; webcam; 3D camera">
+<h3>A camera</h3>
+<p>Pick it in the list and press <strong>Show camera</strong>. A 3D camera that sends both views side by side is recognised, and an ordinary webcam gets 3D from AI depth. Press <kbd>L</kbd> to choose the layout yourself.</p>
+</section>
+<section id="scanner" data-index="scanner; scanning a photo">
+<h3>A scanner</h3>
+<p><strong>Scan…</strong> opens Windows' own scan window. The scan opens like a photo, in 3D from AI depth. Scans are kept for a day, so press <kbd>E</kbd> to keep one.</p>
+</section>
+<section id="browser" data-index="browser extension; Chrome; Edge; Brave; DuckDuckGo; bookmark button; leiasr:// links">
+<h3>From your web browser</h3>
+<p>An extension for Chrome, Edge, Brave and similar browsers adds <strong>Open in LeiaSR Viewer</strong> to the right-click menu of pictures, videos and links.</p>
+<ol>
+<li>Run the viewer once.</li>
+<li>Open <code>chrome://extensions</code> in the browser (<code>edge://extensions</code> in Edge) and turn on <strong>Developer mode</strong>.</li>
+<li>Click <strong>Load unpacked</strong> and pick the folder <code>browser\chrome-extension</code> in the viewer's folder.</li>
+<li>On a web page, right-click a picture, a video or a link, and choose to open it or add it to the play list. The first time on each site the browser asks; tick <strong>Always allow</strong> and choose <strong>Open</strong>.</li>
+</ol>
+<p>The extension's own button sends the video on the page, or its biggest picture. <code>browser\INSTALL.md</code> has more detail and fixes for problems.</p>
+<p><strong>DuckDuckGo</strong> can't use the extension. Open <code>browser\duckduckgo-button.html</code> in it and drag the button to the bookmarks bar. Clicking it on a page sends the video or biggest picture.</p>
+<p>Sites that send video in pieces, such as Netflix, have no file the viewer can open. Files added to the play list from the browser are kept in <code>Downloads\LeiaSR Viewer</code>.</p>
+</section>
+</section>
+
+<section id="copy" data-index="copying; clipboard">
+<h2>Copy, paste and snapshot</h2>
+<p><kbd>Ctrl+C</kbd>, or <strong>Copy</strong>, opens a menu:</p>
+<ul>
+<li><strong>File and picture</strong> copies the file itself and its picture. Paste it in File Explorer, an e-mail or a chat to share the file, or in a photo editor to get the picture. For a video the picture is the frame on screen.</li>
+<li>The <strong>3D formats</strong> copy the picture as side by side, crossed, top-bottom, anaglyph, image | depth or 2D, with the settings you see. Pictures that aren't 16:9 get black bars.</li>
+</ul>
+<section id="snapshot" data-index="snapshot; screenshot; F12 key">
+<h3>Snapshot</h3>
+<p><kbd>F12</kbd>, or the camera in the bottom bar, copies the frame on screen as an ordinary picture, in its own size and shape. For a stereo file it is the left view. Paste it in any program with <kbd>Ctrl+V</kbd>.</p>
+</section>
+<section id="paste" data-index="pasting">
+<h3>Pasting</h3>
+<p><kbd>Ctrl+V</kbd>, or <strong>Paste</strong>, opens what is on the clipboard: a picture, a file or folder copied in File Explorer, a file path, or a link. A pasted picture is kept for a day. Press <kbd>E</kbd> to save it for good.</p>
+</section>
+</section>
+
+<section id="save" data-index="Save as; saving in 3D; exporting; converting one file">
+<h2>Save as</h2>
+<p><kbd>E</kbd>, or <strong>Save as</strong>, saves the file on screen in another 3D format. Pick the format under <em>Save as type</em>. The file is made with the settings you see: layout, swap, convergence, 3D strength and focus. Your original isn't changed.</p>
+<p>You can go on watching meanwhile. Press <kbd>E</kbd> again to stop it. Cameras, streams and YouTube videos have no file to save; <a href="#record">record</a> them.</p>
+<p>A 3D model is saved as you turned it, up to 3840 × 2160 for each eye. For <em>image | depth</em> it gets its real depth.</p>
+<section id="outformats" data-index="output formats; anaglyph; red-cyan glasses; MPO, saving; depth map, saving">
+<h3>Formats you can save</h3>
+<div class="wide"><table>
+<tr><th>Format</th><th>For</th><th>Name of the file</th></tr>
+<tr><td>Side-by-side, full or half width</td><td>Pictures, videos</td><td><code>name_SBS</code>, <code>name_HSBS</code></td></tr>
+<tr><td>Side-by-side crossed</td><td>Pictures, videos</td><td><code>name_crossed</code></td></tr>
+<tr><td>Top-bottom, full or half height</td><td>Pictures, videos</td><td><code>name_TB</code>, <code>name_HTB</code></td></tr>
+<tr><td>Anaglyph, for red-cyan glasses</td><td>Pictures, videos</td><td><code>name_anaglyph</code></td></tr>
+<tr><td>Image | depth in one picture</td><td>Pictures, videos</td><td><code>name_RGBD</code></td></tr>
+<tr><td>Image and a 16-bit depth map file</td><td>Pictures</td><td><code>name_image</code>, <code>name_image_depth</code></td></tr>
+<tr><td>Left and right files</td><td>Pictures</td><td><code>name_L</code>, <code>name_R</code></td></tr>
+<tr><td>MPO or JPS stereo photo</td><td>Pictures</td><td><code>name.mpo</code>, <code>name.jps</code></td></tr>
+<tr><td>2D, the left eye</td><td>Pictures, videos</td><td><code>name_2D</code></td></tr>
+</table></div>
+<p>Pictures are saved as JPG, PNG, WebP or TIF. Videos are saved as MP4 or MKV (H.264), with their sound. The viewer knows the layout from these names when it opens the files again.</p>
+</section>
+<section id="pad" data-index="16:9 padding; padding; black bars in saved files">
+<h3>Black bars (16:9 padding)</h3>
+<p>The monitor stretches a 3D file over its 16:9 screen. Pictures of another shape therefore get black bars, so that they keep their shape. Turn this off with <strong>Pad to 16:9</strong> in the <a href="#batch">batch converter</a>; Save as follows that setting.</p>
+</section>
+<section id="savetime" data-index="conversion speed">
+<h3>How long it takes</h3>
+<p>Making 3D from a 2D or image | depth video takes a while: about 2 pictures a second at 1080p, so a minute of video can take a quarter of an hour. Stereo videos that only change layout are much faster. Pausing a 2D video in the viewer helps, since both use the depth model.</p>
+</section>
+</section>
+
+<section id="batch" data-index="batch converter; converting many files">
+<h2>Converting many files</h2>
+<p><kbd>B</kbd>, or <strong>Batch</strong>, opens the batch converter in its own window, with the current folder in its list. It is for pictures and videos, not 3D models.</p>
+<ol>
+<li>Add files or folders, and tick <strong>Include subfolders</strong> if you want those too.</li>
+<li>Leave <strong>Input layout</strong> and <strong>Views</strong> on Auto-detect, or choose them when all files are alike.</li>
+<li>Choose the <strong>Output format</strong> and the file types for pictures and videos.</li>
+<li>Choose where to save: a <code>converted</code> folder next to each file, or one folder for all.</li>
+<li>Set <strong>Strength</strong> and <strong>Focus</strong> for the 3D made from depth, and <strong>Swap eyes</strong> if needed.</li>
+<li>Press <strong>Convert</strong>. <strong>Stop</strong> ends it.</li>
+</ol>
+<p>Files that already exist are skipped, unless you tick <strong>Replace files that already exist</strong>. It uses the depth model you picked in the viewer.</p>
+</section>
+
+<section id="record" data-index="recording; streaming in 3D; Twitch; OBS; VLC">
+<h2>Recording and streaming in 3D</h2>
+<p><kbd>R</kbd>, or <strong>Record</strong>, records what the viewer shows, with your 3D settings: a video, a camera, a stream, a slideshow, a model you turn. Press <kbd>R</kbd> again to stop. The title bar shows <em>REC</em> and the time. Sound isn't recorded.</p>
+<ul>
+<li><strong>3D format:</strong> side by side (full, half or crossed), top-bottom (full or half), anaglyph, image | depth or 2D.</li>
+<li><strong>Save to a file:</strong> an MP4 or MKV video, at first in your Videos folder.</li>
+<li><strong>Stream to:</strong> an address that receives the video live.</li>
+</ul>
+<div class="wide"><table>
+<tr><th>To send to</th><th>Address</th></tr>
+<tr><td>YouTube, Twitch, OBS or a media server</td><td><code>rtmp://server/live/stream-key</code></td></tr>
+<tr><td>VLC or ffplay on another PC</td><td><code>udp://192.168.1.20:5000</code>, opened there as <code>udp://@:5000</code></td></tr>
+<tr><td>Others</td><td><code>srt://host:port</code>, <code>tcp://host:port</code>, or <code>rtsp://</code> to a server that accepts it</td></tr>
+</table></div>
+<p>A stream key works like a password, so don't share it. The viewer remembers the last addresses, with their keys, in its <a href="#settings">settings file</a>.</p>
+<p>Stereo sources record at their own speed. Views made from depth are slower: about 8 pictures a second for a camera with live AI depth.</p>
+</section>
+
+<section id="keys" data-index="keyboard shortcuts; keys, all; mouse">
+<h2>All keys</h2>
+<section id="keys-general">
+<h3>Files and window</h3>
+<div class="wide"><table>
+<tr><th>Key</th><th>What it does</th></tr>
+<tr><td><kbd>O</kbd></td><td><a href="#open">Open a file</a></td></tr>
+<tr><td><kbd>Ctrl+U</kbd></td><td><a href="#links">Link, stream, camera or scan</a></td></tr>
+<tr><td><kbd>Ctrl+H</kbd></td><td><a href="#history">History</a></td></tr>
+<tr><td><kbd>Ctrl+L</kbd></td><td><a href="#playlist">Play list</a></td></tr>
+<tr><td><kbd>Insert</kbd></td><td>Add the file on screen to the play list</td></tr>
+<tr><td><kbd>N</kbd> <kbd>P</kbd>, wheel</td><td><a href="#browse">Next or previous file</a></td></tr>
+<tr><td><kbd>F5</kbd></td><td><a href="#slideshow">Slideshow</a>; <kbd>+</kbd> <kbd>-</kbd> change the time</td></tr>
+<tr><td><kbd>Ctrl+C</kbd> <kbd>Ctrl+V</kbd></td><td><a href="#copy">Copy and paste</a></td></tr>
+<tr><td><kbd>F12</kbd></td><td><a href="#snapshot">Snapshot</a> to the clipboard</td></tr>
+<tr><td><kbd>E</kbd></td><td><a href="#save">Save as</a></td></tr>
+<tr><td><kbd>B</kbd></td><td><a href="#batch">Batch converter</a></td></tr>
+<tr><td><kbd>R</kbd></td><td><a href="#record">Record</a>, and stop</td></tr>
+<tr><td><kbd>F11</kbd>, double-click</td><td><a href="#fullscreen">Full screen</a> or window</td></tr>
+<tr><td><kbd>A</kbd></td><td><a href="#fullscreen">Always on top</a></td></tr>
+<tr><td><kbd>T</kbd>, click</td><td>Show or hide the <a href="#toolbar">toolbar</a></td></tr>
+<tr><td><kbd>F1</kbd></td><td>The list of keys on the screen</td></tr>
+<tr><td><kbd>Ctrl+F1</kbd></td><td>This help</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>End Zoom zone or the slideshow; otherwise quit</td></tr>
+</table></div>
+</section>
+<section id="keys-3d">
+<h3>3D</h3>
+<div class="wide"><table>
+<tr><th>Key</th><th>What it does</th></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td><a href="#strength">3D strength</a> (<kbd>Shift</kbd>: ×10)</td></tr>
+<tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td><a href="#focus">Depth focus</a></td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd>, <kbd>0</kbd></td><td><a href="#convergence">Convergence</a> (<kbd>Shift</kbd>: ×5), and reset</td></tr>
+<tr><td><kbd>S</kbd></td><td><a href="#swap">Swap eyes</a></td></tr>
+<tr><td><kbd>3</kbd></td><td><a href="#flat">2D or 3D</a></td></tr>
+<tr><td><kbd>L</kbd></td><td><a href="#layout">Layout</a></td></tr>
+<tr><td><kbd>H</kbd></td><td><a href="#half">Half or full size</a></td></tr>
+<tr><td><kbd>F</kbd></td><td><a href="#fit">Fit</a></td></tr>
+<tr><td><kbd>D</kbd></td><td><a href="#models-ai">AI depth model</a></td></tr>
+<tr><td><kbd>G</kbd></td><td><a href="#sharp">3D scene with Apple SHARP</a></td></tr>
+<tr><td><kbd>K</kbd></td><td>Look-around by moving your head, in SHARP scenes and around models</td></tr>
+</table></div>
+</section>
+<section id="keys-video">
+<h3>Videos</h3>
+<div class="wide"><table>
+<tr><th>Key</th><th>What it does</th></tr>
+<tr><td><kbd>Space</kbd></td><td>Pause or play</td></tr>
+<tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>10 seconds back or ahead</td></tr>
+<tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>One frame back or ahead</td></tr>
+<tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
+<tr><td><kbd>M</kbd></td><td>Sound off or on</td></tr>
+</table></div>
+</section>
+<section id="keys-models">
+<h3>3D models and panoramas</h3>
+<div class="wide"><table>
+<tr><th>Key</th><th>What it does</th></tr>
+<tr><td>Drag, <kbd>←</kbd> <kbd>→</kbd></td><td>Turn, or look around (<kbd>Shift</kbd>: 45°)</td></tr>
+<tr><td>Right-drag, <kbd>Shift</kbd>+drag</td><td>Move</td></tr>
+<tr><td>Wheel, <kbd>+</kbd> <kbd>-</kbd></td><td>Zoom, or walk inside a scene</td></tr>
+<tr><td><kbd>Space</kbd></td><td>Turn round by itself (not for videos)</td></tr>
+<tr><td><kbd>Home</kbd></td><td>Reset the view (not for videos)</td></tr>
+<tr><td><kbd>X</kbd></td><td><a href="#nav">Navigation tools</a></td></tr>
+<tr><td><kbd>Z</kbd></td><td>Zoom to a zone</td></tr>
+<tr><td><kbd>I</kbd></td><td>Models: <a href="#inside">inside or outside</a></td></tr>
+<tr><td><kbd>U</kbd></td><td>Models: <a href="#up">which way is up</a></td></tr>
+<tr><td><kbd>V</kbd></td><td>Panoramas: <a href="#views">the next view</a></td></tr>
+<tr><td><kbd>Y</kbd></td><td>Pictures and videos: <a href="#panoformats">panorama format</a></td></tr>
+<tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Point clouds: smaller or bigger points. Cylindrical and rectilinear pictures: narrower or wider</td></tr>
+</table></div>
+</section>
+</section>
+
+<section id="buttons" data-index="toolbar buttons, all">
+<h2>Every toolbar button</h2>
+<p>In the order of the toolbar with <strong>All buttons</strong>. Some names change with what is on screen, such as Play and Pause.</p>
+<div class="wide"><table>
+<!-- buttons: made by docs/make_help.py from app.py -->
+<tr><th>Button</th><th>What it does</th><th>Key</th></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8E5;</i>Open</td><td>Open a picture, video or 3D model (GLB, glTF, OBJ, STL, PLY, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ files). You can also drop files or a folder on the window.</td><td>O</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE774;</i>Link / live</td><td>Open a picture or video from a link, a live stream (RTSP, RTMP, SRT, UDP, HLS, MJPEG), a camera, or scan a picture. The link box is the address box under the picture; a link you just copied is filled in. Pasting a link with Ctrl+V opens it too.</td><td>Ctrl+U</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE81C;</i>History</td><td>The files you opened lately, newest first: tap one to open it again. Clear history at the end of the list empties it.</td><td>Ctrl+H</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE892;</i>Previous</td><td>Show the previous picture or video in this folder.</td><td>P or mouse wheel up (for 3D models the wheel zooms)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE893;</i>Next</td><td>Show the next picture or video in this folder.</td><td>N or mouse wheel down (for 3D models the wheel zooms)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE786;</i>Slideshow</td><td>Play this folder as a slideshow. Pictures stay for the time on the next button; videos play through once. Tap again to stop.</td><td>F5</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE916;</i>5 s</td><td>How long each picture stays on screen in a slideshow. Tap to step through 3, 5, 10, 20, 30 and 60 seconds.</td><td>+ / − during a slideshow</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE90B;</i>Play list</td><td>Show or hide the play list: your own list of pictures and videos from any folders, in the order you choose. Play shows it as a slideshow; Save list keeps it as an .m3u8 file. Lit while next and previous go through the list.</td><td>Ctrl+L,  Insert adds this file</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8C8;</i>Copy</td><td>Pick what to copy: this file and its picture (for a video, the frame on screen), or the picture in a 3D format such as side by side, made as you see it now. Paste the file in File Explorer or a chat, or the picture in a photo editor or document.</td><td>Ctrl+C</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE77F;</i>Paste</td><td>Open what you copied: a picture from another program, a picture or video file, a folder, or a file path.</td><td>Ctrl+V</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE768;</i>Play, Pause, Turn</td><td>Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.</td><td>Space</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xEB9E;</i>−10 s</td><td>Jump 10 seconds back in the video. Hold to keep jumping.</td><td>[</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xEB9D;</i>+10 s</td><td>Jump 10 seconds ahead in the video. Hold to keep jumping.</td><td>]</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE767;</i>Sound</td><td>Turn the video&#x27;s sound off or on.</td><td>M</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE80A;</i>Layout</td><td>How the file holds its two views: Auto, 2D → 3D with AI depth, side-by-side, crossed, top-bottom, bottom-top or image | depth. Tap to step through them when Auto guesses wrong.</td><td>L</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE799;</i>Auto size</td><td>Auto, Half (each view squeezed to half width or height, as in HSBS files) or Full size. Kept for the next files.</td><td>H</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8AB;</i>Swap eyes</td><td>Exchange the left and right views, for files that have them the wrong way round.</td><td>S</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE9A6;</i>Contain</td><td>Contain shows the whole picture, Cover fills the screen and crops the edges, Stretch fills it without keeping the shape.</td><td>F</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE738;</i>3D −</td><td>Lower the 3D strength of views made from depth: 2D photos and videos, and image | depth files. Hold to keep stepping.</td><td>↓   (Shift: ×10)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE710;</i>3D +</td><td>Raise the 3D strength of views made from depth: 2D photos and videos, and image | depth files. Hold to keep stepping.</td><td>↑   (Shift: ×10)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE70D;</i>Focus −</td><td>Move the screen plane deeper into the scene, so more of it comes out of the screen. Hold to keep stepping.</td><td>PgDn</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE70E;</i>Focus +</td><td>Move the screen plane towards you, so more of the scene sits behind the screen. Hold to keep stepping.</td><td>PgUp</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE76B;</i>Conv ←</td><td>Shift the two views so the whole picture moves back into the screen. Hold to keep stepping.</td><td>←   (Shift: ×5)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE76C;</i>Conv →</td><td>Shift the two views so the whole picture comes out towards you. Hold to keep stepping.</td><td>→   (Shift: ×5)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE777;</i>Reset</td><td>Put convergence back to 0.</td><td>0</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE81E;</i>AI Small</td><td>The model that makes depth for 2D photos and videos. Small is fast and comes with the app. Large gives finer, more detailed depth but is several times slower, and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for non-commercial use only (CC BY-NC 4.0). Apple Depth Pro 2 follows when it is installed (as with Stereo3D Studio): sharp, detailed depth on an NVIDIA GPU, for research use only. Kept for next time.</td><td>D</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE890;</i>3D scene</td><td>For 2D photos: Apple SHARP turns the photo into a real 3D scene, and each eye sees it from where it is. Move your head to look around the objects a little; the sides the photo doesn&#x27;t show can&#x27;t be seen. Needs SHARP set up (Stereo3D Studio&#x27;s is found on its own) and an NVIDIA GPU. The first look at a photo takes a few seconds; it is kept for next time. With Apple Depth Pro 2 picked as the depth model (D), the scene takes its depth.</td><td>G,  K look-around on / off</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8B9;</i>3D, 2D</td><td>Show the picture flat in 2D, or in 3D again. In 2D both eyes see the same view; your 3D settings are kept for when you switch back.</td><td>3</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE71F;</i>Zoom −</td><td>Make the 3D model smaller; inside a scene, walk back. Hold to keep going. Pinch, or turn the mouse wheel, to zoom too.</td><td>−</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8A3;</i>Zoom +</td><td>Make the 3D model bigger; inside a scene, walk forward. Hold to keep going. Pinch, or turn the mouse wheel, to zoom too.</td><td>+</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE80F;</i>Reset view</td><td>Show the whole 3D model again, as when it was opened. Drag the model to turn it; drag with the right mouse button to move it.</td><td>Home</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7AD;</i>Navigation</td><td>Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that leans it, and Move, Zoom, Zoom zone and Reset. They fade away when you don&#x27;t use them. Kept for next time.</td><td>X</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE909;</i>Panorama</td><td>How this file holds a panorama: equirectangular (360° or VR180), cubemap, EAC, pyramid, barrel, cylindrical or a normal photo. Automatic finds most by themselves; pick the format here when a panorama opens as a flat picture, or the other way round. Remembered for the file.</td><td>Y</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7B3;</i>View</td><td>How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for the next one.</td><td>V</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE707;</i>Inside, Outside</td><td>Stand inside the 3D model and look around, or see it from outside and turn it. Scenes made from a photo or a panorama open inside.</td><td>I</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE74A;</i>Up</td><td>Which of the model&#x27;s axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.</td><td>U</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE792;</i>Save as</td><td>Save this file in another 3D format: side-by-side, top-bottom, anaglyph, image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.</td><td>E</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7C8;</i>Record, Stop rec</td><td>Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a video file or to a live stream (RTMP, SRT, UDP). Press again to stop.</td><td>R</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8F1;</i>Batch</td><td>Convert many files or whole folders to another 3D format, in a separate window.</td><td>B</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE740;</i>Full screen, Window</td><td>Switch between full screen and a window. Double-tapping the picture does the same.</td><td>F11 or double-click</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7C4;</i>On top</td><td>Keep the viewer above other windows, even when you work in another program. Tap again to turn it off. Kept for next time.</td><td>A</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE897;</i>Help</td><td>Open the full help in your web browser, with contents, an index and search. It works without the internet.</td><td>Ctrl+F1</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE765;</i>Keys</td><td>Show or hide the list of keys.</td><td>F1</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE712;</i>All buttons, Fewer</td><td>Switch between the short toolbar, with the buttons used most while watching, and the toolbar with every button. Kept for next time.</td><td></td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE718;</i>Pin</td><td>Keep the toolbar on screen. When it is not pinned, it hides after 5 seconds without use; tap the picture to bring it back.</td><td></td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE921;</i>Hide</td><td>Hide the toolbar now. Tap the picture to bring it back.</td><td>T</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7E8;</i>Quit</td><td>Close LeiaSR Viewer. Your settings are kept.</td><td>Esc</td></tr>
+<!-- /buttons -->
+</table></div>
+</section>
+
+<section id="cli" data-index="command line; starting the viewer with a file; unregister; convert from the command line">
+<h2>Command line</h2>
+<pre><code>"LeiaSR Viewer.exe" photo.jpg
+"LeiaSR Viewer.exe" --slideshow D:\3D
+"LeiaSR Viewer.exe" "camera:My Webcam"
+"LeiaSR Viewer.exe" rtsp://192.168.1.30/stream</code></pre>
+<div class="wide"><table>
+<tr><th>Option</th><th>What it does</th></tr>
+<tr><td><code>--fullscreen</code>, <code>--windowed</code></td><td>Start full screen, or in a window</td></tr>
+<tr><td><code>--slideshow</code></td><td>Start a slideshow of the file's folder</td></tr>
+<tr><td><code>--monitor N</code></td><td>Use another monitor; −1 is the main one</td></tr>
+<tr><td><code>--batch</code></td><td>Open the batch converter</td></tr>
+<tr><td><code>--register</code>, <code>--unregister</code></td><td>Let browsers open <code>leiasr://</code> links with the viewer, or stop that. The viewer registers again each time it starts</td></tr>
+</table></div>
+<section id="cliconvert" data-index="--convert">
+<h3>Converting without a window</h3>
+<pre><code>"LeiaSR Viewer.exe" --convert sbs --out D:\3D --recursive D:\Photos</code></pre>
+<p>The formats are <code>sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d</code>.</p>
+<div class="wide"><table>
+<tr><th>Option</th><th>What it does</th></tr>
+<tr><td><code>--out FOLDER</code></td><td>Where to save; otherwise a <code>converted</code> folder next to each file</td></tr>
+<tr><td><code>--ext</code>, <code>--video-ext</code></td><td><code>.jpg .png .webp .tif</code>, and <code>.mp4 .mkv</code></td></tr>
+<tr><td><code>--layout</code></td><td>How the files are made: <code>auto 2d sbs sbs_rl tb bt depth</code></td></tr>
+<tr><td><code>--half</code></td><td>Squeezed views: <code>auto half full</code></td></tr>
+<tr><td><code>--strength</code>, <code>--focus</code></td><td>3D made from depth; 3.0 and 0.5 unless you say otherwise</td></tr>
+<tr><td><code>--swap</code></td><td>Swap the eyes</td></tr>
+<tr><td><code>--model</code></td><td>The depth model, such as <code>small</code> or <code>large</code></td></tr>
+<tr><td><code>--quality</code></td><td>For JPG and WebP; 95 unless you say otherwise</td></tr>
+<tr><td><code>--no-pad</code></td><td>No black bars</td></tr>
+<tr><td><code>--recursive</code>, <code>--overwrite</code></td><td>Include subfolders; replace files that exist</td></tr>
+</table></div>
+<p>Progress is written to <code>%APPDATA%\LeiaSR Viewer\batch.log</code>.</p>
+</section>
+</section>
+
+<section id="settings" data-index="settings file; settings.json; resetting the settings">
+<h2>Settings and folders</h2>
+<p>The viewer keeps your settings by itself: 3D strength, focus, convergence, swap, fit, volume, full screen, the last folder, the history, the play list and more. To start afresh, close the viewer and delete <code>settings.json</code>. That also empties the history and the play list.</p>
+<section id="folders" data-index="folders used; log file; temporary files; scenes folder">
+<h3>Where things are kept</h3>
+<p>Paste such a path in the address bar of File Explorer to go there.</p>
+<div class="wide"><table>
+<tr><th>Folder or file</th><th>What is in it</th></tr>
+<tr><td><code>%APPDATA%\LeiaSR Viewer\settings.json</code></td><td>Your settings</td></tr>
+<tr><td><code>%APPDATA%\LeiaSR Viewer\viewer.log</code></td><td>Details when something goes wrong, of the last run only</td></tr>
+<tr><td><code>%APPDATA%\LeiaSR Viewer\scenes</code></td><td>The last 30 SHARP scenes, about 50 MB each</td></tr>
+<tr><td><code>%TEMP%\LeiaSR Viewer</code></td><td>Downloads, scans and pasted pictures, kept for a day</td></tr>
+<tr><td><code>Downloads\LeiaSR Viewer</code></td><td>Files added to the play list from the browser</td></tr>
+<tr><td><code>models</code>, beside the program</td><td>The AI depth models</td></tr>
+</table></div>
+</section>
+<section id="advanced" data-index="advanced settings; model_scale; scene_scale; opengl_gpu; sharper 3D models">
+<h3>Settings without a button</h3>
+<p>Close the viewer, open <code>settings.json</code> in Notepad, and add a line such as <code>"model_scale": 1.0,</code> after the first <code>{</code>.</p>
+<div class="wide"><table>
+<tr><th>Setting</th><th>What it does</th></tr>
+<tr><td><code>"model_scale"</code></td><td>How finely 3D models are drawn. 0.5 is usual; 1.0 is sharpest but needs a fast graphics card</td></tr>
+<tr><td><code>"scene_scale"</code></td><td>The same for SHARP scenes</td></tr>
+<tr><td><code>"opengl_gpu"</code></td><td>On PCs with two graphics cards: <code>"auto"</code> uses the NVIDIA card when SHARP is set up, <code>"nvidia"</code> always does, <code>"default"</code> never</td></tr>
+<tr><td><code>"sharp"</code>, <code>"depth_pro"</code></td><td>Where <a href="#sharpsetup">SHARP</a> and <a href="#depthpro">Depth Pro 2</a> are</td></tr>
+</table></div>
+</section>
+<section id="privacy" data-index="privacy; internet, when it is used">
+<h3>What goes over the internet</h3>
+<p>Depth, 3D and conversions are worked out on your own PC; your pictures and videos aren't uploaded for that. The viewer goes online when you open a link, a stream or a YouTube video, when you pick the Large model for the first time, and when you stream to an address you entered.</p>
+</section>
+</section>
+
+<section id="trouble" data-index="troubleshooting; problems">
+<h2>When something goes wrong</h2>
+<section id="t-start" data-index="viewer doesn't start; Could not start the LeiaSR 3D runtime; SR Service">
+<h3>The viewer doesn't start</h3>
+<p><em>Could not start the LeiaSR 3D runtime</em> or <em>Could not connect to the SR Service</em>: install the LeiaSR software for your monitor, or open Windows' <em>Services</em> and start the <em>Simulated Reality Service</em>. If the software isn't in its usual folder, set <a href="#needs"><code>LEIASR_BIN</code></a>.</p>
+</section>
+<section id="t-flat" data-index="no 3D effect">
+<h3>The picture is flat</h3>
+<ul>
+<li>Press <kbd>3</kbd>: 2D may be switched on. The button then says 2D.</li>
+<li>Raise the <a href="#strength">3D strength</a> with <kbd>↑</kbd>.</li>
+<li>Make sure the window is on the 3D monitor, and that the monitor can see your eyes.</li>
+<li>The planet and tunnel views of stereo panoramas are always flat.</li>
+</ul>
+</section>
+<section id="t-double" data-index="picture shows twice; stretched picture">
+<h3>The picture shows twice, or has the wrong shape</h3>
+<p>Press <kbd>L</kbd> until the <a href="#layout">layout</a> is right. If people are too thin or too wide, press <kbd>H</kbd> for <a href="#half">half or full size</a>. If it still looks wrong, press <kbd>Y</kbd> and choose <strong>Not a panorama</strong>.</p>
+</section>
+<section id="t-controls" data-index="toolbar is gone; keys don't work">
+<h3>The controls are gone, or the keys do nothing</h3>
+<p>Click the picture once. It brings the controls back, and the keys too if you were typing in the address box. If the navigation tools stay away with a model or panorama on screen, press <kbd>X</kbd>.</p>
+</section>
+<section id="t-link" data-index="link doesn't open; video doesn't play">
+<h3>A link or video doesn't open</h3>
+<ul>
+<li>The link must lead to the file itself, not to a web page. See <a href="#weblink">links</a>.</li>
+<li>For YouTube, try again after a while, and see <a href="#youtube">what doesn't play</a>.</li>
+<li><em>Could not decode the video</em>: the file is damaged or uses a kind of video the viewer can't read.</li>
+</ul>
+</section>
+<section id="t-model" data-index="Can't show this 3D model; missing textures">
+<h3>A 3D model doesn't open, or looks wrong</h3>
+<ul>
+<li><em>Its geometry is compressed</em>: save the model again without Draco or Meshopt compression.</li>
+<li><em>It needs the file … which isn't in its folder</em>: put the missing file back beside the model.</li>
+<li>It has no colours: keep the <code>.mtl</code> file and the textures in the model's folder.</li>
+<li>It lies on its side: press <kbd>U</kbd>. You are in the middle of it: press <kbd>I</kbd> or <kbd>Home</kbd>.</li>
+</ul>
+</section>
+<section id="t-model-dl" data-index="Large model doesn't download; can't write to the models folder">
+<h3>The Large model doesn't download</h3>
+<p>If it stops early, pick it again: it goes on where it stopped. <em>Can't write to the models folder</em> means that Windows protects the folder the viewer is in. Move the viewer to a folder of your own, such as Documents.</p>
+</section>
+<section id="t-log" data-index="reporting a problem; viewer.log">
+<h3>Finding out more</h3>
+<p><code>%APPDATA%\LeiaSR Viewer\viewer.log</code> has the details of the last run. Look at it before you start the viewer again, because a new run overwrites it. You can report a problem on the project's page, <a href="https://github.com/slowque-stack/LeiaSR-Viewer/issues">github.com/slowque-stack/LeiaSR-Viewer</a>. The log can hold the names of your files and links, so read it through before you share it.</p>
+</section>
+</section>
+
+<section id="licences" data-index="licences; commercial use">
+<h2>Licences</h2>
+<p>LeiaSR Viewer is free software under the MIT licence. <code>LICENSE</code> and <code>THIRD_PARTY.md</code> beside the program list its parts. Some depth models have limits: Large is for non-commercial use, and Apple SHARP and Depth Pro 2 are for research use only.</p>
+</section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), side = $("side"), q = $("q");
+const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'").replace(/−/g, "-");
+const tidy = s => s.replace(/\s+/g, " ").trim();
+const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+
+// every section, with its own text but not that of the sections inside it
+const parts = [...document.querySelectorAll("main section")].map(el => {
+  const head = el.querySelector("h2,h3"), up = el.parentElement.closest("section"), own = [];
+  const walk = n => { for (const c of n.childNodes) {
+    if (c.nodeType === 3) own.push(c.data);
+    else if (c.nodeType === 1 && c !== head && c.tagName !== "SECTION" && !c.matches(".g")) {
+      walk(c);
+      if (/^(P|LI|TR|TD|TH|FIGCAPTION|PRE)$/.test(c.tagName)) own.push(" ");
+    } } };
+  walk(el);
+  const title = tidy(head.textContent), words = (el.dataset.index || "").split(";").map(tidy).filter(Boolean), text = tidy(own.join(""));
+  return {el, id: el.id, title, words, text, up: up && up.id, nTitle: plain(title), nWords: plain(words.join(" ; ")), nText: plain(text)};
+});
+const byId = Object.fromEntries(parts.map(p => [p.id, p]));
+
+// contents
+$("contents").innerHTML = parts.filter(p => !p.up).map(p => `<div data-top="${p.id}"><a href="#${p.id}">${esc(p.title)}</a><div>` +
+  parts.filter(c => c.up === p.id).map(c => `<a class="sub" href="#${c.id}">${esc(c.title)}</a>`).join("") + "</div></div>").join("");
+
+// index
+const terms = parts.flatMap(p => p.words.map(w => ({w, p}))).sort((a, b) => a.w.replace(/^\W+/, "").localeCompare(b.w.replace(/^\W+/, ""), "en", {sensitivity: "base", numeric: true}));
+const twice = new Set(terms.filter((t, i) => terms.some((o, j) => j !== i && plain(o.w) === plain(t.w))));
+let letter = "", az = "";
+for (const t of terms) {
+  const c = t.w.replace(/^\W+/, "")[0].toUpperCase(), l = /[A-Z]/.test(c) ? c : "0–9";
+  if (l !== letter) { az += `<h3>${l}</h3>`; letter = l; }
+  az += `<a href="#${t.p.id}">${esc(t.w)}${twice.has(t) ? ` <small>(${esc(t.p.title)})</small>` : ""}</a>`;
+}
+$("az").innerHTML = az;
+
+// search: every word must be there; the heading counts most, then the index words, then the text
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordRe = (w, flags) => new RegExp("(?<![a-z0-9])" + escRe(w), flags);
+function score(p, w) {
+  const re = wordRe(w), whole = new RegExp("(?<![a-z0-9])" + escRe(w) + "(?![a-z0-9])");
+  let s = 0;
+  if (re.test(p.nTitle)) s += whole.test(p.nTitle) ? 60 : 40;
+  if (re.test(p.nWords)) s += whole.test(p.nWords) ? 30 : 20;
+  if (re.test(p.nText)) s += (whole.test(p.nText) ? 8 : 4) + Math.min(6, p.nText.split(w).length - 1);
+  return s || (w.length > 3 && (p.nTitle + " " + p.nWords + " " + p.nText).includes(w) ? 2 : 0);
+}
+function search(text) {
+  const all = plain(tidy(text)), skip = new Set("a an the to of in on is it how do i my for with and or can what".split(" "));
+  let ws = all.split(" ").filter(Boolean);
+  if (ws.some(w => !skip.has(w)) && ws.length > 1) ws = ws.filter(w => !skip.has(w));
+  const found = [];
+  for (const p of parts) {
+    let s = 0;
+    for (const w of ws) { const n = score(p, w); if (!n) { s = 0; break; } s += n; }
+    if (s && ws.length > 1) s += p.nTitle.includes(all) ? 50 : p.nWords.includes(all) ? 30 : p.nText.includes(all) ? 15 : 0;
+    if (s) found.push([s, p]);
+  }
+  return {ws, hits: found.sort((a, b) => b[0] - a[0]).map(f => f[1])};
+}
+function marked(s, ws) {
+  const n = plain(s);
+  if (n.length !== s.length) return esc(s);
+  const at = [];
+  for (const w of ws) for (const m of n.matchAll(new RegExp(escRe(w), "g"))) at.push([m.index, m.index + w.length]);
+  at.sort((a, b) => a[0] - b[0]);
+  let out = "", i = 0;
+  for (const [a, b] of at) if (a >= i) { out += esc(s.slice(i, a)) + "<mark>" + esc(s.slice(a, b)) + "</mark>"; i = b; }
+  return out + esc(s.slice(i));
+}
+function snippet(p, ws) {
+  const hit = ws.map(w => p.nText.search(wordRe(w))).filter(i => i >= 0).sort((a, b) => a - b)[0] ?? 0;
+  let a = Math.max(0, hit - 45), b = Math.min(p.text.length, a + 135);
+  if (a) a = p.text.indexOf(" ", a) + 1;
+  if (b < p.text.length) b = Math.max(p.text.lastIndexOf(" ", b), a + 20);
+  return (a ? "… " : "") + marked(p.text.slice(a, b), ws) + (b < p.text.length ? " …" : "");
+}
+let list = "contents", now = [], at = 0;
+function show() {
+  const typed = q.value.trim();
+  $("contents").hidden = !!typed || list !== "contents";
+  $("az").hidden = !!typed || list !== "az";
+  $("found").hidden = !typed;
+  document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-pressed", String(!typed && b.dataset.list === list)));
+  if (typed) {
+    const r = search(typed);
+    now = r.ws; at = 0;
+    $("found").innerHTML = r.hits.length
+      ? `<p>${r.hits.length} ${r.hits.length === 1 ? "section" : "sections"} found</p>` + r.hits.map((p, i) =>
+          `<a href="#${p.id}"${i ? "" : ' class="on"'}><b>${marked(p.title, r.ws)}</b><small>${p.up ? esc(byId[p.up].title) + ". " : ""}${snippet(p, r.ws)}</small></a>`).join("")
+      : `<p>Nothing found for “${esc(typed)}”. Try one word, or look in the index.</p>`;
+    $("lists").scrollTop = 0;
+  } else now = [];
+  paint();
+}
+function paint() { // mark the found words in the page itself
+  if (!window.Highlight || !CSS.highlights) return;
+  CSS.highlights.delete("found");
+  if (!now.length) return;
+  const ranges = [], tw = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+  while (tw.nextNode()) {
+    const n = tw.currentNode, t = plain(n.data);
+    if (t.length !== n.data.length) continue;
+    for (const w of now) for (const m of t.matchAll(wordRe(w, "g"))) {
+      const r = new Range(); r.setStart(n, m.index); r.setEnd(n, m.index + w.length); ranges.push(r);
+    }
+  }
+  CSS.highlights.set("found", new Highlight(...ranges));
+}
+function setList(l) { list = l; q.value = ""; show(); }
+function openMenu(on) { side.classList.toggle("open", on); $("menu").setAttribute("aria-expanded", String(on)); $("menu").textContent = on ? "Hide contents and index" : "Show contents and index"; }
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setList(b.dataset.list));
+$("menu").onclick = () => openMenu(!side.classList.contains("open"));
+q.oninput = () => { if (q.value.trim()) openMenu(true); show(); };
+q.onkeydown = e => {
+  const links = [...$("found").querySelectorAll("a")];
+  if (e.key === "Escape") { q.value = ""; show(); }
+  else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && links.length && q.value.trim()) {
+    e.preventDefault();
+    links[at].classList.remove("on");
+    at = (at + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
+    links[at].classList.add("on");
+    links[at].scrollIntoView({block: "nearest"});
+  } else if (e.key === "Enter" && links.length && q.value.trim()) links[at].click();
+};
+document.addEventListener("keydown", e => { if (e.key === "/" && document.activeElement !== q && !e.ctrlKey && !e.altKey) { e.preventDefault(); q.focus(); q.select(); } });
+$("lists").addEventListener("click", e => { if (e.target.closest("a") && matchMedia("(max-width:860px)").matches) openMenu(false); });
+
+// where you are in the page, in the contents
+let here = "";
+function follow() {
+  let cur = parts[0];
+  for (const p of parts) if (p.el.getBoundingClientRect().top < 120) cur = p;
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && location.hash && byId[location.hash.slice(1)] && byId[location.hash.slice(1)].el.getBoundingClientRect().top < innerHeight) cur = byId[location.hash.slice(1)];
+  if (cur.id === here) return;
+  here = cur.id;
+  document.querySelectorAll("#contents a").forEach(a => a.classList.toggle("on", a.hash === "#" + here));
+  document.querySelectorAll("#contents>div").forEach(d => d.classList.toggle("open", d.dataset.top === (cur.up || cur.id)));
+  if (!$("contents").hidden) document.querySelector("#contents a.on").scrollIntoView({block: "nearest"});
+}
+addEventListener("scroll", follow, {passive: true});
+addEventListener("hashchange", follow);
+show();
+follow();
+</script>
+</body>
+</html>

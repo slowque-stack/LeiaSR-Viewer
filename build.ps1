@@ -30,6 +30,11 @@ try {
     Copy-Item README.md, LICENSE, THIRD_PARTY.md $out -Force
     Copy-Item browser "$out\" -Recurse -Force  # the browser extension and the bookmark button
     Copy-Item assets "$out\" -Recurse -Force  # the example files
+    # the help, with the pictures it shows
+    New-Item -ItemType Directory -Force "$out\help\images" | Out-Null
+    Copy-Item docs\help.html "$out\help\index.html" -Force
+    Select-String -Path docs\help.html -Pattern 'src="(images/[^"]+)"' -AllMatches | ForEach-Object { $_.Matches } |
+        ForEach-Object { Copy-Item "docs\$($_.Groups[1].Value)" "$out\help\images\" -Force }
     Compress-Archive -Path $out -DestinationPath "dist\LeiaSR-Viewer-portable.zip" -Force
 }
 finally {

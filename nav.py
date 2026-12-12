@@ -99,17 +99,6 @@ def put_layered(hwnd, image, w, h, x, y, alpha):
     _u.ReleaseDC(None, screen)
 
 
-class _Tip:
-    """What toolbar.Bubble wants to know of a button."""
-    why_off = None
-
-    def __init__(self, tip):
-        self.tip = tip
-
-    def enabled(self):
-        return True
-
-
 class Navigator:
     def __init__(self, app, on=True):
         self.app = app
@@ -132,8 +121,8 @@ class Navigator:
         self.fonts = {}
         self.base = self.btn_key = self.btn_img = None  # parts already drawn
         self.bubble = tb.Bubble(self)
-        self.tips = {k: _Tip(t) for k, t in TIPS.items()}
-        self.pano_tips = {k: _Tip(t) for k, t in PANO_TIPS.items()}
+        self.tips = {k: tb.Tip(t) for k, t in TIPS.items()}
+        self.pano_tips = {k: tb.Tip(t) for k, t in PANO_TIPS.items()}
 
     def create(self):
         self._wndproc = core.WNDPROC(self._proc)
