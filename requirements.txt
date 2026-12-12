@@ -5,3 +5,4 @@ PyOpenGL>=3.1.7
 pillow>=10.0
 onnxruntime-directml>=1.20
 yt-dlp[default]>=2025.11
+zstandard>=0.23

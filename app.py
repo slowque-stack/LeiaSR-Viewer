@@ -207,8 +207,8 @@ HELP_LINES = [
 
 # Help bubbles for the touch toolbar: (title, what it does, keyboard keys)
 TOOLBAR_TIPS = {
-    "open": ("Open", "Open a picture, video or 3D model (GLB, glTF, OBJ, STL, PLY). You can also drop files or a "
-             "folder on the window.", "O"),
+    "open": ("Open", "Open a picture, video or 3D model (GLB, glTF, OBJ, STL, PLY, and Gaussian splats in PLY, SPLAT, "
+             "KSPLAT and SPZ files). You can also drop files or a folder on the window.", "O"),
     "prev": ("Previous file", "Show the previous picture or video in this folder.", "P or mouse wheel up (for 3D models the wheel zooms)"),
     "next": ("Next file", "Show the next picture or video in this folder.", "N or mouse wheel down (for 3D models the wheel zooms)"),
     "slides": ("Slideshow", "Play this folder as a slideshow. Pictures stay for the time on the next button; "

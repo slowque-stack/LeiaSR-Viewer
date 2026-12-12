@@ -10,6 +10,7 @@ The portable build bundles these components. Each one keeps its own license.
 | PyAV / FFmpeg | BSD-3-Clause / LGPL-3.0+ | Video and audio decoding, and encoding when converting (H.264 through x264) |
 | OpenCV (opencv-python-headless) | Apache-2.0 | Image and video I/O |
 | NumPy | BSD-3-Clause | |
+| python-zstandard / Zstandard | BSD-3-Clause | Unpacking SPZ splat files |
 | PyOpenGL | BSD-style | |
 | Pillow | MIT-CMU (HPND) | MPO, fonts, icon |
 | Python | PSF License | Runtime, bundled by PyInstaller |

@@ -13,7 +13,7 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".jxr", 
              ".gif", ".tga", ".qoi"}
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".ts", ".m2ts", ".mts", ".mpg",
              ".mpeg", ".flv"}
-MODEL_EXT = {".glb", ".gltf", ".obj", ".stl", ".ply"}  # 3D models, see model3d.py
+MODEL_EXT = {".glb", ".gltf", ".obj", ".stl", ".ply", ".splat", ".ksplat", ".spz"}  # 3D models, see model3d.py
 
 # Layouts the user can pick (L key). "auto" resolves to one of the others per file.
 LAYOUTS = ["auto", "2d", "sbs", "sbs_rl", "tb", "bt", "depth"]

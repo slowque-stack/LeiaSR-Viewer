@@ -1,6 +1,6 @@
 """
 Reading 3D models: GLB / glTF 2.0, OBJ (with its .mtl), STL and PLY (meshes, point clouds and
-Gaussian splats), with NumPy only.
+Gaussian splats), with NumPy only. SPLAT, KSPLAT and SPZ splats are read by splat_files.py.
 
 load(path) returns a Model: triangles and points in the model's own axes, moved so that its centre
 is at 0, with their materials and decoded textures, ready for model_view.ModelRenderer.
@@ -87,7 +87,7 @@ class Model:
             self.center, self.radius, self.box = _place(self.parts)
         else:
             self.parts = []
-            self.center, self.radius, self.box = _place_splats(splats)
+            self.center, self.radius, self.box = _place_splats(splats, inside)
         self.triangles = sum(len(p.idx) // 3 for p in self.parts if not p.points)
         self.points = sum(len(p.pos) for p in self.parts if p.points)
         self.uploaded = None  # GL objects, made by ModelRenderer.upload
@@ -125,7 +125,8 @@ class Model:
 
 def load(path, status=lambda text: None):
     ext = os.path.splitext(path)[1].lower()
-    fn = {".glb": load_gltf, ".gltf": load_gltf, ".obj": load_obj, ".stl": load_stl, ".ply": load_ply}.get(ext)
+    fn = {".glb": load_gltf, ".gltf": load_gltf, ".obj": load_obj, ".stl": load_stl, ".ply": load_ply,
+          ".splat": _splat_file, ".ksplat": _splat_file, ".spz": _splat_file}.get(ext)
     if fn is None:
         raise ModelError("not a 3D model this viewer knows")
     try:
@@ -137,6 +138,11 @@ def load(path, status=lambda text: None):
         raise ModelError("it is too big for this PC's memory")
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, RecursionError) as e:
         raise ModelError("the file is damaged or not a real %s file (%s)" % (ext[1:].upper(), e)) from e
+
+
+def _splat_file(path, status):
+    import splat_files
+    return getattr(splat_files, "load_" + os.path.splitext(path)[1][1:].lower())(path, status)
 
 
 # ---- putting the parts together -----------------------------------------------------------
@@ -229,12 +235,21 @@ def _place(parts):
     return c, r, np.maximum(half, r * 1e-4)
 
 
-def _place_splats(s):
+def _place_splats(s, inside=False):
     """_place for splats: the size leaves out the few far away, such as bits of sky."""
     p = s.pos[s.alpha > 60] if (s.alpha > 60).any() else s.pos
     p = p[::max(1, len(p) // 200000)]
     lo, hi = np.percentile(p, 1, axis=0), np.percentile(p, 99, axis=0)
     c, half = (lo + hi) / 2.0, (hi - lo) / 2.0
+    # a capture of a thing with its surroundings, perhaps in a sphere of sky: what it is about is where
+    # most of its splats are, and that is what has to fit the screen
+    mid = np.median(p, axis=0)
+    away = np.linalg.norm(p - mid, axis=1)
+    reach = 2.5 * float(np.median(away))
+    if not inside and 0 < reach < 0.6 * float(np.linalg.norm(half)):
+        near = p[away < reach]
+        lo, hi = np.percentile(near, 2, axis=0), np.percentile(near, 98, axis=0)
+        c, half = (lo + hi) / 2.0, (hi - lo) / 2.0
     d = np.abs(p - c)
     d = d[(d <= half * 1.001).all(1)]
     r = float(np.sqrt((d ** 2).sum(1).max())) if len(d) else 0.0
@@ -1152,11 +1167,31 @@ def _splat_model(path, pos, vert):
     log = np.stack([column("scale_%d" % i) if "scale_%d" % i in vert else np.full(n, -14.0, np.float32)
                     for i in range(3)], 1)  # flat (2D) Gaussians have no third size
     rot = np.stack([column("rot_%d" % i) for i in range(4)], 1)
-    ok = np.isfinite(pos).all(1) & np.isfinite(rot).all(1) & ~np.isnan(log).any(1) & (log < 30).all(1) & (alpha > 0.008)
+    # f_rest_* holds all of red's terms, then green's, then blue's
+    rest = sum(("f_rest_%d" % i) in vert for i in range(45))
+    terms = {9: 4, 24: 9, 45: 16}.get(rest, 1)
+
+    def sh(ok):
+        out = np.empty((int(ok.sum()), 3 * terms), np.float16 if terms > 1 else np.float32)
+        for c in range(3):
+            out[:, c] = column("f_dc_%d" % c)[ok]
+            for t in range(1, terms):
+                out[:, 3 * t + c] = column("f_rest_%d" % (c * (terms - 1) + t - 1))[ok]
+        return out
+    return splat_model(path, pos, np.exp(log), rot, alpha, sh)
+
+
+def splat_model(path, pos, size, rot, alpha, sh, up=None):
+    """The model of splats with these standard deviations, rotations (quaternions, w x y z) and opacities
+    (0 to 1). sh(ok) gives the colours (see Splats) of the ones that are kept. up: the axis that points up,
+    when the file says so."""
+    ok = np.isfinite(pos).all(1) & np.isfinite(rot).all(1) & (size >= 0).all(1) & (size < 1e13).all(1) & (alpha > 0.008)
     if not ok.any():
         raise ModelError("there are no visible splats in it")
-    pos, alpha, rot = pos[ok], alpha[ok], rot[ok]
-    size = np.exp(log[ok])
+    sh = sh(ok)
+    for at in range(0, len(sh), 1 << 20):
+        sh[at:at + (1 << 20)] = np.clip(np.nan_to_num(sh[at:at + (1 << 20)]), -100, 100)
+    pos, size, alpha, rot = pos[ok], size[ok], alpha[ok], rot[ok]
     rot /= np.maximum(np.linalg.norm(rot, axis=1, keepdims=True), 1e-12)
     cov = np.empty((len(pos), 6), np.float32)
     for at in range(0, len(pos), 1 << 20):  # in pieces: a big scene would need gigabytes otherwise
@@ -1167,15 +1202,14 @@ def _splat_model(path, pos, vert):
         m *= size[at:at + (1 << 20), None, :]
         c = m @ m.transpose(0, 2, 1)
         cov[at:at + (1 << 20)] = c[:, [0, 0, 0, 1, 1, 2], [0, 1, 2, 1, 2, 2]]
-    # f_rest_* holds all of red's terms, then green's, then blue's
-    rest = sum(("f_rest_%d" % i) in vert for i in range(45))
-    terms = {9: 4, 24: 9, 45: 16}.get(rest, 1)
-    sh = np.empty((len(pos), 3 * terms), np.float16 if terms > 1 else np.float32)
-    for c in range(3):
-        sh[:, c] = np.clip(np.nan_to_num(column("f_dc_%d" % c)[ok]), -100, 100)
-        for t in range(1, terms):
-            sh[:, 3 * t + c] = np.clip(np.nan_to_num(column("f_rest_%d" % (c * (terms - 1) + t - 1))[ok]), -100, 100)
-    inside, up = _camera_at_origin(pos[alpha > 0.3] if (alpha > 0.3).any() else pos, size.max(1)[alpha > 0.3])
+    seen = pos[alpha > 0.3] if (alpha > 0.3).any() else pos
+    if up is None:
+        inside, up = _camera_at_origin(seen, size.max(1)[alpha > 0.3])
+    else:  # turned so that y points down and z into the picture
+        x, y, z = seen.T
+        seen = np.stack({"y": (x, -y, -z), "z": (x, -z, y), "-z": (x, z, -y)}.get(up, (x, y, z)), 1)
+        inside, as_is = _camera_at_origin(seen, size.max(1)[alpha > 0.3])
+        inside = inside and as_is == "-y"
     return Model(path, [], up, kind="Gaussian splats", inside=inside,
                  splats=Splats(pos, cov, size.max(1), (alpha * 255 + 0.5).astype(np.uint8), sh))
 
@@ -1197,7 +1231,8 @@ def _camera_at_origin(pos, size):
     sides = np.bincount(((p > 0) * [1, 2, 4]).sum(1), minlength=8) / len(p)
     if sides.min() < 0.06 or len(size) != len(p):
         return False, "-y"
-    # splats made from a picture's pixels grow with their distance; a trained world reaches far out
+    # splats made for a camera here look about equally big from here; those of a capture don't
     a, b = np.log(np.maximum(r, 1e-9)), np.log(np.maximum(size, 1e-9))
     grows = float(np.corrcoef(a, b)[0, 1]) if a.std() > 0 and b.std() > 0 else 0.0
-    return bool(grows > 0.5 or np.percentile(r, 98) > 8 * np.median(r)), "-y"
+    q1, q3 = np.percentile(b - a, [25, 75])
+    return bool(grows > 0.7 and q3 - q1 < 0.87), "-y"

@@ -5,7 +5,7 @@ A standalone Windows 11 app that shows photos, videos and 3D models in glasses-f
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
-- **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds and Gaussian splats) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
+- **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
@@ -108,7 +108,7 @@ The viewer runs SHARP in that Python as a helper process, so the model loads onc
 
 ### 3D models
 
-Open a `.glb`, `.gltf`, `.obj`, `.stl` or `.ply` file like any picture. Each eye's view is drawn from where the monitor's eye tracker sees that eye, so the model stands in the screen as a solid object, partly in front of it and partly behind, and moving your head looks around it. Unlike a SHARP scene, a model has all its sides.
+Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` file like any picture. Each eye's view is drawn from where the monitor's eye tracker sees that eye, so the model stands in the screen as a solid object, partly in front of it and partly behind, and moving your head looks around it. Unlike a SHARP scene, a model has all its sides.
 
 | | |
 |---|---|
@@ -132,7 +132,7 @@ What is shown:
 - **OBJ**: with its `.mtl` file and textures, or vertex colours.
 - **STL**: text and binary, with Z up.
 - **PLY**: meshes and point clouds, with their colours or texture.
-- **Gaussian splats** in PLY files, as 3D Gaussian Splatting and most tools since write them: real splats, with the colours that change with the direction you look from. They are sorted again as you turn, so near ones always cover far ones. A scene of 10 million splats takes about 7 s to open and 2.5 GB of memory while it does. Compressed splat files (SuperSplat's compressed PLY, SPLAT, KSPLAT, SPZ) can't be read yet; save them as a plain PLY.
+- **Gaussian splats** in PLY files, as 3D Gaussian Splatting and most tools since write them, and in the smaller SPLAT, KSPLAT and SPZ (versions 1 to 4) files: real splats, with the colours that change with the direction you look from. They are sorted again as you turn, so near ones always cover far ones. A scene of 10 million splats takes about 7 s to open and 2.5 GB of memory while it does. A capture of a thing opens with that thing filling the screen and its surroundings behind it. SuperSplat's compressed PLY can't be read yet; save it as a plain PLY or SPZ.
 
 Textures and other files that a model names are read only from the model's own folder and the folders in it, so keep them together. Parts that can't be shown are named in the title bar.
 
