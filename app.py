@@ -81,6 +81,7 @@ import leiasr_core as core  # noqa: E402
 import media  # noqa: E402
 import convert  # noqa: E402
 import toolbar  # noqa: E402
+import nav  # noqa: E402
 import clipboard  # noqa: E402
 import download  # noqa: E402
 import panels  # noqa: E402
@@ -92,6 +93,7 @@ import depth_models  # noqa: E402
 import depthpro  # noqa: E402
 import model3d  # noqa: E402
 import model_view  # noqa: E402
+import pano  # noqa: E402
 
 
 def _add_depth_pro():
@@ -190,6 +192,8 @@ HELP_LINES = [
     ("Depth focus", "PgUp / PgDn"),
     ("AI depth model", "D  (Small / Large / Apple Depth Pro 2 if installed)"),
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
+    ("Panoramas", "V view: normal, wide, planet, tunnel, map,  Y source format,  drag look around,  wheel zoom,  [ ] width"),
+    ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas,  Z zoom to a zone"),
     ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
                   "I inside / outside"),
     ("Fit", "F  (contain / cover / stretch)"),
@@ -223,6 +227,14 @@ TOOLBAR_TIPS = {
            "mouse wheel, to zoom too.", "+"),
     "home": ("Reset view", "Show the whole 3D model again, as when it was opened. Drag the model to turn it; drag with "
              "the right mouse button to move it.", "Home"),
+    "pano": ("Panorama", "How this file holds a panorama: equirectangular (360° or VR180), cubemap, EAC, pyramid, barrel, "
+             "cylindrical or a normal photo. Automatic finds most by themselves; pick the format here when a panorama "
+             "opens as a flat picture, or the other way round. Remembered for the file.", "Y"),
+    "proj": ("Panorama view", "How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for "
+             "the next one.", "V"),
+    "nav": ("Navigation tools", "Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that "
+            "leans it, and Move, Zoom, Zoom zone and Reset. They fade away when you don't use them. Kept for next time.",
+            "X"),
     "inside": ("Inside / outside", "Stand inside the 3D model and look around, or see it from outside and turn it. Scenes "
                "made from a photo or a panorama open inside.", "I"),
     "up": ("Up axis", "Which of the model's axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to "
@@ -303,8 +315,10 @@ TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["mode
 TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
     "prev": "Open a file first.", "next": "Open a file first.",
-    "play": "For videos, slideshows and 3D models.",
-    "z-": "For 3D models.", "z+": "For 3D models.", "home": "For 3D models.", "inside": "For 3D models.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
+    "play": "For videos, slideshows, 3D models and panoramas.",
+    "z-": "For 3D models and panoramas.", "z+": "For 3D models and panoramas.", "home": "For 3D models and panoramas.",
+    "nav": "For 3D models and panoramas.", "inside": "For 3D models.",
+    "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
@@ -480,6 +494,12 @@ class App(core.Viewer):
         self.model_scale = min(1.0, max(0.1, float(settings.get("model_scale", 0.5))))
         self.choosing = False  # the Open dialog is on screen
         self.spin = False  # 3D models turn round slowly (Space)
+        self.nav = None  # the navigation tools beside a 3D model, created with the window
+        kinds = settings.get("panoramas")
+        self.pano_kinds = dict(kinds) if isinstance(kinds, dict) else {}  # file or link -> what Y picked for it
+        self.pano_proj = "normal"  # how panoramas are drawn (V), kept from file to file
+        self.zone = None  # zoom to a zone: () picked, (x0, y0, x1, y1) being drawn, in pixels
+        self.mouse_at = None
         self.drag = None  # a 3D model being turned or moved: [what, last x, last y, moved far enough]
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
@@ -593,6 +613,8 @@ class App(core.Viewer):
         mini = [[by_key[k] for k in g] for g in TOOLBAR_MINI]
         self.toolbar = toolbar.Toolbar(self, groups, mini)
         self.toolbar.create()
+        self.nav = nav.Navigator(self, bool(self.settings.get("navigator", True)))
+        self.nav.create()
         self.panels = panels.Panels(self, APP_NAME, resource("app.ico"))
         self.toolbar.pinned = self.settings.get("toolbar_pinned", False)
         self.toolbar.set_mini(self.settings.get("toolbar_mini", True))
@@ -622,12 +644,13 @@ class App(core.Viewer):
         has_file = lambda: bool(self.path)  # noqa: E731
         has_view = lambda: bool(self.path or self.live)  # noqa: E731
         has_model = lambda: self.mode == "model"  # noqa: E731
+        can_turn = lambda: self.turnable() is not None  # noqa: E731
         is_flat = lambda: has_view() and not has_model()  # noqa: E731  (a picture or video, not a model)
         has_video = lambda: self.video is not None and not getattr(self.video, "live", False)  # noqa: E731
         is_depth = lambda: has_view() and self.mode in ("depth", "model")  # noqa: E731
 
         def turns():  # Space and Play work the turntable
-            return has_model() and not self.slideshow
+            return can_turn() and self.video is None and not self.slideshow
 
         def interval():
             steps = [s for s in SLIDE_SECONDS if s >= 3]
@@ -662,7 +685,7 @@ class App(core.Viewer):
              B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
             [B("play", lambda: "\uE769" if (self.spin if turns() else self.playing) else "\uE768",
                lambda: ("Stop" if self.spin else "Turn") if turns() else "Pause" if self.playing else "Play",
-               lambda: key(core.VK_SPACE), lambda: self.video is not None or self.slideshow or has_model()),
+               lambda: key(core.VK_SPACE), lambda: self.video is not None or self.slideshow or can_turn()),
              B("back", "\uEB9E", "−10 s", lambda: key(core.VK_OEM_4), has_video, repeat=True),
              B("fwd", "\uEB9D", "+10 s", lambda: key(core.VK_OEM_6), has_video, repeat=True),
              B("mute", lambda: "\uE74F" if self.muted else "\uE767", lambda: "Muted" if self.muted else "Sound",
@@ -677,8 +700,8 @@ class App(core.Viewer):
              B("d+", "\uE710", "3D +", lambda: key(core.VK_UP), is_depth, repeat=True),
              B("f-", "\uE70D", "Focus −", lambda: key(core.VK_NEXT), is_depth, repeat=True),
              B("f+", "\uE70E", "Focus +", lambda: key(core.VK_PRIOR), is_depth, repeat=True),
-             B("c-", "\uE76B", "Conv ←", lambda: key(core.VK_LEFT), is_flat, repeat=True),
-             B("c+", "\uE76C", "Conv →", lambda: key(core.VK_RIGHT), is_flat, repeat=True),
+             B("c-", "\uE76B", "Conv ←", lambda: self._converge(-4), is_flat, repeat=True),
+             B("c+", "\uE76C", "Conv →", lambda: self._converge(4), is_flat, repeat=True),
              B("c0", "\uE777", "Reset", lambda: key(ord("0")), lambda: is_flat() and self.opts["convergence"] != 0),
              B("model", "\uE81E", lambda: "%s %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]) if self.model_dl
                else "AI " + self.model_short(), self.toggle_depth_model,
@@ -687,9 +710,14 @@ class App(core.Viewer):
                toggled=lambda: self.scene_on),
              B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
                lambda: self.flat)],
-            [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), has_model, repeat=True),
-             B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), has_model, repeat=True),
-             B("home", "\uE80F", "Reset view", lambda: key(core.VK_HOME), has_model),
+            [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), can_turn, repeat=True),
+             B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), can_turn, repeat=True),
+             B("home", "\uE80F", "Reset view", self.reset_model, can_turn),
+             B("nav", "\uE7AD", "Navigation", self.toggle_nav, can_turn, lambda: self.nav is not None and self.nav.on),
+             B("pano", "\uE909", "Panorama", lambda: self.pano_menu(self._button_anchor("pano")), is_flat,
+               lambda: self.pano is not None),
+             B("proj", "\uE7B3", lambda: pano.VIEW_NAMES[self.pano.proj] if self.pano else "View", self.next_proj,
+               lambda: self.pano is not None),
              B("inside", "\uE707", lambda: "Inside" if has_model() and self.model and self.model.inside else "Outside",
                lambda: key(ord("I")), has_model, lambda: bool(has_model() and self.model and self.model.inside)),
              B("up", "\uE74A", lambda: "Up: " + (model_view.UP_NAMES[self.model.up] if has_model() and self.model else "Y"),
@@ -716,11 +744,79 @@ class App(core.Viewer):
         cw, ch = self.client_size()
         return cw / ch
 
+    def turnable(self):
+        """What the mouse and the navigation tools turn: the 3D model or the panorama on screen, or None."""
+        return self.model if self.mode == "model" else self.pano if self.frames or self.video else None
+
+    def _converge(self, step):
+        self.opts["convergence"] += step
+        self.dirty = True
+        self._title()
+
     def zoom_model(self, factor):
-        if self.mode == "model" and self.model is not None:
-            self.model.zoom_by(factor)
+        if self.turnable() is not None:
+            self.turnable().zoom_by(factor)
             self.dirty = True
             self._title()
+
+    def pan_model(self, dx, dy):
+        """Move the model by pixels on the screen, right and down."""
+        cw, ch = self.client_size()
+        self.dirty = True
+        if self.mode != "model":
+            self.pano.drag(dx / ch, dy / ch, cw / ch)
+            return
+        unit = 2.0 * model_view.window(cw / ch, self.opts)[1] / ch
+        self.model.move(dx * unit, -dy * unit, self.opts)
+
+    def reset_model(self):
+        self._set_zone(None)
+        v = self.turnable()
+        v.glide(lambda: v.reset(self._aspect()))
+
+    def toggle_nav(self):
+        self.nav.set_on(not self.nav.on)
+        self.settings["navigator"] = self.nav.on
+        self._title()
+
+    def arm_zone(self):
+        """Zoom to a zone: the next drag on the picture draws it. Again: not after all."""
+        self._set_zone(() if self.zone is None else None)
+
+    def _set_zone(self, zone):
+        """Its hint goes on the title only: the toolbar would cover a part of the picture."""
+        if (zone is None) != (self.zone is None):
+            self.note, self.note_clear = "" if zone is None else "drag a rectangle around what to zoom to", 0.0
+        self.zone = zone
+        self._title()
+
+    def _end_zone(self):
+        zone = self.zone
+        self._set_zone(None)
+        cw, ch = self.client_size()
+        v = self.turnable()
+        if zone and v is not None and min(abs(zone[2] - zone[0]), abs(zone[3] - zone[1])) >= 8:
+            part = [min(1.0, max(0.0, v / size)) for v, size in zip(zone, (cw, ch, cw, ch))]
+            v.glide(lambda: v.zoom_to(*part, cw / ch, self.opts))
+
+    def draw_over(self, w, h):
+        """The rectangle of a zone being drawn."""
+        if not self.zone:
+            return
+        GL = core.GL
+        x0, x1 = sorted((self.zone[0], self.zone[2]))
+        y0, y1 = sorted((h - self.zone[1], h - self.zone[3]))
+        t = max(2, int(round(2 * self.toolbar.scale())))
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        GL.glColorMask(True, True, True, True)
+        GL.glEnable(GL.GL_SCISSOR_TEST)
+        for grow, col in ((t // 2, (0.0, 0.0, 0.0)), (0, (1.0, 1.0, 1.0))):  # a dark edge shows it on a bright picture
+            GL.glClearColor(*col, 1.0)
+            for a, b, c, d in ((x0, y0, x1, y0), (x0, y1, x1, y1), (x0, y0, x0, y1), (x1, y0, x1, y1)):
+                GL.glScissor(a - t // 2 - grow, b - t // 2 - grow, c - a + t + 2 * grow, d - b + t + 2 * grow)
+                GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        GL.glClearColor(0.0, 0.0, 0.0, 0.0)
+        GL.glDisable(GL.GL_SCISSOR_TEST)
 
     def _model_key(self, vk, ctrl):
         """The keys that work differently for a 3D model. True if this was one."""
@@ -730,7 +826,13 @@ class App(core.Viewer):
         if vk == core.VK_SPACE and not self.slideshow:
             self.spin = not self.spin
         elif vk == core.VK_HOME:
-            m.reset(self._aspect())
+            self.reset_model()
+        elif vk == ord("X"):
+            self.toggle_nav()
+        elif vk == ord("Z"):
+            self.arm_zone()
+        elif vk == core.VK_ESCAPE and self.zone is not None:
+            self.arm_zone()
         elif vk in (core.VK_LEFT, core.VK_RIGHT):
             m.turn((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
         elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
@@ -750,38 +852,182 @@ class App(core.Viewer):
         self._title()
         return True
 
+    # ---- panoramas ------------------------------------------------------------------------
+    def _pano_id(self, path=None):
+        path = path or self.path
+        return os.path.normcase(os.path.abspath(path)) if path and not webvideo.is_page(path) and \
+            not live.is_source(path) else path or self.live
+
+    def set_pano_kind(self, kind):
+        """What the file on screen holds, whatever was found (Y)."""
+        key = self._pano_id()
+        self.pano_kinds.pop(key, None)
+        if kind != "auto":
+            self.pano_kinds[key] = kind
+            while len(self.pano_kinds) > 500:  # the oldest go first
+                self.pano_kinds.pop(next(iter(self.pano_kinds)))
+        self.settings["panoramas"] = self.pano_kinds
+        self.reload()
+
+    def pano_menu(self, anchor=None):
+        """Y: a menu of the ways a file can hold a panorama, the one in use ticked."""
+        if not (self.path or self.live) or self.mode == "model":
+            self.show_note("panorama formats are for pictures and videos")
+            return
+        keys = list(pano.KINDS)
+        now = self.pano_kinds.get(self._pano_id(), "auto")
+        menu = user32.CreatePopupMenu()
+        for i, k in enumerate(keys):
+            text = pano.KINDS[k]
+            if k == "auto" and now == "auto" and not self.card_args:
+                text += " (%s)" % (self.pano.source.name() if self.pano is not None else "not a panorama")
+            user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if k == now else 0), i + 1, text)
+            if k == "off":
+                user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        if anchor is None:
+            o = wt.POINT(0, 0)
+            user32.ClientToScreen(self.hwnd, ctypes.byref(o))
+            anchor = (o.x + int(40 * self.toolbar.scale()), o.y + int(40 * self.toolbar.scale()))
+        user32.SetForegroundWindow(self.hwnd)  # or the menu does not close when you tap elsewhere
+        user32.SetTimer(self.hwnd, 1, 15, None)  # the menu runs its own message loop: keep weaving
+        try:
+            pick = user32.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, int(anchor[0]), int(anchor[1]),
+                                         0, self.hwnd, None)
+        finally:
+            user32.KillTimer(self.hwnd, 1)
+            user32.DestroyMenu(menu)
+            user32.PostMessageW(self.hwnd, 0, 0, 0)  # WM_NULL, as TrackPopupMenu asks
+        if 1 <= pick <= len(keys) and keys[pick - 1] != now:
+            self.set_pano_kind(keys[pick - 1])
+
+    def next_proj(self):
+        """V: the next way to draw the panorama."""
+        if self.pano is None:
+            self.show_note("views are for panoramas: press Y if this is one")
+            return
+        self._set_zone(None)
+        self.pano_proj = pano.VIEWS[(pano.VIEWS.index(self.pano.proj) + 1) % len(pano.VIEWS)]
+        self.pano.set_proj(self.pano_proj, self._aspect())
+        self.nav.poke()
+        self.dirty = True
+        self._title()
+
+    def _pano_key(self, vk, ctrl):
+        """The keys that work differently for a panorama. True if this was one."""
+        v, shift = self.pano, user32.GetKeyState(core.VK_SHIFT) < 0
+        if ctrl:
+            return False
+        if vk == core.VK_SPACE and self.video is None and not self.slideshow:
+            self.spin = not self.spin
+        elif vk == core.VK_HOME and self.video is None:
+            self.reset_model()
+        elif vk == ord("X"):
+            self.toggle_nav()
+        elif vk == ord("Z") or vk == core.VK_ESCAPE and self.zone is not None:
+            self.arm_zone()
+        elif vk in (core.VK_LEFT, core.VK_RIGHT):
+            v.turn((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
+        elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
+            v.zoom_by(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
+        elif vk in (core.VK_OEM_4, core.VK_OEM_6) and v.can_widen() and self.video is None:
+            v.widen(1.05 if vk == core.VK_OEM_6 else 1 / 1.05)
+        else:
+            return False
+        self.dirty = True
+        self._title()
+        return True
+
+    def _pano_still(self, token, path, choice):
+        """(the message for a panorama picture or None, its picture if it was read on the way)."""
+        kind, tags, rgb = self.pano_kinds.get(self._pano_id(path), "auto"), {}, None
+        if kind == "off":
+            return None, None
+        faces = pano.find_faces(path) if kind in ("auto", "cube") else None
+        if faces:
+            self._status(token, "joining the cube's faces\u2026")
+            kind, rgb, choice = "cube", pano.join_faces(faces), "2d" if choice == "auto" else choice
+        else:
+            partner = media.find_partner(path) if choice == "auto" else None
+            if path.lower().endswith(".mpo") and kind == "auto" and choice == "auto":
+                return None, None
+            if partner is None:
+                rgb = media.read_image(path)
+            if kind == "auto":
+                kind, tags = pano.detect_photo(*((path, rgb) if partner is None else
+                                                 (partner[1], media.read_image(partner[1]))))
+            else:
+                tags = pano.photo_tags(path)
+        if kind is None:
+            return None, rgb
+        return pano.load_still(path, kind, tags, rgb, choice, self.depth_estimator,
+                               lambda text: self._status(token, text), self.max_tex), rgb
+
+    def _pano_video(self, token, key, name, frame, choice, found=(None, None)):
+        """The part of the message that makes a video a panorama, or None. frame: one of its pictures (RGB)."""
+        kind, lay = self.pano_kinds.get(key, "auto"), None
+        if kind == "off":
+            return None
+        if kind == "auto":
+            kind, lay = found
+            if kind is None:
+                return None
+        h, w = frame.shape[:2]
+        lay = choice if choice != "auto" else lay or pano.eye_layout(kind, w, h, name)
+        source = pano.make_source(kind, w, h, lay)
+        msg = dict(pano=source, layout="sbs" if lay == "2d" else lay, par=(1.0, 1.0), resolved=(lay, False),
+                   mode="depth" if lay in ("2d", "depth") else "stereo")
+        if lay == "2d":
+            self._status(token, "starting AI depth\u2026")
+            est = self.depth_estimator()
+            msg["frame_fn"] = pano.VideoFrames(source, est)
+            msg["device"] = est.device
+        return msg
+
     def _model_mouse(self, msg, wp, lp):
-        """Dragging a 3D model: the left button (or a finger) turns it, the right or middle one, or
-        Shift with the left, moves it. True when the message needs nothing more."""
+        """Dragging a 3D model, or looking around in a panorama: the left button (or a finger) turns it, the right
+        or middle one, or Shift with the left, moves it. True when the message needs nothing more."""
         x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
-            if self.drag is None and self.mode == "model" and self.model is not None:
+            if self.drag is None and self.turnable() is not None:
                 move = msg != WM_LBUTTONDOWN or user32.GetKeyState(core.VK_SHIFT) < 0
-                self.drag = ["move" if move else "turn", x, y, False]
+                self.drag = ["move" if move else "turn" if self.zone is None else "zone", x, y, False]
+                if self.drag[0] == "zone":
+                    self.zone = (x, y, x, y)
                 user32.SetCapture(self.hwnd)
             return False
         if self.drag is None:
             return False
         if msg == WM_CAPTURECHANGED:
+            if self.drag[0] == "zone" and self.zone:
+                self.zone = ()
             self.drag = None
         elif msg == WM_MOUSEMOVE:
             what, x0, y0, far = self.drag
             if not far and max(abs(x - x0), abs(y - y0)) < 5 * self.toolbar.scale():
                 return True  # it may still be a tap
             self.drag = [what, x, y, True]
-            if self.mode != "model" or self.model is None:
+            v = self.turnable()
+            if v is None:
+                return True
+            if what == "zone":
+                if self.zone:
+                    self.zone = (*self.zone[:2], x, y)
                 return True
             cw, ch = self.client_size()
-            if what == "turn":
-                self.model.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts)
+            if what == "turn" and v is self.pano:
+                v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, at=((x - cw / 2) / ch, (y - ch / 2) / ch))
+            elif what == "turn":
+                v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts)
             else:
-                unit = 2.0 * model_view.window(cw / ch, self.opts)[1] / ch
-                self.model.move((x - x0) * unit, (y0 - y) * unit, self.opts)
+                self.pan_model(x - x0, y - y0)
             self.dirty = True
             return True
         elif msg in (WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP):
-            far, self.drag = self.drag[3], None
+            (what, _, _, far), self.drag = self.drag, None
             user32.ReleaseCapture()
+            if what == "zone":
+                self._end_zone()
+                return True
             return far  # a tap goes on to show or hide the toolbar
         return False
 
@@ -791,7 +1037,7 @@ class App(core.Viewer):
         self.show_card("Can't show this 3D model", str(e))
         self._title()
 
-    def view_source(self, fmt):
+    def view_source(self, fmt, height=2160):
         """What is on screen, as convert.render takes it, and the settings to render it with."""
         o = self.opts
         opts = convert.default_opts(**{k: o[k] for k in ("depth_strength", "depth_focus", "swap", "convergence")})
@@ -799,6 +1045,10 @@ class App(core.Viewer):
         if self.mode == "model":  # drawn now, as it is turned; formats with one picture or a depth map get those
             opts["convergence"] = 0
             return self.model_frame(depth=fmt in (None, "2d", "rgbd", "depthmap")), opts
+        if self.pano is not None:  # what is seen of it now
+            if self.mode == "stereo" and not self.pano.round():
+                opts["convergence"] -= pano.STEREO_BACK * self.eye_w
+            return self.pano_frame(height), opts
         return {"frames": [self.frames[self.frame_i % len(self.frames)]], "mode": self.mode,
                 "par": tuple(o["par"])}, opts
 
@@ -807,6 +1057,13 @@ class App(core.Viewer):
         self.dirty = True
         self.scene_eyes = None
         self.show_note("2D: the picture shows flat" if self.flat else "3D")
+
+    def set_model(self, view):
+        if view is not self.model:
+            self._set_zone(None)
+            if self.nav is not None:
+                self.nav.poke()
+        super().set_model(view)
 
     def _title(self):
         super()._title()
@@ -859,6 +1116,14 @@ class App(core.Viewer):
                 self.show_card("Can't open that file", os.path.basename(paths[0]) +
                                " is not a picture, video or 3D model this viewer knows.")
             return 0
+        if self.nav is not None and msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, 0x020A):
+            if msg != WM_MOUSEMOVE or lp != self.mouse_at:  # Windows also sends moves when nothing moved
+                self.nav.poke()
+            if msg == WM_MOUSEMOVE:
+                self.mouse_at = lp
+        if msg == toolbar.WM_SETCURSOR and self.zone is not None and self.turnable() is not None and (lp & 0xFFFF) == 1:  # HTCLIENT
+            user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(32515)))  # IDC_CROSS
+            return 1
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONUP,
                    WM_MBUTTONUP, WM_CAPTURECHANGED) and self._model_mouse(msg, wp, lp):
             return 0
@@ -888,9 +1153,10 @@ class App(core.Viewer):
                 self.toolbar.hide()
             else:
                 self.toolbar.refresh()
+                self.nav.refresh()
         if msg == 0x020A:  # WM_MOUSEWHEEL
             delta = ctypes.c_short(wp >> 16 & 0xFFFF).value
-            if self.mode == "model":
+            if self.turnable() is not None:
                 self.zoom_model(1.15 ** (delta / 120.0))
             else:
                 self.step_file(-1 if delta > 0 else 1)
@@ -900,6 +1166,8 @@ class App(core.Viewer):
     def _key(self, vk):
         ctrl = user32.GetKeyState(VK_CONTROL) < 0
         if self.mode == "model" and self._model_key(vk, ctrl):
+            return
+        if self.mode != "model" and self.turnable() is not None and self._pano_key(vk, ctrl):
             return
         if vk == ord("O"):
             self.open_dialog()
@@ -951,6 +1219,10 @@ class App(core.Viewer):
             self.copy_menu()
         elif vk == ord("V") and ctrl:
             self.paste()
+        elif vk == ord("V"):
+            self.next_proj()
+        elif vk == ord("Y") and not ctrl:
+            self.pano_menu()
         elif vk == VK_F5:
             self.set_slideshow(not self.slideshow)
         elif vk == VK_F12:
@@ -984,6 +1256,8 @@ class App(core.Viewer):
             name += " | " + ("Half" if half else "Full")
             if self.format_choice == "auto":
                 name += " (auto)"
+        if self.pano is not None:
+            name += " | " + self.pano.title()
         pos = ""
         if len(self.files) > 1 and self.path in self.files:
             pos = " [%d/%d%s]" % (self.files.index(self.path) + 1, len(self.files),
@@ -1127,7 +1401,19 @@ class App(core.Viewer):
             return dict(base, mode="model", frames=[(blank, blank)], par=(1.0, 1.0), resolved=("model", False),
                         model=model)
         if k == "video":
-            lay, half = convert.video_layout(path, choice, half_choice)
+            f, found = None, (None, None)
+            kind = self.pano_kinds.get(self._pano_id(path), "auto")
+            if kind != "off":
+                f = media.video_sample(path)
+                if f is None:
+                    raise RuntimeError("could not decode the video")
+                rgb = f[..., ::-1].copy()
+                if kind == "auto":
+                    found = pano.detect_video(path, rgb)
+                got = self._pano_video(token, self._pano_id(path), path, rgb, choice, found)
+                if got:
+                    return dict(base, video=path, **got)
+            lay, half = convert.video_layout(path, choice, half_choice, f)
             msg = dict(base, video=path, layout="sbs" if lay == "2d" else lay,
                        mode="depth" if lay in ("2d", "depth") else "stereo",
                        par=media.par_for(lay, half), resolved=(lay, half))
@@ -1139,8 +1425,15 @@ class App(core.Viewer):
                 msg["device"] = est.device
             return msg
         t = time.perf_counter()
+        got, rgb = self._pano_still(token, path, choice)
+        if got:
+            print("[LeiaSR] %s: panorama, %s, %s, in %.0f ms" % (os.path.basename(path), got["pano"].name(),
+                  got["resolved"][0], (time.perf_counter() - t) * 1000), flush=True)
+            if got["resolved"][0] == "2d":
+                got["device"] = self.estimator.device
+            return dict(base, **got)
         msg = dict(base, **convert.load_still(path, choice, half_choice, self.depth_estimator,
-                                              lambda text: self._status(token, text)))
+                                              lambda text: self._status(token, text), rgb))
         if msg["resolved"][0] == "2d":
             print("[LeiaSR] AI depth (%s) for %s in %.0f ms on %s" % (self.model_name(), os.path.basename(path),
                   (time.perf_counter() - t) * 1000, self.estimator.device), flush=True)
@@ -1171,12 +1464,20 @@ class App(core.Viewer):
         self._status(token, "loading %s\u2026" % (info["title"] or "the video"))
         name = re.sub(r"[\\/.]", " ", info["title"])
         lay, half = choice, False
-        if choice == "auto":  # the title often says the layout ("3D SBS"), as a file name does
+        want = self.pano_kinds.get(url, "auto")
+        if choice == "auto" or want != "off":
             f = media.video_sample(info["video"])
             if f is None:
                 raise RuntimeError("could not decode the video")
-            import cv2
-            lay, half = media.detect_layout(cv2.cvtColor(f, cv2.COLOR_BGR2RGB), name)
+            f = f[..., ::-1].copy()
+            kind = pano.kind_from_name(name, f.shape[1], f.shape[0]) or ("equirect" if pano.looks_equirect(f) else None)
+            got = self._pano_video(token, url, name, f, choice, (kind, None))
+            if got:
+                fn = got.pop("frame_fn", None)
+                return dict(got, cmd="show", path=None, live=core.VideoSource(
+                    info["video"], got["layout"], frame_fn=fn, audio_path=info["audio"], duration=info["duration"]))
+        if choice == "auto":  # the title often says the layout ("3D SBS"), as a file name does
+            lay, half = media.detect_layout(f, name)
         elif choice != "2d":
             half = media.layout_from_name(name)[1] or False
         if half_choice is not None:
@@ -1202,6 +1503,12 @@ class App(core.Viewer):
         src = live.LiveSource(source, name)
         try:
             first = src.first_frame(25.0)
+            rgb = first[..., ::-1].copy()
+            got = self._pano_video(token, source, name, rgb, choice,
+                                   ("equirect" if pano.looks_equirect(rgb) else None, None))
+            if got:
+                src.start(got.pop("frame_fn", None) or live.split_fn(got["layout"]))
+                return dict(got, cmd="show", path=None, live=src)
             lay, half = choice, False
             if choice == "auto":
                 import cv2
@@ -1309,6 +1616,17 @@ class App(core.Viewer):
                     opts = convert.default_opts(depth_strength=o["depth_strength"], depth_focus=o["depth_focus"],
                                                 swap=o["swap"])
                     r.push(self.model_frame(1080, depth=r.fmt in ("2d", "rgbd"), now=False), opts)
+            elif self.pano is not None and self.frames and not self.card_args:
+                o, now = self.opts, time.perf_counter()
+                key = (id(self.frames[self.frame_i % len(self.frames)]), self.pano.key(), o["depth_strength"],
+                       o["depth_focus"], o["swap"], o["convergence"], self._aspect())
+                if key != self.rec_key and now - self.rec_at >= 1 / 31.0:
+                    self.rec_key, self.rec_at = key, now
+                    if r.fmt in ("2d", "rgbd"):
+                        src, opts = self.view_source(None, 1080)
+                    else:
+                        src, opts = self.pano_pair(), convert.default_opts()
+                    r.push(src, opts)
             elif self.frames and not self.card_args:
                 frame = self.frames[self.frame_i % len(self.frames)]
                 o = self.opts
@@ -1343,6 +1661,10 @@ class App(core.Viewer):
             return
         if not self.path:
             self.show_card("Nothing to save yet", "Open a picture, video or 3D model first (O), then press E.")
+            return
+        if self.pano is not None and self.video and self.pano.source.depth_source() is not self.pano.source and \
+                self.resolved[0] == "2d":
+            self.show_note("a cubemap video can't be converted to 3D as a file: record what you see with R")
             return
         if self.export:
             if user32.MessageBoxW(self.hwnd, "An export is still running. Stop it?", APP_NAME, 0x24) == 6:
@@ -1406,14 +1728,16 @@ class App(core.Viewer):
                     half={"half": True, "full": False}.get(self.format_choice),
                     pad169=self.settings.get("batch", {}).get("pad169", True))
         src = None
-        if self.mode == "model":
+        if self.pano is not None and video:  # the whole of it, as the file holds it
+            opts["layout"] = self.resolved[0]
+        if self.mode == "model" or self.pano is not None and not video:
             try:
-                src, _ = self.view_source(fmt)
+                src, now = self.view_source(fmt)
             except Exception as e:
                 traceback.print_exc()
-                message_box("Could not draw the 3D model to save it:\n\n%s" % e)
+                message_box("Could not draw it to save it:\n\n%s" % e)
                 return
-            opts["convergence"] = 0
+            opts["convergence"] = now["convergence"]
         self.export = convert.Converter(self.depth_estimator)
         self.export_thread = threading.Thread(target=self._export, args=(self.export, self.path, out, fmt, opts, src),
                                               daemon=True)
@@ -1910,10 +2234,15 @@ class App(core.Viewer):
         if v is not None and getattr(v, "live", False) and v.error != getattr(self, "live_error", ""):
             self.live_error = v.error  # lost, reconnecting, back
             self._title()
-        if self.spin and self.mode == "model" and self.model is not None and \
-                (self.drag is None or self.drag[0] != "turn"):
-            self.model.spin(min(dt, 0.1))
+        turned = self.turnable()
+        if self.spin and turned is not None and (turned is self.model or self.video is None and not self.slideshow) and \
+                (self.drag is None or self.drag[0] != "turn") and self.nav.held is None and not turned.gliding:
+            turned.spin(min(dt, 0.1))
             self.dirty = True
+        if turned is not None and turned.glide_on(min(dt, 0.1)):
+            self.dirty = True
+        if self.nav:
+            self.nav.tick(now)
         super().step()
         self._record_step()
 
@@ -1928,6 +2257,7 @@ class App(core.Viewer):
             self.video.close()
             self.video = None
         self.mode = "stereo"
+        self.pano = None
         self.frames = [(card, card)]
         self.frame_i = 0
         self.fps = 0.0
@@ -2016,7 +2346,12 @@ class App(core.Viewer):
                 m = msg["model"]
                 self.status = m.summary() + "".join("; " + n for n in m.notes)
                 msg["model"] = model_view.View(m, self._aspect())
+            if msg.get("pano") is not None:
+                msg["pano"] = pano.View(msg["pano"], self._aspect(), self.pano_proj)
+            self._set_zone(None)
             super().handle(msg)
+            self.nav.poke()
+            self._title()
         else:
             super().handle(msg)
 

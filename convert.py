@@ -60,10 +60,11 @@ def default_opts(**kw):
 
 
 # ---- reading a source ------------------------------------------------------------------
-def load_still(path, choice="auto", half_choice=None, estimator=None, status=None):
+def load_still(path, choice="auto", half_choice=None, estimator=None, status=None, rgb=None):
     """A picture -> {"mode": "stereo"|"depth", "frames": [(a, b)], "par", "resolved"}.
     stereo: a, b are the left/right views; depth: a is the image, b a uint16 depth map.
-    `estimator` is a callable returning the depth model (only called for 2D pictures)."""
+    `estimator` is a callable returning the depth model (only called for 2D pictures).
+    rgb: the file's picture, if it was read already."""
     if choice == "auto":
         if path.lower().endswith(".mpo"):
             pair = media.read_mpo(path)
@@ -76,7 +77,7 @@ def load_still(path, choice="auto", half_choice=None, estimator=None, status=Non
         if partner and partner[0] == "depth":
             return dict(frames=[(media.read_image(partner[1]), media.read_depth(partner[2]))],
                         mode="depth", par=(1.0, 1.0), resolved=("depth", False))
-    rgb = media.read_image(path)
+    rgb = media.read_image(path) if rgb is None else rgb
     if path.lower().endswith((".jps", ".pns")):  # JPEG/PNG stereo: crossed side-by-side
         lay, half = ("sbs_rl", False) if choice == "auto" else (choice, False)
     elif choice == "auto":
@@ -96,11 +97,11 @@ def load_still(path, choice="auto", half_choice=None, estimator=None, status=Non
                 par=media.par_for(lay, half), resolved=(lay, half))
 
 
-def video_layout(path, choice="auto", half_choice=None):
-    """(layout, half) of a video: detected from a sample frame or as chosen."""
+def video_layout(path, choice="auto", half_choice=None, f=None):
+    """(layout, half) of a video: detected from a sample frame (f, if one was read already) or as chosen."""
     lay, half = choice, False
     if choice == "auto":
-        f = media.video_sample(path)
+        f = media.video_sample(path) if f is None else f
         if f is None:
             raise RuntimeError("could not decode the video")
         lay, half = media.detect_layout(cv2.cvtColor(f, cv2.COLOR_BGR2RGB), path)

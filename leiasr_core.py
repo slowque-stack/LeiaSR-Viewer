@@ -27,6 +27,7 @@ Keys:  Esc/Q close | S swap eyes | Left/Right convergence (Shift = x5) | 0 reset
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import math
 import os
 import queue
 import sys
@@ -738,6 +739,7 @@ class Viewer:
         self.scene_scale = 0.5  # eye views drawn at this fraction of the panel size, then scaled up
         self.model = None       # a 3D model on screen (model_view.View), in mode "model"
         self.model_scale = 0.5  # as scene_scale, for models
+        self.pano = None        # where you look in a panorama (pano.View), when the frames hold one
         self.node_opts = {}     # opts as the node last sent them; the difference is what the viewer keys changed
         self.node_id = None     # the ComfyUI node whose content is shown, so its widgets can follow the keys
         self.dirty = True       # recomposite the SBS texture
@@ -958,8 +960,15 @@ class Viewer:
                     for n in ("img", "dep", "rect", "mode", "sgn", "k", "focus")}
         self.scene_r = None  # the splat renderer and its framebuffer, made on first use
         self.model_r = None  # the 3D model renderer, likewise
+        self.pano_r = None  # the panorama renderer, likewise
+        self.dressed = None  # the panorama the source textures are set up for
+        self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
 
     def upload_frame(self):
+        if self.pano is None and self.dressed is not None:
+            for t in self.view_tex + [self.depth_tex]:
+                self.pano_r.dress(t, None, depth=t is self.depth_tex)
+            self.dressed = None
         a, b = self.frames[self.frame_i % len(self.frames)]
         views = [(self.view_tex[0], a)]
         if self.mode == "stereo":
@@ -1032,6 +1041,83 @@ class Viewer:
         self.scene = new
         self.scene_eyes = None
 
+    # ---- panoramas -----------------------------------------------------------------
+    def _draw_pano(self, w, h, over, depth, two):
+        """The views of the panorama as ordinary pictures: [picture, picture or depth map or None] textures."""
+        import pano
+        if self.pano_r is None:
+            self.pano_r = pano.PanoRenderer()
+        v, r = self.pano, self.pano_r
+        key = (v.source, v.source.wraps())
+        if key != self.dressed:
+            self.dressed = key
+            for t in self.view_tex:
+                r.dress(t, v.source)
+            r.dress(self.depth_tex, v.source.depth_source(), depth=True)
+        a = r.draw(v, "a", self.view_tex[0], w, h, over)
+        return a, r.draw(v, "depth", self.depth_tex, w, h, over) if depth else \
+            r.draw(v, "b", self.view_tex[1], w, h, over) if two else None
+
+    def _pano_kind(self):
+        """(it has a depth map, it has two views). Looking straight up or down there is no left and right for the
+        eyes of a stereo panorama, so planets and tunnels of one show the left view."""
+        return self.mode == "depth", self.mode == "stereo" and not self.pano.round()
+
+    def composite_pano(self):
+        """Draw the panorama's view as a picture a little wider than the window, then show that like any other."""
+        import pano
+        o = self.opts
+        cw, ch = self.client_size()
+        self.pano.aspect = cw / ch
+        depth, two = self._pano_kind()
+        depth, two = depth and not self.flat, two and not self.flat
+        conv = 0.0 if self.flat else o["convergence"] / 2.0 / cw - (pano.STEREO_BACK / 2 if two else 0.0)
+        reach = 0.5 * o["depth_strength"] / 100.0
+        over = math.ceil((abs(conv) + (reach if depth else 0.0)) * 50 + 0.1) / 50
+        a, b = self._draw_pano(int(round(cw * (1 + 2 * over))), ch, over, depth, two)
+        rects = [(-over + dx, 1.0, 1 + 2 * over, -1.0) for dx in (conv, -conv)]  # drawn textures are bottom up
+        if depth:
+            sgn = -1.0 if o["swap"] else 1.0
+            eyes = [(a, rects[0], sgn), (a, rects[1], -sgn)]
+        else:
+            left, right = (a, b if two else a) if not (o["swap"] and two) else (b, a)
+            eyes = [(left, rects[0], 1.0), (right, rects[1], -1.0)]
+        self._draw_eyes(eyes, depth, reach / (1 + 2 * over), b if depth else self.depth_tex)
+
+    def pano_frame(self, height=2160):
+        """What the window shows of the panorama, as a source for convert.render."""
+        cw, ch = self.client_size()
+        w, h = int(round(height * cw / ch / 2)) * 2, height
+        if w > 3840:
+            w, h = 3840, int(round(3840 * ch / cw / 2)) * 2
+        self.pano.aspect = cw / ch
+        depth, two = self._pano_kind()
+        try:
+            self._draw_pano(w, h, 0.0, depth, two)
+            a = self.pano_r.read("a")
+            b = self.pano_r.read("depth") if depth else self.pano_r.read("b") if two else a
+        finally:
+            self.dirty = True
+        return {"frames": [(a, b)], "mode": self.mode, "par": (1.0, 1.0)}
+
+    def pano_pair(self, height=1080):
+        """The two eyes' views as they are on screen, with the 3D settings in them, as a source for convert.render.
+        For recording: quicker than making them from the depth map again."""
+        cw, ch = self.client_size()
+        w, h = int(round(height * cw / ch / 2)) * 2, height
+        if w > 3840:
+            w, h = 3840, int(round(3840 * ch / cw / 2)) * 2
+        self.composite_pano()
+        out = []
+        for i, name in enumerate(("left", "right")):
+            fbo, _ = self.pano_r.target(name, w, h)
+            GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, self.fbo)
+            GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo)
+            GL.glBlitFramebuffer(i * self.eye_w, 0, (i + 1) * self.eye_w, self.eye_h, 0, 0, w, h,
+                                 GL.GL_COLOR_BUFFER_BIT, GL.GL_LINEAR)
+            out.append(self.pano_r.read(name))
+        return {"frames": [tuple(out)], "mode": "stereo", "par": (1.0, 1.0)}
+
     # ---- 3D models -----------------------------------------------------------------
     def model_renderer(self):
         if self.model_r is None:
@@ -1101,6 +1187,9 @@ class Viewer:
         if self.scene is not None and self.mode == "depth" and not self.flat:
             self.composite_scene()
             return
+        if self.pano is not None:
+            self.composite_pano()
+            return
         o = self.opts
         cw, ch = self.client_size()
         a, b = self.frames[self.frame_i % len(self.frames)]
@@ -1119,18 +1208,21 @@ class Viewer:
             sgn = -1.0 if o["swap"] else 1.0
             eyes = [(self.view_tex[0], self._rect(a, cw, ch, conv), sgn),
                     (self.view_tex[0], self._rect(a, cw, ch, -conv), -sgn)]
+        self._draw_eyes(eyes, self.mode == "depth", 0.5 * o["depth_strength"] / 100.0, self.depth_tex)
 
+    def _draw_eyes(self, eyes, depth, k, depth_tex):
+        """Both eyes' views, [(texture, placement, left or right)], side by side into the texture to weave."""
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
         for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE):
             GL.glDisable(cap)  # the weaver owns GL state between our passes
         GL.glUseProgram(self.prog)
         GL.glUniform1i(self.loc["img"], 0)
         GL.glUniform1i(self.loc["dep"], 1)
-        GL.glUniform1i(self.loc["mode"], 1 if self.mode == "depth" else 0)
-        GL.glUniform1f(self.loc["k"], 0.5 * o["depth_strength"] / 100.0)
-        GL.glUniform1f(self.loc["focus"], o["depth_focus"])
+        GL.glUniform1i(self.loc["mode"], 1 if depth else 0)
+        GL.glUniform1f(self.loc["k"], k)
+        GL.glUniform1f(self.loc["focus"], self.opts["depth_focus"])
         GL.glActiveTexture(GL.GL_TEXTURE1)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_tex)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, depth_tex)
         GL.glActiveTexture(GL.GL_TEXTURE0)
         for i, (tex, rect, sgn) in enumerate(eyes):
             GL.glViewport(i * self.eye_w, 0, self.eye_w, self.eye_h)
@@ -1174,6 +1266,7 @@ class Viewer:
                 self.frames = [(to_rgb8(l), to_rgb8(r)) for l, r in msg["frames"]]
             self.set_scene(msg.get("scene"))
             self.set_model(msg.get("model"))
+            self.pano = msg.get("pano")
             self.frame_i = 0
             self.fps = float(msg.get("fps", 0) or 0)
             for k in self.opts:
@@ -1268,7 +1361,11 @@ class Viewer:
         GL.glViewport(0, 0, w, h)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
         self.sr.weave(w, h)  # eye-tracked lenticular interlace into the back buffer
+        self.draw_over(w, h)
         gdi32.SwapBuffers(self.hdc)
+
+    def draw_over(self, w, h):
+        """Draw in plain 2D on top of the woven picture."""
 
     def run(self, port=None, initial=None):
         self.create_window()

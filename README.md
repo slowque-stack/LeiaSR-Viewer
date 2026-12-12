@@ -1,11 +1,12 @@
 # LeiaSR Viewer
 
-A standalone Windows 11 app that shows photos, videos and 3D models in glasses-free 3D on a LeiaSR lenticular monitor, such as the Samsung Odyssey 3D (G90XF). It's the standalone sibling of [ComfyUI-LeiaSR-Viewer](https://github.com/slowque-stack/ComfyUI-LeiaSR-Viewer) and uses the same eye-tracked weaving, video player and 2D+depth view synthesis. You don't need ComfyUI.
+A standalone Windows 11 app that shows photos, videos, panoramas and 3D models in glasses-free 3D on a LeiaSR lenticular monitor, such as the Samsung Odyssey 3D (G90XF). It's the standalone sibling of [ComfyUI-LeiaSR-Viewer](https://github.com/slowque-stack/ComfyUI-LeiaSR-Viewer) and uses the same eye-tracked weaving, video player and 2D+depth view synthesis. You don't need ComfyUI.
 
 - **Stereo files** are shown as they are: side-by-side (full or half), crossed, top-bottom, `.mpo` camera photos, `.jps`, and `name_L` / `name_R` pairs.
 - **2D + depth files** use their depth map: a packed `image | depth` picture, or `photo.png` next to `photo_depth.png`.
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
 - **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
+- **Panoramas**, 360° and VR180 pictures and videos, in 2D or stereo: look around in them in 3D, or see them as a little planet, a tunnel or a flat map. Equirectangular, cubemap, EAC, pyramid, barrel, cylindrical and rectilinear sources all work (see [Panoramas](#panoramas)).
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
@@ -76,7 +77,8 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
-| Drag, right-drag, wheel, `Space`, `Home`, `U`, `I` | 3D models: turn, move, zoom, turntable, reset the view, up axis, inside / outside (see [3D models](#3d-models)) |
+| Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside (see [3D models](#3d-models)) |
+| `V`, `Y`, and drag, wheel, `Home`, `X`, `Z` | Panoramas: the next view, the source format, and look around, zoom, reset, navigation tools, zoom to a zone (see [Panoramas](#panoramas)) |
 | `F1` | Help |
 | `Esc` | Quit (ends a slideshow first) |
 
@@ -117,10 +119,22 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 | Mouse wheel, `+` / `-`, or **Zoom −** / **Zoom +** on the toolbar | Zoom |
 | `Space`, or **Turn** on the toolbar | Turntable: it turns round slowly by itself |
 | `Home`, or **Reset view** | Show the whole model again |
+| `X`, or **Navigation** on the toolbar | Show / hide the navigation tools beside the model (below) |
+| `Z`, or **Zoom zone** beside the model | Zoom to a zone: drag a rectangle around what should fill the window |
 | `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
 | `I`, or **Inside / Outside** | Stand inside the model and look around, or see it from outside |
 | `[` / `]` | Point clouds: smaller / bigger points |
 | `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
+
+**Navigation tools.** At the right edge of the picture, for the mouse and for touch:
+
+- **The X Y Z ball** shows how the model is turned, with the axes of its file. Drag it to turn the model. Tap X, Y, Z or one of the small dots opposite them to see the model from that side; tap again for the other side. Inside a scene, a tap looks that way.
+- **The ring** around it leans the view left or right, for a scan that isn't level. It catches at level and at every quarter turn.
+- **Move** and **Zoom**: hold and drag. Drag **Zoom** up to come closer.
+- **Zoom zone** (`Z`): drag a rectangle on the picture and that part fills the window. The model then turns around it; inside a scene, you turn and walk towards it. `Esc` or another tap leaves it.
+- **Reset** goes back to the view the model opened with.
+
+They fade away after 5 seconds without use, and come back when you move the mouse or touch the picture. With the toolbar pinned they stay.
 
 Since the wheel zooms, go through a folder of models with `N` / `P`. At a 3D strength of about 5.5 % the depth is life-size on a 27" monitor seen from 60 cm; the usual 3 % is easier on the eyes.
 
@@ -137,6 +151,53 @@ What is shown:
 Textures and other files that a model names are read only from the model's own folder and the folders in it, so keep them together. Parts that can't be shown are named in the title bar.
 
 **Save as**, **Copy**, the snapshot and **Record** work for models too, in every format: they take the view as you turned it, seen from straight in front, up to 3840 × 2160 for each eye. *Image | depth* gets the model's real depth, not an AI guess. The batch converter is for pictures and videos only. The views on screen are drawn at half the panel size and scaled up; `"model_scale": 1.0` in `settings.json` is sharper but needs a faster GPU.
+
+### Panoramas
+
+Open a panorama like any picture or video. You stand in the middle of it and look around, in 3D: stereo panoramas show each eye its own view, and 2D ones get an AI depth map that also fits where the picture's two ends meet.
+
+| | |
+|---|---|
+| Drag, or one finger; `←` / `→` (`Shift`: 45°) | Look around. In the planet and tunnel views, turn it round |
+| Mouse wheel, `+` / `-` | Zoom |
+| `V`, or the view button on the toolbar or under the ball | The next view (below) |
+| `Y`, or **Panorama** | Pick the source format, when it was not recognised or guessed wrong. The choice is kept for that file |
+| `Z`, or **Zoom zone** | Drag a rectangle around what should fill the window |
+| `Space`, or **Turn** | Pictures: look round slowly by itself |
+| `Home`, or **Reset view** | Pictures: back to the start |
+| `[` / `]` | Cylindrical and rectilinear pictures: narrower / wider, when the file doesn't say how many degrees it spans |
+
+For videos, `Space`, `Home`, `[` and `]` keep their usual jobs; **Reset** beside the picture puts the view back. The [navigation tools](#3d-models) (`X`) work here too. Their ball is marked F, B, L, R, U and D: tap one to look to the front, back, left, right, up or down.
+
+**Views:**
+
+- **Normal** (rectilinear): as a camera sees it, with straight lines kept straight, up to 120° wide.
+- **Wide** (cylindrical): up to the full 360° side by side.
+- **Little planet** (stereographic): looking down, with the ground as a small globe and the sky around it.
+- **Tunnel**: the same looking up, with the sky in the middle and the ground around it.
+- **Whole map**: the panorama laid out flat.
+
+**Source formats:**
+
+| Format | What it is | Found by itself |
+|---|---|---|
+| Equirectangular 360° | One 2:1 picture of the whole sphere; stereo as top-bottom or side-by-side | From the notes cameras and stitchers write in the file, from names with `360`, `equirectangular`, …, or from the picture itself |
+| Equirectangular 180° (VR180) | The front half, usually side-by-side | From the file's notes, or `VR180` in the name |
+| Cubemap | Six square faces in one picture (3×2, 6×1, 1×6, or a cross), or six files such as `sky_px`, `sky_nx`, … or `sky_right`, `sky_left`, … | From `cubemap` in the name, or the six files |
+| EAC | The equi-angular cubemap YouTube uses | From `EAC` in the name |
+| Pyramid | The truncated square pyramid: a sharp front, smaller sides | From `pyramid` or `TSP` in the name |
+| Barrel | Facebook's later format: a cylinder with two round caps | From `barrel` in the name |
+| Cylindrical | Sweeps and landscapes that go part of the way round | From the file's notes, `panorama` in the name of a wide picture, or a phone's long sweep |
+| Rectilinear | An ordinary flat photo, to look around in | Pick it with `Y` |
+
+The name counts only when the picture's shape fits, so a holiday photo called `pyramid.jpg` stays a photo. If an ordinary picture does open as a panorama, choose **Not a panorama** in the `Y` menu.
+
+Good to know:
+
+- The planet and tunnel views of a stereo panorama are flat, because its two eyes only match when you look towards the horizon. 2D panoramas have depth in every view.
+- **Copy**, the snapshot, **Record**, and **Save as** for pictures take the view as you see it. **Save as** for a video converts the whole panorama, not the view, and can't make 3D files from 2D cubemap, EAC, pyramid or barrel videos: record those with `R`.
+- The batch converter treats panoramas as ordinary pictures.
+- A file that doesn't say how wide its cylinder or photo is gets a guess, which `[` and `]` correct.
 
 **History** (`Ctrl+H`, or **History** on the toolbar) lists the files you opened lately, newest first, with the current one ticked. Opening, dropping or pasting a file adds it. Moving through a folder with Next / Previous or a slideshow updates that entry instead of adding every file, so the list shows where you left each folder. **Clear history** at the end of the list empties it.
 
@@ -188,7 +249,7 @@ Videos that a site's player streams in pieces (Netflix and most video sites othe
 - **Save to a file:** an `.mp4` or `.mkv` video, by default in your Videos folder.
 - **Stream to:** an address that receives the 3D video live: `rtmp://server/live/stream-key` for YouTube, Twitch, OBS or a media server, `srt://host:port`, `udp://host:port` or `tcp://host:port` to watch it in VLC or ffplay on another PC (for example `udp://192.168.1.20:5000`, opened there as `udp://@:5000`), or `rtsp://` to a server that accepts it.
 
-The title bar shows `● REC` with the time and where it goes. Recording uses the graphics card's video encoder when there is one (NVIDIA, AMD or Intel), so it keeps up with live sources. Views made from depth are drawn on the processor for recording, at a little less detail than on screen, at about 8 frames a second while a camera also gets its AI depth live (measured with an NVIDIA GPU); stereo sources record at their own frame rate. Sound is not recorded.
+The title bar shows `● REC` with the time and where it goes. Recording uses the graphics card's video encoder when there is one (NVIDIA, AMD or Intel), so it keeps up with live sources. Views made from depth are drawn on the processor for recording (panoramas on the graphics card), at a little less detail than on screen, at about 8 frames a second while a camera also gets its AI depth live (measured with an NVIDIA GPU); stereo sources record at their own frame rate. Sound is not recorded.
 
 ## Play list
 

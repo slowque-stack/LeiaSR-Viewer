@@ -118,14 +118,14 @@ class Bubble:
         self.size = (0, 0)
         self.shown_for = None
 
-    def create(self, parent_hwnd):
+    def create(self, parent_hwnd, name="LeiaSRViewerBubble"):
         self._wndproc = core.WNDPROC(self._proc)
         hinst = kernel32.GetModuleHandleW(None)
         wc = core.WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(core.WNDCLASSEXW)
         wc.lpfnWndProc = self._wndproc
         wc.hInstance = hinst
-        wc.lpszClassName = "LeiaSRViewerBubble"
+        wc.lpszClassName = name  # each bubble its own: the class holds the window procedure
         user32.RegisterClassExW(ctypes.byref(wc))
         # transparent + layered: clicks go through it to whatever is underneath
         self.hwnd = user32.CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,

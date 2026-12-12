@@ -30,6 +30,7 @@ UP_NAMES = {"y": "Y", "z": "Z", "-y": "−Y", "-z": "−Z"}
 _UP = {"y": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "z": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
        "-y": [[1, 0, 0], [0, -1, 0], [0, 0, -1]], "-z": [[1, 0, 0], [0, 0, -1], [0, 1, 0]]}
 SPIN_SPEED = 20.0  # degrees per second of the turntable (Space)
+GLIDE = 0.35  # seconds a view picked with the navigation tools takes to get there
 
 
 class Frame:
@@ -53,12 +54,15 @@ class View:
         self.up = model.up
         self.inside = model.inside
         self.point_scale = 1.0
+        self.gliding = None  # on the way to another view: [from, to, how far along in seconds]
         self.reset(aspect)
 
     def reset(self, aspect=16 / 9):
         """Back to the start: inside, the place the scene was made from, or the middle; outside, a little
         from the side and above, as big as fits a window of this shape however it is turned around."""
+        self.gliding = None
         self.yaw, self.pitch = (0.0, 0.0) if self.inside else (-30.0, 15.0)
+        self.roll = 0.0  # anticlockwise, about the line of sight
         self.settled = None  # the view that range was last found right for
         self.range = None  # inside: how far away the near and the far things in view are, in the model's units
         box = np.abs(np.array(_UP[self.up], float)) @ self.model.box / self.model.radius
@@ -83,14 +87,15 @@ class View:
 
     def key(self):
         """Changes whenever the picture does."""
-        return (id(self.model), self.up, self.inside, self.yaw, self.pitch, self.zoom, tuple(self.pivot),
-                self.range, self.point_scale)
+        return (id(self.model), self.up, self.inside, self.yaw, self.pitch, self.roll, self.zoom,
+                tuple(self.pivot), self.range, self.point_scale)
 
     def rotation(self):
-        y, p = math.radians(self.yaw), math.radians(self.pitch)
+        y, p, r = math.radians(self.yaw), math.radians(self.pitch), math.radians(self.roll)
         turn = np.array([[math.cos(y), 0, math.sin(y)], [0, 1, 0], [-math.sin(y), 0, math.cos(y)]])
         tilt = np.array([[1, 0, 0], [0, math.cos(p), -math.sin(p)], [0, math.sin(p), math.cos(p)]])
-        return tilt @ turn @ np.array(_UP[self.up], float)
+        lean = np.array([[math.cos(r), -math.sin(r), 0], [math.sin(r), math.cos(r), 0], [0, 0, 1]])
+        return lean @ tilt @ turn @ np.array(_UP[self.up], float)
 
     def dist(self):
         """From the eyes to the screen. Inside, the screen shows a wider angle than it really has."""
@@ -98,16 +103,77 @@ class View:
 
     # ---- what the mouse and the keys do ----------------------------------------------------
     def turn(self, yaw, pitch=0.0):
+        self.gliding = None
         self.yaw = (self.yaw + yaw + 180.0) % 360.0 - 180.0
         self.pitch = min(90.0, max(-90.0, self.pitch + pitch))
 
     def drag(self, dx, dy, aspect, opts):
         """Turn by a drag, in window heights (right and down). Inside, the scene stays under the mouse."""
+        dx, dy = self._unroll(dx, dy)
         if self.inside:
             angle = 2.0 * math.degrees(math.atan(window(aspect, opts)[1] / INSIDE_DIST))
             self.turn(-dx * angle, -dy * angle)
         else:
             self.turn(dx * 200.0, dy * 200.0)
+
+    def _unroll(self, dx, dy):
+        """A drag (right and down) as it would be if the view weren't rolled."""
+        c, s = math.cos(math.radians(self.roll)), math.sin(math.radians(self.roll))
+        return c * dx - s * dy, s * dx + c * dy
+
+    def turn_ball(self, dx, dy):
+        """Turn by dragging the front of the axis ball, in its radii (right and down)."""
+        dx, dy = self._unroll(dx, dy)
+        self.turn(math.degrees(dx), math.degrees(dy))
+
+    def set_roll(self, roll):
+        self.gliding = None
+        self.roll = (roll + 180.0) % 360.0 - 180.0
+
+    def _look(self, way):
+        """Turn so that this direction, with Y up, goes straight into the screen."""
+        flat = math.hypot(way[0], way[2])
+        if flat > 1e-6:
+            self.yaw = math.degrees(math.atan2(way[0], -way[2]))
+        else:  # straight up or down: square with the sides
+            self.yaw = round(self.yaw / 90.0) * 90.0
+        self.pitch = -math.degrees(math.atan2(way[1], flat))
+
+    def look_along(self, axis, sign):
+        """From outside: see the model from the side its axis (0 to 2: X, Y, Z) points to; again: from the
+        opposite side. Inside: look that way."""
+        self.gliding = None
+        way = np.array(_UP[self.up], float)[:, axis] * (sign if self.inside else -sign)
+        now = self.rotation() @ np.array([float(i == axis) for i in range(3)]) * (sign if self.inside else -sign)
+        self._look(-way if now[2] < -0.9999 else way)
+        self.roll = 0.0
+
+    def _state(self):
+        return self.yaw, self.pitch, self.roll, math.log(self.zoom), self.pivot
+
+    def glide(self, change):
+        """Do change(), but let the view get there smoothly: glide_on() moves it along."""
+        a = self._state()
+        change()
+        b = self._state()
+        turns = [x + (y - x + 180.0) % 360.0 - 180.0 for x, y in zip(a[:3], b[:3])]  # the short way round
+        self._set_state(a)
+        self.gliding = [a, (*turns, *b[3:]), 0.0]
+
+    def _set_state(self, s):
+        self.yaw, self.pitch, self.roll = ((v + 180.0) % 360.0 - 180.0 for v in s[:3])
+        self.zoom, self.pivot = math.exp(s[3]), np.array(s[4], float)
+
+    def glide_on(self, secs):
+        """True while it is on its way."""
+        if self.gliding is None:
+            return False
+        a, b, t = self.gliding
+        t = min(1.0, t + secs / GLIDE)
+        k = t * t * (3.0 - 2.0 * t)
+        self._set_state([p + (q - p) * k for p, q in zip(a, b)])
+        self.gliding = [a, b, t] if t < 1.0 else None
+        return True
 
     def spin(self, secs):
         self.turn(SPIN_SPEED * secs * (0.4 if self.inside else 1.0))
@@ -117,6 +183,7 @@ class View:
         self.reset(aspect)
 
     def zoom_by(self, factor):
+        self.gliding = None
         if self.inside:  # walk: a step is a part of the way to what is in view
             near, far = self.range or (0.1 * self.model.radius, self.model.radius)
             step = math.log(factor) / math.log(1.1) * 0.06 * near ** (2 / 3) * far ** (1 / 3)
@@ -136,6 +203,7 @@ class View:
     def move(self, dx, dy, opts):
         """Slide the model by a part of the screen plane (x right, y up). From outside, it then turns
         around what is in the middle of the screen."""
+        self.gliding = None
         if self.inside:
             self._walk(-(self.rotation().T @ np.array([dx, dy, 0.0])) * self._screen_at(opts) / INSIDE_DIST)
             return
@@ -144,6 +212,48 @@ class View:
         pivot = self.pivot - self.rotation().T @ np.array([dx, dy, 0.0]) / s
         lim = np.maximum(self.model.box, self.model.radius * 0.05)
         self.pivot = np.clip(pivot, -lim, lim)  # never lost off the side
+
+    def zoom_to(self, x0, y0, x1, y1, aspect, opts):
+        """Fill the window with a part of the picture, given in parts of the window from its top left. From
+        outside, the model then turns around what was there; inside, you turn and walk towards it."""
+        self.gliding = None
+        hw, hh = window(aspect, opts)
+        wide, tall = max(abs(x1 - x0), 0.02), max(abs(y1 - y0), 0.02)
+        x, y = (x0 + x1 - 1.0) * hw, (1.0 - y0 - y1) * hh
+        factor = max(1.0, min(1.0 / wide, 1.0 / tall))
+        f = self.frame(aspect, opts)
+        p = (self.model.sample - self.pivot) @ f.rot.T * f.scale + (0.0, 0.0, f.shift)
+        away = f.dist - p[:, 2]  # how far from the eyes
+        ok = away > f.nearest * 0.5
+        with np.errstate(all="ignore"):
+            u = np.abs(p[:, 0] * f.dist / away - x) / (wide * hw)
+            v = np.abs(p[:, 1] * f.dist / away - y) / (tall * hh)
+        for part in (0.5, 1.0):  # what is in the middle of it, or else anywhere in it
+            hit = away[ok & (u < part) & (v < part)]
+            if len(hit) >= 8:
+                break
+        there = float(np.percentile(hit, 15)) if len(hit) else f.dist - f.shift if not self.inside else \
+            f.scale * (self.range or self._measure(aspect, opts))[1]  # its front; nothing there: the far things
+        spot = np.array([x, y, -f.dist]) * there / f.dist  # seen from the eyes
+        if self.inside:
+            way = f.rot.T @ spot / f.scale
+            self._look(np.array(_UP[self.up], float) @ way)
+            self._walk(way * (1.0 - 1.0 / factor))
+            return
+        spot[2] += f.dist - f.shift
+        lim = np.maximum(self.model.box, self.model.radius * 0.05)
+        self.pivot = np.clip(self.pivot + f.rot.T @ spot / f.scale, -lim, lim)
+        want = self.zoom * f.dist / there * factor  # its size on the screen, wherever depth focus puts it
+        lo, hi = self.zoom * 0.2, ZOOM_MAX * self.fit
+
+        def size(zoom):
+            self.zoom = zoom
+            return zoom * EYE_DIST / (EYE_DIST - self.depth_shift(opts))
+
+        want = min(want, 0.9 * size(hi))  # what is far behind the model's front can't come all the way
+        for _ in range(40):
+            mid = math.sqrt(lo * hi)
+            lo, hi = (mid, hi) if size(mid) < want else (lo, mid)
 
     # ---- inside: the depth of what is in view -----------------------------------------------
     def _measure(self, aspect, opts):
@@ -161,7 +271,7 @@ class View:
         """Inside, the depth follows what comes into view, smoothly. True if the picture changed."""
         if not self.inside:
             return False
-        view = (self.yaw, self.pitch, self.up, tuple(self.pivot), window(aspect, opts))
+        view = (self.yaw, self.pitch, self.roll, self.up, tuple(self.pivot), window(aspect, opts))
         if view == self.settled:
             return False
         want, have = self._measure(aspect, opts), self.range
