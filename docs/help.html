@@ -491,6 +491,38 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 </section>
 
+<section id="plugins" data-index="plugins; upscaling; sharpening; segmentation; background, blurring or removing the; image processing">
+<h2>Plugins: upscaling, cut-outs and more</h2>
+<p>Plugins process the picture before you see it, in 2D and 3D. They work on photos, videos, panoramas, cameras and streams, but not on 3D models. 3D scenes made by Apple SHARP use the original photo.</p>
+<ol>
+<li>Press <kbd>J</kbd>, or <strong>Plugins</strong> on the toolbar with all buttons shown.</li>
+<li>Pick a plugin and tick <strong>On</strong>. The first time, the viewer asks whether you trust it.</li>
+<li>Change its settings. The picture follows a moment later.</li>
+</ol>
+<p><kbd>W</kbd> switches all plugins off and on again, so that you can compare. The title bar lists the ones in use.</p>
+<section id="pluginlist" data-index="Enhance plugin; Subject plugin; Upscale plugins; ESRGAN; ComfyUI upscale models">
+<h3>The plugins that come along</h3>
+<div class="wide"><table>
+<tr><th>Plugin</th><th>What it does</th><th>What it needs</th></tr>
+<tr><td>Enhance</td><td>Less noise, clarity, sharpness, brightness and colour. Fast enough for videos.</td><td>Nothing</td></tr>
+<tr><td>Subject</td><td>Blurs, darkens, greys or removes what is behind the subject, and sets the subject apart in depth.</td><td>Nothing. A segmentation model such as U²-Net (<code>.onnx</code>) cuts out more exactly, and is needed for stereo files.</td></tr>
+<tr><td>Upscale (ONNX)</td><td>Makes small pictures bigger, with more detail.</td><td>An ESRGAN-type <code>.onnx</code> model. Without one it only enlarges.</td></tr>
+<tr><td>Upscale (PyTorch)</td><td>The same, with the <code>.pth</code> and <code>.safetensors</code> models that ComfyUI uses.</td><td>A model, and a Python with PyTorch and spandrel, such as <code>python_embeded\python.exe</code> in ComfyUI's folder. Pick both in the window.</td></tr>
+</table></div>
+<p>No models are included. The upscalers take a second or more for each picture, so they are off for videos unless you tick <strong>For videos, cameras and streams too</strong>. A plugin that is slower than the video makes it skip pictures; the sound stays in time.</p>
+</section>
+<section id="pluginadd" data-index="installing a plugin; plugins folder; writing a plugin">
+<h3>Adding more</h3>
+<p><strong>Install…</strong> adds a plugin from a <code>.zip</code> file. Or put its folder in the plugins folder (<strong>Open folder</strong>) and press <strong>Look again</strong>.</p>
+<p class="note">A plugin is a program. Once it is on, it can do anything on this PC that you can. Turn on only plugins from people you trust.</p>
+<p>To write one yourself, read <code>README.md</code> in the <code>plugins</code> folder beside the program. It takes a small settings file and a few lines of Python.</p>
+</section>
+<section id="pluginsave" data-index="saving with plugins">
+<h3>Saving with plugins</h3>
+<p>Save as, Copy and Record include them. The <a href="#batch">batch converter</a> has a tick box for them when any is on.</p>
+</section>
+</section>
+
 <section id="links" data-index="links; opening a link; web pictures; downloads">
 <h2>Links, cameras, streams and scanners</h2>
 <p><kbd>Ctrl+U</kbd>, or <strong>Link / live</strong>, opens one window for everything that isn't a file on this PC. A link you just copied is filled in already. <kbd>Ctrl+V</kbd> in the viewer opens a copied link straight away.</p>
@@ -597,7 +629,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li>Set <strong>Strength</strong> and <strong>Focus</strong> for the 3D made from depth, and <strong>Swap eyes</strong> if needed.</li>
 <li>Press <strong>Convert</strong>. <strong>Stop</strong> ends it.</li>
 </ol>
-<p>Files that already exist are skipped, unless you tick <strong>Replace files that already exist</strong>. It uses the depth model you picked in the viewer.</p>
+<p>Files that already exist are skipped, unless you tick <strong>Replace files that already exist</strong>. It uses the depth model you picked in the viewer, and the <a href="#plugins">plugins</a> if you tick them.</p>
 </section>
 
 <section id="record" data-index="recording; streaming in 3D; Twitch; OBS; VLC">
@@ -639,6 +671,8 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>F11</kbd>, double-click</td><td><a href="#fullscreen">Full screen</a> or window</td></tr>
 <tr><td><kbd>A</kbd></td><td><a href="#fullscreen">Always on top</a></td></tr>
 <tr><td><kbd>T</kbd>, click</td><td>Show or hide the <a href="#toolbar">toolbar</a></td></tr>
+<tr><td><kbd>J</kbd></td><td>The Plugins window</td></tr>
+<tr><td><kbd>W</kbd></td><td>With or without plugins</td></tr>
 <tr><td><kbd>F1</kbd></td><td>The list of keys on the screen</td></tr>
 <tr><td><kbd>Ctrl+F1</kbd></td><td>This help</td></tr>
 <tr><td><kbd>Z</kbd></td><td><a href="#zoom">Zoom zone</a>: drag a rectangle around what should fill the window</td></tr>
@@ -729,6 +763,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE81E;</i>AI Small</td><td>The model that makes depth for 2D photos and videos. Small is fast and comes with the app. Large gives finer, more detailed depth but is several times slower, and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for non-commercial use only (CC BY-NC 4.0). Apple Depth Pro 2 follows when it is installed (as with Stereo3D Studio): sharp, detailed depth on an NVIDIA GPU, for research use only. Kept for next time.</td><td>D</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE890;</i>3D scene</td><td>For 2D photos: Apple SHARP turns the photo into a real 3D scene, and each eye sees it from where it is. Move your head to look around the objects a little; the sides the photo doesn&#x27;t show can&#x27;t be seen. Needs SHARP set up (Stereo3D Studio&#x27;s is found on its own) and an NVIDIA GPU. The first look at a photo takes a few seconds; it is kept for next time. With Apple Depth Pro 2 picked as the depth model (D), the scene takes its depth.</td><td>G,  K look-around on / off</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8B9;</i>3D, 2D</td><td>Show the picture flat in 2D, or in 3D again. In 2D both eyes see the same view; your 3D settings are kept for when you switch back.</td><td>3</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xEA86;</i>Plugins</td><td>Extra processing for pictures and videos, such as upscaling, sharpening or cutting out the subject: turn plugins on, set them up, and install more. Lit while they are used.</td><td>J,  W with / without</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE71F;</i>Zoom −</td><td>Make the picture or the 3D model smaller; inside a scene, walk back. Hold to keep going.</td><td>−, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8A3;</i>Zoom +</td><td>Make the picture or the 3D model bigger; inside a scene, walk forward. Hold to keep going. Drag a picture that is zoomed in to see another part.</td><td>+, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7A8;</i>Zoom zone</td><td>Press it, then drag a rectangle on the picture: that part fills the window. Works for pictures and videos, in 2D and 3D, for panoramas and for 3D models.</td><td>Z</td></tr>
@@ -839,6 +874,10 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <section id="t-double" data-index="picture shows twice; stretched picture">
 <h3>The picture shows twice, or has the wrong shape</h3>
 <p>Press <kbd>L</kbd> until the <a href="#layout">layout</a> is right. If people are too thin or too wide, press <kbd>H</kbd> for <a href="#half">half or full size</a>. If it still looks wrong, press <kbd>Y</kbd> and choose <strong>Not a panorama</strong>.</p>
+</section>
+<section id="t-plugins" data-index="plugin failed; plugin is left out; its process ended">
+<h3>A plugin failed or is left out</h3>
+<p>The picture is shown without it. Press <kbd>J</kbd> and pick the plugin: the reason is in red. Put it right there, such as a missing model or Python, or turn it off and on to try again. If a plugin stops the viewer from working at all, start the viewer with <code>--no-plugins</code>.</p>
 </section>
 <section id="t-controls" data-index="toolbar is gone; keys don't work">
 <h3>The controls are gone, or the keys do nothing</h3>

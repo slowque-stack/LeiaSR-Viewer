@@ -60,11 +60,31 @@ def default_opts(**kw):
 
 
 # ---- reading a source ------------------------------------------------------------------
-def load_still(path, choice="auto", half_choice=None, estimator=None, status=None, rgb=None):
+def load_still(path, choice="auto", half_choice=None, estimator=None, status=None, rgb=None, plugins=None):
     """A picture -> {"mode": "stereo"|"depth", "frames": [(a, b)], "par", "resolved"}.
     stereo: a, b are the left/right views; depth: a is the image, b a uint16 depth map.
     `estimator` is a callable returning the depth model (only called for 2D pictures).
-    rgb: the file's picture, if it was read already."""
+    rgb: the file's picture, if it was read already. plugins: the plugin_host.Chain it goes through."""
+    src = _read_still(path, choice, half_choice, rgb)
+    a, b = src["frames"][0]
+    if b is None:
+        src["original"] = a  # as the file has it, for Apple SHARP
+        if plugins:
+            a = plugins.image(a.copy())  # it may be written to
+        if status:
+            status("estimating depth…")
+        import depth
+        b = depth.image_depth(estimator(), a)
+        if plugins:
+            a, b = plugins.depth(a, b)
+    elif plugins:
+        a, b = plugins.pair(a, b, src["mode"])
+    src["frames"] = [(a, b)]
+    return src
+
+
+def _read_still(path, choice, half_choice, rgb):
+    """load_still's result before any processing; a 2D picture has None for its depth map."""
     if choice == "auto":
         if path.lower().endswith(".mpo"):
             pair = media.read_mpo(path)
@@ -87,11 +107,7 @@ def load_still(path, choice="auto", half_choice=None, estimator=None, status=Non
     if half_choice is not None:
         half = half_choice
     if lay == "2d":
-        if status:
-            status("estimating depth…")
-        import depth
-        return dict(frames=[(rgb, depth.image_depth(estimator(), rgb))], mode="depth", par=(1.0, 1.0),
-                    resolved=("2d", False))
+        return dict(frames=[(rgb, None)], mode="depth", par=(1.0, 1.0), resolved=("2d", False))
     a, b = media.split(rgb, lay)
     return dict(frames=[(a, b)], mode="depth" if lay == "depth" else "stereo",
                 par=media.par_for(lay, half), resolved=(lay, half))
@@ -378,8 +394,9 @@ def default_output(path, fmt, out_dir=None, image_ext=".jpg", video_ext=".mp4"):
 class Converter:
     """Converts files; the depth model is loaded on first use and shared."""
 
-    def __init__(self, estimator):
+    def __init__(self, estimator, plugins=None):
         self._estimator = estimator  # callable returning a depth.DepthEstimator
+        self.plugins = plugins  # a plugin_host.Manager: files go through the plugins that are on
         self.cancel = threading.Event()
 
     def estimator(self):
@@ -401,7 +418,9 @@ class Converter:
             return self.convert_video(path, out_path, fmt, opts, progress, status)
         if k != "image":
             raise RuntimeError("not a picture or video")
-        src = src or load_still(path, opts.get("layout", "auto"), opts.get("half"), self.estimator, status)
+        if not src:
+            chain = self.plugins.chain(strict=True, path=path, status=status) if self.plugins else None
+            src = load_still(path, opts.get("layout", "auto"), opts.get("half"), self.estimator, status, plugins=chain)
         if self.cancel.is_set():
             raise Cancelled()
         if status:
@@ -430,11 +449,20 @@ class Converter:
                 status("starting AI depth…")
             vd = depth.VideoDepth(self.estimator(), short=518, max_long=1036)
 
+        chain = self.plugins.chain(video=True, strict=True, path=path) if self.plugins else None
+
         def source(rgb):
+            mode = "depth" if lay in ("2d", "depth") else "stereo"
+            if chain:
+                chain.next_frame()
             if lay == "2d":
-                return dict(mode="depth", frames=[(rgb, vd.depth(rgb))], par=(1.0, 1.0))
-            a, b = media.split(rgb, lay)
-            return dict(mode="depth" if lay == "depth" else "stereo", frames=[(a, b)], par=par)
+                a = chain.image(rgb) if chain else rgb
+                b = vd.depth(a)
+                a, b = chain.depth(a, b) if chain else (a, b)
+            else:
+                a, b = media.split(rgb, lay)
+                a, b = chain.pair(a, b, mode) if chain else (a, b)
+            return dict(mode=mode, frames=[(a, b)], par=par)
 
         stem, ext = os.path.splitext(out_path)
         tmp = stem + ".partial" + ext
@@ -491,6 +519,8 @@ class Converter:
                         for p in waiting:
                             audio(p)
                         waiting = []
+                    elif img.shape[:2] != (vout.height, vout.width):  # a plugin gave a frame another size
+                        img = cv2.resize(img, (vout.width, vout.height), interpolation=cv2.INTER_AREA)
                     pts = fr.pts if fr.pts is not None else int(n / rate / vin.time_base)
                     if last_pts is not None and pts <= last_pts:
                         pts = last_pts + 1

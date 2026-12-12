@@ -7,6 +7,7 @@ A standalone Windows 11 app that shows photos, videos, panoramas and 3D models i
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
 - **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
 - **Panoramas**, 360° and VR180 pictures and videos, in 2D or stereo: look around in them in 3D, or see them as a little planet, a tunnel or a flat map. Equirectangular, cubemap, EAC, pyramid, barrel, cylindrical and rectilinear sources all work (see [Panoramas](#panoramas)).
+- **Plugins** process what you see, in 2D and 3D: upscaling, sharpening, cutting out the subject, or anything you add (see [Plugins](#plugins)).
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
 
@@ -322,7 +323,26 @@ How each conversion works:
 
 Converting a 2D or image | depth video makes new eye views for every frame on the CPU, about 2 frames a second at 1080p. Stereo videos that only change layout convert much faster. A 2D export is slower while a 2D video is also playing in the viewer, because both use the depth model.
 
-Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--no-pad`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
+Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--no-pad`, `--plugins`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
+
+## Plugins
+
+Press `J`, or **Plugins** on the toolbar (with all buttons shown), to open the Plugins window. Turn plugins on there, set them up and put them in order; the picture follows. `W` switches all of them off and on again, to compare. They work on photos, videos, panoramas, cameras and streams, but not on 3D models.
+
+Four come with the app, all turned off at first:
+
+| Plugin | What it does | Needs |
+|---|---|---|
+| **Enhance** | Less noise, clarity, sharpness, brightness and colour. Fast enough for videos. | nothing |
+| **Subject** | Blurs, darkens, greys or removes what is behind the subject, and sets the subject apart in depth. | nothing, or a segmentation model such as U²-Net (`.onnx`) for a more exact cut-out and for stereo files |
+| **Upscale (ONNX)** | Makes small pictures bigger, with more detail. | an ESRGAN-type `.onnx` model; without one it only enlarges |
+| **Upscale (PyTorch)** | The same with the `.pth` and `.safetensors` models ComfyUI uses. | a Python with PyTorch and spandrel, such as ComfyUI's `python_embeded\python.exe`, and a model |
+
+No models are included. An upscaled photo takes a second or two on an RTX 3090, so the two upscalers are off for videos unless you tick **For videos, cameras and streams too**. A plugin that is slower than the video makes it skip frames; the sound stays in time.
+
+**More plugins.** **Install…** adds one from a `.zip` file, or put its folder in `%APPDATA%\LeiaSR Viewer\plugins` and press **Look again**. A plugin is a program that can do anything on your PC that you can, so turn on only those from people you trust. The viewer asks before it runs one for the first time. [plugins/README.md](plugins/README.md) explains how to write one: a small `plugin.json` and a Python class, running either in the viewer or in a separate Python with PyTorch.
+
+**Saving.** **Save as**, **Copy** and **Record** include the plugins. The batch converter has a tick box for them, and `--convert` uses them with `--plugins`. If a plugin fails while you watch, the viewer says so and shows the picture without it; while saving, the file is not written. If a plugin keeps the viewer from starting properly, start it with `--no-plugins`.
 
 ## Build
 

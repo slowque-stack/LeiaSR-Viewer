@@ -46,8 +46,9 @@ def _short(path, src):
 
 
 class BatchWindow:
-    def __init__(self, root, inputs, settings, settings_path, estimator, app_name):
+    def __init__(self, root, inputs, settings, settings_path, estimator, app_name, plugins=None):
         self.root = root
+        self.plugins = plugins  # a plugin_host.Manager, with the plugins as they are on in the viewer
         self.settings_path = settings_path
         self.estimator = estimator
         self.q = queue.Queue()
@@ -154,16 +155,21 @@ class BatchWindow:
                         variable=self.pad169).pack(side="left")
         ttk.Checkbutton(f, text="Replace files that already exist", variable=self.overwrite).pack(
             side="left", padx=(16, 0))
+        used = [p.name for p in plugins.plugins if plugins.enabled(p)] if plugins else []
+        self.use_plugins = tk.BooleanVar(value=bool(used) and plugins.on)
+        if used:
+            ttk.Checkbutton(main, text="Use the plugins that are on in the viewer: " + ", ".join(used),
+                            variable=self.use_plugins).grid(row=7, column=1, sticky="w", **pad)
 
         # progress
         self.bar = ttk.Progressbar(main, maximum=1000)
-        self.bar.grid(row=7, column=0, columnspan=2, sticky="ew", padx=8, pady=(12, 2))
-        ttk.Label(main, textvariable=self.status).grid(row=8, column=0, columnspan=2, sticky="w", padx=8)
+        self.bar.grid(row=8, column=0, columnspan=2, sticky="ew", padx=8, pady=(12, 2))
+        ttk.Label(main, textvariable=self.status).grid(row=9, column=0, columnspan=2, sticky="w", padx=8)
         lg = ttk.Frame(main)
-        lg.grid(row=9, column=0, columnspan=2, sticky="nsew", padx=8, pady=4)
+        lg.grid(row=10, column=0, columnspan=2, sticky="nsew", padx=8, pady=4)
         lg.columnconfigure(0, weight=1)
         lg.rowconfigure(0, weight=1)
-        main.rowconfigure(9, weight=1)
+        main.rowconfigure(10, weight=1)
         self.log = tk.Text(lg, height=7, state="disabled", wrap="none", font=("Segoe UI", 9))
         ls = ttk.Scrollbar(lg, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=ls.set)
@@ -171,7 +177,7 @@ class BatchWindow:
         ls.grid(row=0, column=1, sticky="ns")
 
         f = ttk.Frame(main)
-        f.grid(row=10, column=0, columnspan=2, sticky="e", padx=8, pady=(8, 0))
+        f.grid(row=11, column=0, columnspan=2, sticky="e", padx=8, pady=(8, 0))
         self.go = ttk.Button(f, text="Convert", command=self.start)
         self.go.pack(side="left", padx=4)
         self.stop_btn = ttk.Button(f, text="Stop", command=self.stop, state="disabled")
@@ -259,7 +265,9 @@ class BatchWindow:
             format=fmt, image_ext=self.img_ext.get(), video_ext=self.vid_ext.get(), out_dir=out_dir or "",
             recursive=self.recursive.get(), overwrite=self.overwrite.get(), layout=opts["layout"], half=half,
             pad169=opts["pad169"]))
-        self.conv = convert.Converter(self.estimator)
+        if self.use_plugins.get():
+            self.plugins.s["on"] = True
+        self.conv = convert.Converter(self.estimator, self.plugins if self.use_plugins.get() else None)
         self.go.configure(state="disabled")
         self.stop_btn.configure(state="normal")
         self.bar["value"] = 0
@@ -344,10 +352,12 @@ class BatchWindow:
                 return
             self.conv.cancel.set()
             self.worker.join(10.0)  # let it delete its half-written file
+        if self.plugins:
+            self.plugins.close()
         self.root.destroy()
 
 
-def run(inputs, settings, settings_path, estimator, app_name, icon=None):
+def run(inputs, settings, settings_path, estimator, app_name, icon=None, plugins=None):
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on scaled displays
     except Exception:
@@ -364,5 +374,5 @@ def run(inputs, settings, settings_path, estimator, app_name, icon=None):
             pass
     if settings.get("on_top"):  # the viewer stays on top: this window must too, or it is hidden
         root.attributes("-topmost", True)
-    BatchWindow(root, inputs, settings, settings_path, estimator, app_name)
+    BatchWindow(root, inputs, settings, settings_path, estimator, app_name, plugins)
     root.mainloop()

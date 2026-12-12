@@ -21,4 +21,6 @@ Apple Depth Pro 2 is not bundled. When you pick it as the depth model, the app r
 
 Apple SHARP is not bundled either. When you turn on 3D scenes (`G`), the app runs `sharp_worker.py` in a Python you provide (or Stereo3D Studio's), and that loads Apple's SHARP code and model (`sharp_2572gikvuh.pt`) from where they are installed. Apple licenses the SHARP code under its own terms and the model for research use only; see the license files that come with them.
 
+Plugins run code and models that you add yourself, under their own licenses. The four that come with the app include no models; *Upscale (PyTorch)* uses PyTorch and spandrel from a Python you provide.
+
 Rendering in 3D uses the LeiaSR platform runtime that your 3D monitor's software installs. That runtime is not bundled: the app loads it from `C:\Program Files\LeiaSR\Platform\bin`, or from the folder in `LEIASR_BIN`.

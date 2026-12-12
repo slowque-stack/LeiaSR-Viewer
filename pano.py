@@ -423,12 +423,13 @@ class Depth:
 
     def __init__(self, source, depth_fn, width=4096):
         self.source, self.fn, self.width = source, depth_fn, width
-        self.maps = None
+        self.maps = self.maps_for = None
 
     def __call__(self, rgb):
         s = self.source
         if _MODES[s.kind] > 2:  # cube faces make no sense to the model: unroll them
-            if self.maps is None:
+            if self.maps is None or self.maps_for != rgb.shape:  # a plugin can make a video's picture bigger
+                self.maps_for = rgb.shape
                 u, v, _ = s.lookup(directions(self.width // 2, self.width // 4))
                 self.maps = ((u * rgb.shape[1] - 0.5).astype(np.float32), (v * rgb.shape[0] - 0.5).astype(np.float32))
             rgb = cv2.remap(rgb, *self.maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
@@ -462,8 +463,9 @@ class VideoFrames:
         return rgb, self.depth(rgb)
 
 
-def load_still(path, kind, tags, rgb, choice, estimator, status, max_size):
-    """A panorama picture as the message "show" wants it. rgb: the file's picture, if it was read already."""
+def load_still(path, kind, tags, rgb, choice, estimator, status, max_size, plugins=None):
+    """A panorama picture as the message "show" wants it. rgb: the file's picture, if it was read already.
+    plugins: the plugin_host.Chain it goes through."""
     partner = media.find_partner(path) if choice == "auto" and rgb is None else None
     if partner is not None:
         other = media.read_image if partner[0] == "pair" else media.read_depth
@@ -481,13 +483,17 @@ def load_still(path, kind, tags, rgb, choice, estimator, status, max_size):
     def fit(x):
         s = max_size / max(x.shape[:2])
         return x if s >= 1 else cv2.resize(x, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
-    a = fit(a)
     if lay == "2d":
+        a = fit(a if plugins is None else plugins.image(a))
         status("estimating depth…")
         import depth
         b = Depth(source, lambda im: depth.image_depth(estimator(), im))(a)
+        if plugins is not None:
+            a, b = (fit(x) for x in plugins.depth(a, b))
     else:
-        b = fit(b)
+        if plugins is not None:
+            a, b = plugins.pair(a, b, "depth" if lay == "depth" else "stereo")
+        a, b = fit(a), fit(b)
     return dict(frames=[(a, b)], mode="depth" if lay in ("2d", "depth") else "stereo", par=(1.0, 1.0),
                 resolved=(lay, False), pano=source)
 

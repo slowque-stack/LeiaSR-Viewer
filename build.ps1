@@ -30,6 +30,8 @@ try {
     Copy-Item README.md, LICENSE, THIRD_PARTY.md $out -Force
     Copy-Item browser "$out\" -Recurse -Force  # the browser extension and the bookmark button
     Copy-Item assets "$out\" -Recurse -Force  # the example files
+    Copy-Item plugins "$out\" -Recurse -Force  # the plugins that come along; yours are in %APPDATA%\LeiaSR Viewer\plugins
+    Get-ChildItem "$out\plugins" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
     # the help, with the pictures it shows
     New-Item -ItemType Directory -Force "$out\help\images" | Out-Null
     Copy-Item docs\help.html "$out\help\index.html" -Force

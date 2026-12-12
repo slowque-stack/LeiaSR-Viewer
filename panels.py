@@ -108,6 +108,7 @@ class Panels:
         self.playlist = None
         self.url = None
         self.record = None
+        self.plugins = None
         self.bar = None
         self.addr = None  # the link: the bottom bar's address box and the Link / live dialog's
 
@@ -200,6 +201,22 @@ class Panels:
     def refresh(self):
         if self.playlist is not None:
             self.playlist.refresh()
+
+    # ---- plugins ---------------------------------------------------------------------
+    def toggle_plugins(self):
+        if self.plugins is None:
+            import plugin_ui
+            self._tk()
+            self.plugins = plugin_ui.PluginsWindow(self)
+            self.plugins.show()
+        elif self.plugins.visible():
+            self.plugins.hide()
+        else:
+            self.plugins.show()
+
+    def plugins_refresh(self):
+        if self.plugins is not None:
+            self.plugins.refresh()
 
     # ---- open URL --------------------------------------------------------------------
     def open_url_dialog(self, prefill=""):

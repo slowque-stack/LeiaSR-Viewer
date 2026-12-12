@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "upscale-onnx",
+  "name": "Upscale (ONNX)",
+  "version": "1.0",
+  "author": "LeiaSR Viewer",
+  "description": "Makes small pictures bigger with an ESRGAN-type model in ONNX format, on any DirectX 12 graphics card. Without a model it enlarges with Lanczos, which adds no detail.",
+  "video": false,
+  "params": [
+    {"key": "model", "label": "Model", "type": "file", "filter": "*.onnx", "help": "RGB in and out, values from 0 to 1, such as Real-ESRGAN or UltraSharp."},
+    {"key": "upto", "label": "Width up to", "type": "int", "default": 3840, "min": 1280, "max": 7680, "step": 320, "help": "Pictures that are this wide already are left alone."},
+    {"key": "tile", "label": "Tile size", "type": "int", "default": 256, "min": 64, "max": 1024, "step": 64, "help": "Smaller needs less graphics memory."}
+  ]
+}

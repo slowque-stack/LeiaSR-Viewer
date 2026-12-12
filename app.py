@@ -96,6 +96,7 @@ import depthpro  # noqa: E402
 import model3d  # noqa: E402
 import model_view  # noqa: E402
 import pano  # noqa: E402
+import plugin_host  # noqa: E402
 
 
 def _add_depth_pro():
@@ -208,6 +209,7 @@ HELP_LINES = [
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
+    ("Plugins", "J their window: upscaling, segmentation and other processing,  W with / without them"),
     ("Help / quit", "F1 these keys,  Ctrl+F1 the full help with search,  Esc quit"),
 ]
 
@@ -299,6 +301,8 @@ TOOLBAR_TIPS = {
               "and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for "
               "non-commercial use only (CC BY-NC 4.0). Apple Depth Pro 2 follows when it is installed (as with "
               "Stereo3D Studio): sharp, detailed depth on an NVIDIA GPU, for research use only. Kept for next time.", "D"),
+    "plugins": ("Plugins", "Extra processing for pictures and videos, such as upscaling, sharpening or cutting out the "
+                "subject: turn plugins on, set them up, and install more. Lit while they are used.", "J,  W with / without"),
     "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
              "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
     "batch": ("Batch convert", "Convert many files or whole folders to another 3D format, in a separate "
@@ -516,6 +520,8 @@ class App(core.Viewer):
         self.zone = None  # zoom to a zone: () picked, (x0, y0, x1, y1) being drawn, in pixels
         self.mouse_at = None
         self.drag = None  # a 3D model being turned or moved: [what, last x, last y, moved far enough]
+        self.plugins = plugin_host.Manager(settings, APP_DIR, DATA_DIR,
+                                           lambda text: self.inbox.put({"cmd": "plugin_note", "text": text}))
 
     # ---- depth model (created on first use, shared by all loads) ----------------------
     def depth_estimator(self):
@@ -744,7 +750,8 @@ class App(core.Viewer):
              B("scene", "\uE890", "3D scene", lambda: key(ord("G")), lambda: self.sharp_cfg is not None,
                toggled=lambda: self.scene_on),
              B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
-               lambda: self.flat)],
+               lambda: self.flat),
+             B("plugins", "\uEA86", "Plugins", self.plugins_window, toggled=lambda: bool(self.plugins.active(False)))],
             [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), can_zoom, repeat=True),
              B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), can_zoom, repeat=True),
              B("zone", "\uE7A8", "Zoom zone", self.pick_zone, can_zoom, lambda: self.zone is not None),
@@ -942,6 +949,38 @@ class App(core.Viewer):
         self._title()
         return True
 
+    # ---- plugins (J, W) -------------------------------------------------------------------
+    def plugins_window(self):
+        self.panels.toggle_plugins()
+
+    def set_plugins(self, on):
+        """W: all plugins off, or those that are on again."""
+        self.plugins.s["on"] = on
+        names = ", ".join(p.name for p in self.plugins.plugins if self.plugins.enabled(p))
+        self.show_note(("plugins on: %s" % names if names else "no plugin is turned on: press J") if on else "without plugins")
+        self.plugins_changed()
+
+    def plugins_changed(self):
+        """Another plugin, order or setting: show the picture with it."""
+        self.save_state()
+        if self.panels:
+            self.panels.plugins_refresh()
+        if self.mode == "model" or self.card_args or not (self.path or self.live):
+            pass
+        elif self.video is None:
+            self.reload()
+        elif not self.playing and not getattr(self.video, "live", False):
+            self.seek_to(self.video.shown)  # the same frame again; while it plays, the next ones have it
+        self._title()
+
+    def _frames(self, frame_fn, layout, path=""):
+        """A video's or stream's frame_fn with the plugins in it. None: the two halves of a frame."""
+        return plugin_host.Frames(self.plugins.chain(video=True, path=path), layout, frame_fn or live.split_fn(layout))
+
+    def _still_chain(self, token, path):
+        return self.plugins.chain(path=path, status=lambda text: self._status(token, text),
+                                  stop=lambda: token != self.load_token)
+
     # ---- panoramas ------------------------------------------------------------------------
     def _pano_id(self, path=None):
         path = path or self.path
@@ -1050,7 +1089,8 @@ class App(core.Viewer):
         if kind is None:
             return None, rgb
         return pano.load_still(path, kind, tags, rgb, choice, self.depth_estimator,
-                               lambda text: self._status(token, text), self.max_tex), rgb
+                               lambda text: self._status(token, text), self.max_tex,
+                               self._still_chain(token, path)), rgb
 
     def _pano_video(self, token, key, name, frame, choice, found=(None, None)):
         """The part of the message that makes a video a panorama, or None. frame: one of its pictures (RGB)."""
@@ -1305,6 +1345,10 @@ class App(core.Viewer):
             self.history_menu(self._history_anchor())
         elif vk == ord("A"):
             self.set_on_top(not self.on_top)
+        elif vk == ord("J") and not ctrl:
+            self.plugins_window()
+        elif vk == ord("W") and not ctrl:
+            self.set_plugins(not self.plugins.on)
         elif vk == ord("D"):
             self.toggle_depth_model()
         elif vk == ord("G"):
@@ -1376,6 +1420,9 @@ class App(core.Viewer):
             pos = " [%d/%d%s]" % (self.files.index(self.path) + 1, len(self.files),
                                   " in the play list" if self.in_playlist else "")
         status = (" | " + self.status) if self.status else ""
+        used = [p.name for p in self.plugins.active(self.video is not None) if not p.out] if self.mode != "model" else []
+        if used:
+            status += " | plugins: " + ", ".join(used)
         if self.zoomable() is self.look and self.look.on():
             status += " | zoom \u00d7%.1f" % self.look.z
         if self.slideshow:
@@ -1483,6 +1530,8 @@ class App(core.Viewer):
             msg = self._build(token, path, choice, half_choice)
             msg["front"] = front
             self._post(token, msg)
+        except plugin_host.Stopped:
+            pass  # another file, or other settings, meanwhile
         except Exception as e:
             traceback.print_exc()
             if webvideo.is_page(path):
@@ -1527,7 +1576,7 @@ class App(core.Viewer):
                     found = pano.detect_video(path, rgb)
                 got = self._pano_video(token, self._pano_id(path), path, rgb, choice, found)
                 if got:
-                    return dict(base, video=path, **got)
+                    return dict(base, video=path, **dict(got, frame_fn=self._frames(got.get("frame_fn"), got["layout"], path)))
             lay, half = convert.video_layout(path, choice, half_choice, f)
             msg = dict(base, video=path, layout="sbs" if lay == "2d" else lay,
                        mode="depth" if lay in ("2d", "depth") else "stereo",
@@ -1538,6 +1587,7 @@ class App(core.Viewer):
                 est = self.depth_estimator()
                 msg["frame_fn"] = depth.VideoDepth(est)
                 msg["device"] = est.device
+            msg["frame_fn"] = self._frames(msg.get("frame_fn"), msg["layout"], path)
             return msg
         t = time.perf_counter()
         got, rgb = self._pano_still(token, path, choice)
@@ -1548,7 +1598,9 @@ class App(core.Viewer):
                 got["device"] = self.estimator.device
             return dict(base, **got)
         msg = dict(base, **convert.load_still(path, choice, half_choice, self.depth_estimator,
-                                              lambda text: self._status(token, text), rgb))
+                                              lambda text: self._status(token, text), rgb,
+                                              self._still_chain(token, path)))
+        original = msg.pop("original", None)
         if msg["resolved"][0] == "2d":
             print("[LeiaSR] AI depth (%s) for %s in %.0f ms on %s" % (self.model_name(), os.path.basename(path),
                   (time.perf_counter() - t) * 1000, self.estimator.device), flush=True)
@@ -1559,8 +1611,8 @@ class App(core.Viewer):
                     guide, guide_name = None, ""
                     est = self.estimator
                     if hasattr(est, "still_size") and depth_models.MODELS[self.model_key].get("kind") == "torch":
-                        rgb = msg["frames"][0][0]  # Depth Pro 2 picked with D: SHARP takes its shapes
-                        guide, guide_name = (lambda: est.predict(rgb, *est.still_size)), est.name
+                        # Depth Pro 2 picked with D: SHARP takes its shapes. The scene is kept: plugins stay out of it
+                        guide, guide_name = (lambda: est.predict(original, *est.still_size)), est.name
                     msg["scene"] = svc.scene(path, lambda text: self._status(token, text), guide, guide_name)
                     msg["scene_device"] = svc.device
                     msg["scene_guide"] = guide_name
@@ -1592,7 +1644,7 @@ class App(core.Viewer):
             got = self._pano_video(token, url, name, f, choice, (kind, lay))
             lay = choice
             if got:
-                fn = got.pop("frame_fn", None)
+                fn = self._frames(got.pop("frame_fn", None), got["layout"], url)
                 return dict(got, cmd="show", path=None, live=core.VideoSource(
                     info["video"], got["layout"], frame_fn=fn, audio_path=info["audio"], duration=info["duration"]))
         if choice == "auto":  # the title often says the layout ("3D SBS"), as a file name does
@@ -1613,7 +1665,7 @@ class App(core.Viewer):
             est = self.depth_estimator()
             frame_fn = depth.VideoDepth(est)
             msg["device"] = est.device
-        msg["live"] = core.VideoSource(info["video"], layout, frame_fn=frame_fn, audio_path=info["audio"],
+        msg["live"] = core.VideoSource(info["video"], layout, frame_fn=self._frames(frame_fn, layout, url), audio_path=info["audio"],
                                        duration=info["duration"])
         return msg
 
@@ -1626,7 +1678,7 @@ class App(core.Viewer):
             got = self._pano_video(token, source, name, rgb, choice,
                                    ("equirect" if pano.looks_equirect(rgb) else None, None))
             if got:
-                src.start(got.pop("frame_fn", None) or live.split_fn(got["layout"]))
+                src.start(self._frames(got.pop("frame_fn", None), got["layout"], source))
                 return dict(got, cmd="show", path=None, live=src)
             lay, half = choice, False
             if choice == "auto":
@@ -1643,10 +1695,10 @@ class App(core.Viewer):
                 self._status(token, "starting AI depth\u2026")
                 import depth
                 est = self.depth_estimator()
-                src.start(depth.VideoDepth(est))
+                src.start(self._frames(depth.VideoDepth(est), layout, source))
                 msg["device"] = est.device
             else:
-                src.start(live.split_fn(layout))
+                src.start(self._frames(None, layout, source))
             return msg
         except BaseException:
             src.close()
@@ -1863,7 +1915,7 @@ class App(core.Viewer):
                 message_box("Could not draw it to save it:\n\n%s" % e)
                 return
             opts["convergence"] = now["convergence"]
-        self.export = convert.Converter(self.depth_estimator)
+        self.export = convert.Converter(self.depth_estimator, self.plugins)
         self.export_thread = threading.Thread(target=self._export, args=(self.export, self.path, out, fmt, opts, src),
                                               daemon=True)
         self.export_thread.start()
@@ -2452,6 +2504,8 @@ class App(core.Viewer):
         elif cmd == "note":
             self.copying = False
             self.show_note(msg["text"])
+        elif cmd == "plugin_note":
+            self.show_note(msg["text"], 12)
         elif cmd == "dl_note":
             if msg["dl"] == self.dl_token:
                 self.dl_busy = None if msg.get("secs", 0) else (msg["dl"], msg["text"])  # with a time: it failed
@@ -2579,6 +2633,7 @@ class App(core.Viewer):
                 self.sharp.close()
             if hasattr(self.estimator, "close"):
                 self.estimator.close()
+            self.plugins.close()
             # Settings are saved and recordings finished. Releasing the 3D runtime has been seen
             # to hang inside the LeiaSR SDK; don't leave a process without a window behind.
             threading.Thread(target=_exit_watchdog, args=(8.0,), daemon=True).start()
@@ -2607,7 +2662,13 @@ def convert_cli(a):
     if model not in depth_models.MODELS or not depth_models.available(model):
         print("The %s depth model is not available; using Small" % model, flush=True)
         model = depth_models.DEFAULT
-    conv = convert.Converter(_shared_estimator(model))
+    plugs = None
+    if a.plugins:
+        settings = load_settings()
+        settings["plugins"] = dict(settings.get("plugins") or {}, on=True)  # W in the viewer doesn't count here
+        plugs = plugin_host.Manager(settings, APP_DIR, DATA_DIR)
+        print("Plugins: %s" % (", ".join(p.name for p in plugs.active(False)) or "none is turned on in the viewer"), flush=True)
+    conv = convert.Converter(_shared_estimator(model), plugs)
     failed = 0
     for i, f in enumerate(files, 1):
         if media.kind(f) == "video" and a.convert not in convert.VIDEO_FORMATS:
@@ -2625,6 +2686,8 @@ def convert_cli(a):
         except Exception as e:
             failed += 1
             print("[%d/%d] FAILED %s: %s" % (i, len(files), f, e), flush=True)
+    if plugs:
+        plugs.close()
     return 1 if failed else 0
 
 
@@ -2662,6 +2725,7 @@ def main():
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--windowed", action="store_true")
     ap.add_argument("--slideshow", action="store_true", help="start a slideshow of the file's folder")
+    ap.add_argument("--no-plugins", action="store_true", help="start with plugins off (W turns them on), if one gives trouble")
     ap.add_argument("--batch", action="store_true", help="open the batch converter window")
     ap.add_argument("--register", action="store_true",
                     help="let browsers open leiasr:// links with this viewer (done at every start of the app)")
@@ -2682,6 +2746,7 @@ def main():
     cv.add_argument("--quality", type=int, default=95, help="JPEG/WebP quality")
     cv.add_argument("--no-pad", action="store_true",
                     help="keep the picture's own shape (default: pad each view to 16:9 with black bars)")
+    cv.add_argument("--plugins", action="store_true", help="use the plugins that are turned on in the viewer")
     cv.add_argument("--recursive", action="store_true", help="include subfolders")
     cv.add_argument("--overwrite", action="store_true", help="replace existing output files")
     a = ap.parse_args()
@@ -2715,7 +2780,8 @@ def main():
         sys.exit(convert_cli(a))
     if a.batch:
         import batch_ui
-        batch_ui.run(a.file, settings, SETTINGS, _shared_estimator(settings.get("depth_model", depth_models.DEFAULT)), APP_NAME, resource("app.ico"))
+        batch_ui.run(a.file, settings, SETTINGS, _shared_estimator(settings.get("depth_model", depth_models.DEFAULT)), APP_NAME, resource("app.ico"),
+                     plugin_host.Manager(settings, APP_DIR, DATA_DIR))
         return
     path = None
     if a.file:
@@ -2724,6 +2790,8 @@ def main():
     fullscreen = a.fullscreen or (not a.windowed and settings.get("fullscreen", False))
     try:
         app = App(a.monitor, fullscreen, settings)
+        if a.no_plugins:
+            app.plugins.s["on"] = False
         if web:  # opened (or added to the play list) as if it came from a running viewer
             app.first_web, path = web, None
         app.run(path, a.slideshow)

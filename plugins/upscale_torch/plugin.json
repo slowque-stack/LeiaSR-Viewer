@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "upscale-torch",
+  "name": "Upscale (PyTorch)",
+  "version": "1.0",
+  "author": "LeiaSR Viewer",
+  "description": "Makes small pictures bigger with the upscale models that ComfyUI and others use (.pth and .safetensors: ESRGAN, RealPLKSR, DAT, SwinIR and more). It runs in another program's Python, such as ComfyUI's.",
+  "runtime": "process",
+  "needs": "torch and spandrel; ComfyUI's python_embeded\\python.exe has both",
+  "video": false,
+  "timeout": 300,
+  "params": [
+    {"key": "model", "label": "Model", "type": "file", "filter": "*.pth *.safetensors *.pt", "help": "For example one in ComfyUI\\models\\upscale_models."},
+    {"key": "upto", "label": "Width up to", "type": "int", "default": 3840, "min": 1280, "max": 7680, "step": 320, "help": "Pictures that are this wide already are left alone."},
+    {"key": "tile", "label": "Tile size", "type": "int", "default": 512, "min": 128, "max": 1024, "step": 64, "help": "Smaller needs less graphics memory."}
+  ]
+}
