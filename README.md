@@ -132,7 +132,7 @@ What is shown:
 - **OBJ**: with its `.mtl` file and textures, or vertex colours.
 - **STL**: text and binary, with Z up.
 - **PLY**: meshes and point clouds, with their colours or texture.
-- **Gaussian splats** in PLY files, as 3D Gaussian Splatting and most tools since write them, and in the smaller SPLAT, KSPLAT and SPZ (versions 1 to 4) files: real splats, with the colours that change with the direction you look from. They are sorted again as you turn, so near ones always cover far ones. A scene of 10 million splats takes about 7 s to open and 2.5 GB of memory while it does. A capture of a thing opens with that thing filling the screen and its surroundings behind it. SuperSplat's compressed PLY can't be read yet; save it as a plain PLY or SPZ.
+- **Gaussian splats** in PLY files, as 3D Gaussian Splatting and most tools since write them, and in the smaller SPLAT, KSPLAT, SPZ (versions 1 to 4) and compressed PLY (SuperSplat) files: real splats, with the colours that change with the direction you look from. They are sorted again as you turn, so near ones always cover far ones. A scene of 10 million splats takes about 7 s to open and 2.5 GB of memory while it does. A capture of a thing opens with that thing filling the screen and its surroundings behind it.
 
 Textures and other files that a model names are read only from the model's own folder and the folders in it, so keep them together. Parts that can't be shown are named in the title bar.
 

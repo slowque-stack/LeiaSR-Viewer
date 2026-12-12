@@ -1070,10 +1070,11 @@ def load_ply(path, status):
     got = _ply_body(data, fmt, elements, at)
     vert = got.get("vertex", {})
     types = {n: t for name, _, props in elements if name == "vertex" for n, t, _ in props}
-    pos = _pick(vert, ("x", "y", "z"))
     if "packed_position" in vert:
-        raise ModelError("it holds compressed splats, which this viewer can't read yet. Save it as a plain PLY, "
-                         "for example from SuperSplat")
+        import splat_files
+        status("building the splats…")
+        return splat_files.compressed_ply(path, got)
+    pos = _pick(vert, ("x", "y", "z"))
     if pos is None:
         raise ModelError("there are no points in it, so it can't be shown")
     pos = pos.astype(float)

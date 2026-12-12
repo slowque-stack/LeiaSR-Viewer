@@ -1,11 +1,14 @@
 """
-Reading Gaussian splats from SPLAT, KSPLAT and SPZ files, with NumPy. (Splat PLYs are in model3d.py.)
+Reading Gaussian splats from SPLAT, KSPLAT and SPZ files and compressed PLYs, with NumPy. (Plain splat
+PLYs are in model3d.py.)
 
 - SPLAT (antimatter15's web viewer): 32 bytes a splat and nothing else.
 - KSPLAT (mkkellogg's GaussianSplats3D): sections of splats, whose positions may be stored from the
   centre of the block of space they are in.
 - SPZ (Niantic): each kind of value kept together, as small numbers. Versions 1 to 3 are one gzip
   stream, version 4 has a Zstandard stream for each kind of value.
+- Compressed PLY (PlayCanvas's SuperSplat): four 32-bit numbers a splat, counted between the lowest and
+  highest values in its block of 256 splats. model3d.py reads the PLY itself.
 
 Every count comes from the file, so each is checked against the file's size before it is used.
 """
@@ -134,6 +137,72 @@ def load_ksplat(path, status):
         return out[ok]
     return splat_model(path, np.concatenate([p[0] for p in parts]), join("size"), join("rot"),
                        rgba[:, 3] / np.float32(255.0), sh)
+
+
+# ---- compressed PLY ----------------------------------------------------------------------------
+def compressed_ply(path, got):
+    """got: the PLY's elements, as model3d._ply_body gives them."""
+    vert, block, rest = got["vertex"], got.get("chunk", {}), got.get("sh", {})
+    packed = [vert.get("packed_" + k) for k in ("position", "rotation", "scale", "color")]
+    if any(not isinstance(p, np.ndarray) or p.ndim != 1 for p in packed):
+        raise _damaged("parts of its splats are missing")
+    where, rot, scale, color = (p.astype(np.uint32) for p in packed)
+    n = len(where)
+    blocks = (n + 255) // 256
+
+    def limits(*names):
+        cols = [block.get(k) for k in names]
+        if any(not isinstance(c, np.ndarray) or c.ndim != 1 or len(c) < blocks for c in cols):
+            raise _damaged("the sizes of its blocks are missing")
+        return np.stack([c[:blocks].astype(np.float32) for c in cols], 1)
+
+    def spread(v, low, high):
+        """v: 0 to 1, between the limits of each splat's block."""
+        for at in range(0, n, 1 << 20):  # a whole number of blocks
+            part = v[at:at + (1 << 20)]
+            b = np.arange(at, at + len(part)) >> 8
+            part *= high[b] - low[b]
+            part += low[b]
+        return v
+
+    def three(v):
+        return np.stack([(v >> 21) / np.float32(2047), (v >> 11 & 1023) / np.float32(1023),
+                         (v & 2047) / np.float32(2047)], 1).astype(np.float32)
+    with np.errstate(all="ignore"):  # a damaged file's splats are left out by splat_model
+        pos = spread(three(where), limits("min_x", "min_y", "min_z"), limits("max_x", "max_y", "max_z"))
+        size = np.exp(spread(three(scale), limits("min_scale_x", "min_scale_y", "min_scale_z"),
+                             limits("max_scale_x", "max_scale_y", "max_scale_z")))
+        rgb = np.stack([(color >> s & 255) / np.float32(255) for s in (24, 16, 8)], 1).astype(np.float32)
+        if "min_r" in block:  # older files have the colours as they are
+            rgb = spread(rgb, limits("min_r", "min_g", "min_b"), limits("max_r", "max_g", "max_b"))
+    quat = np.empty((n, 4), np.float32)  # w x y z without the biggest; the top two bits say which one that is
+    for k in range(4):
+        rows = np.flatnonzero(rot >> 30 == k)
+        v = np.stack([rot[rows] >> s & 1023 for s in (20, 10, 0)], 1)
+        v = (v / np.float32(1023) - np.float32(0.5)) * np.float32(2 ** 0.5)
+        quat[rows[:, None], [i for i in range(4) if i != k]] = v
+        quat[rows, k] = np.sqrt(np.maximum(0.0, 1.0 - (v ** 2).sum(1)))
+
+    count = 0  # of the colours that change with the direction, all of red's first, then green's, then blue's
+    while "f_rest_%d" % count in rest:
+        count += 1
+    each = {9: 3, 24: 8, 45: 15, 72: 24}.get(count, 0)
+    more = [rest["f_rest_%d" % i] for i in range(3 * each)]
+    if any(not isinstance(c, np.ndarray) or c.shape != (n,) or c.dtype.kind == "f" and c.dtype.itemsize < 8
+           for c in more):
+        raise _damaged("its colours have an unknown form")
+    terms = 1 + min(each, 15)
+    values = (np.arange(256, dtype=np.float32) + 0.5) / 32 - 4
+    values[0], values[255] = -4, 4
+
+    def sh(ok):
+        out = np.empty((int(ok.sum()), 3 * terms), np.float16 if terms > 1 else np.float32)
+        out[:, :3] = (rgb[ok] - 0.5) / SH0
+        for c in range(3):
+            for t in range(1, terms):
+                out[:, 3 * t + c] = values[more[c * each + t - 1][ok].astype(np.uint8)]
+        return out
+    return splat_model(path, pos, size, quat, (color & 255) / np.float32(255), sh)
 
 
 # ---- SPZ ---------------------------------------------------------------------------------------
