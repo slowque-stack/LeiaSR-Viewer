@@ -1122,6 +1122,7 @@ def load_ply(path, status):
     ok = ((idx >= 0) & (idx < len(pos))).reshape(-1, 3).all(1)
     if not ok.all():
         idx, owner = idx.reshape(-1, 3)[ok].reshape(-1), owner[ok]
+    inside, up = _panorama_mesh(pos, idx.reshape(-1, 3))
     notes, mat = [], DEFAULT
     uv = _pick(vert, ("s", "t"), ("u", "v"), ("texture_u", "texture_v"))
     if texture:
@@ -1155,7 +1156,38 @@ def load_ply(path, status):
             col = None  # the texture holds the colours
     else:
         uv = None
-    return Model(path, [Part(pos, idx, nrm, uv, col, mat, creased=creased)], "y", notes)
+    if inside and (col is not None or mat.tex):  # a photo: the light is in its colours already
+        if mat is DEFAULT:
+            mat = Material("photo", (1, 1, 1, 1))
+        mat.unlit = True
+    return Model(path, [Part(pos, idx, nrm, uv, col, mat, creased=creased)], up, notes, inside=inside)
+
+
+def _panorama_mesh(pos, tri):
+    """A panorama turned into a mesh by its depth has its camera at 0, with the scene all around. Every
+    triangle faces the camera and, being a pixel, is bigger the further away it is; those of a thing or
+    of a modelled room aren't. (Was it made from 0?, the axis that points up)."""
+    t = pos[tri[::max(1, len(tri) // 200000)]].astype(float)
+    mid = t.mean(1)
+    far = np.linalg.norm(mid, axis=1)
+    faces = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    edge = np.linalg.norm(t - np.roll(t, 1, 1), axis=2).min(1)
+    ok = (edge > 0) & (far > 0) & np.isfinite(far) & np.isfinite(edge)
+    if ok.sum() < 5000:
+        return False, "y"
+    mid, far, faces, edge = mid[ok], far[ok], faces[ok], edge[ok]
+    sides = np.bincount(((mid > 0) * [1, 2, 4]).sum(1), minlength=8) / len(mid)
+    a, b = np.log(far), np.log(edge)
+    if ((faces * mid).sum(1) < 0).mean() < 0.95 or sides.min() < 0.01 or a.std() < 0.1 or b.std() <= 0 or \
+            np.corrcoef(a, b)[0, 1] < 0.6:
+        return False, "y"
+    # its points come row by row from the top of the panorama: the first are up
+    p = pos[::max(1, len(pos) // 200000)].astype(float)
+    p = p[np.isfinite(p).all(1)]
+    p /= np.maximum(np.linalg.norm(p, axis=1), 1e-12)[:, None]
+    rows = np.nan_to_num([np.corrcoef(np.arange(len(p)), p[:, k])[0, 1] for k in (1, 2)])
+    k = int(np.abs(rows).argmax())
+    return True, ("-" if rows[k] > 0 else "") + "yz"[k] if abs(rows[k]) > 0.8 else "y"
 
 
 def _splat_model(path, pos, vert):

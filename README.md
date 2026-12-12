@@ -144,7 +144,7 @@ They fade away after 5 seconds without use, and come back when you move the mous
 
 Since the wheel zooms, go through a folder of models with `N` / `P`. At a 3D strength of about 5.5 % the depth is life-size on a 27" monitor seen from 60 cm; the usual 3 % is easier on the eyes.
 
-**Inside a scene.** Splat scenes made from a photo or a panorama open with you standing where the camera was, because from outside they are only a shell. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up and down. `Space` looks around slowly, and `Home` brings you back to the start. The depth follows what is in front of you: 3D strength is spread between the near and the far things in view. `I` switches between inside and outside for any model, such as a room or a car's interior. Walk far from where the camera stood and you see holes and smears, since the scene has nothing there.
+**Inside a scene.** Splat scenes made from a photo or a panorama, and PLY meshes made from a panorama, open upright with you standing where the camera was, because from outside they are only a shell. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up and down. `Space` looks around slowly, and `Home` brings you back to the start. The depth follows what is in front of you: 3D strength is spread between the near and the far things in view. `I` switches between inside and outside for any model, such as a room or a car's interior. Walk far from where the camera stood and you see holes and smears, since the scene has nothing there.
 
 What is shown:
 
