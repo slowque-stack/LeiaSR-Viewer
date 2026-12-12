@@ -1,0 +1,28 @@
+newmtl light
+Kd 0.780 0.740 0.680
+Ks 0.3 0.3 0.3
+Ns 80
+newmtl dark
+Kd 0.350 0.330 0.310
+Ks 0.3 0.3 0.3
+Ns 80
+newmtl red
+Kd 0.860 0.250 0.200
+Ks 0.3 0.3 0.3
+Ns 80
+newmtl blue
+Kd 0.200 0.450 0.850
+Ks 0.3 0.3 0.3
+Ns 80
+newmtl yellow
+Kd 0.950 0.750 0.200
+Ks 0.3 0.3 0.3
+Ns 80
+newmtl green
+Kd 0.300 0.750 0.450
+Ks 0.3 0.3 0.3
+Ns 80
+newmtl grey
+Kd 0.800 0.800 0.840
+Ks 0.3 0.3 0.3
+Ns 80

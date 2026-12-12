@@ -41,6 +41,8 @@ A standalone Windows 11 app that shows photos, videos, panoramas and 3D models i
 
 Unzip the [downloaded](#download) `LeiaSR-Viewer-portable.zip` anywhere and run **LeiaSR Viewer.exe**. To open a file, drop it (or a folder) on the window, press **O**, paste it with **Ctrl+V**, open a link, a camera, a live stream or a scanner with **Ctrl+U**, pick it from the **History** (`Ctrl+H`) or the **Play list** (`Ctrl+L`), or start the app with the file (`"LeiaSR Viewer.exe" photo.jpg`, or *Open with* in Explorer). `"LeiaSR Viewer.exe" --slideshow D:\3D` starts a slideshow of a folder, and `"LeiaSR Viewer.exe" "camera:My Webcam"` or `"LeiaSR Viewer.exe" rtsp://…` starts with a camera or a stream.
 
+**Example files.** The [assets](assets) folder holds one example of each main kind of file: 2D, stereo and depth photos, videos, panoramas, 3D models, a point cloud and Gaussian splats.
+
 **Without a keyboard** (Windows tablets, touch screens), use the toolbar. Tap the picture to show it, or tap again to hide it. Moving the mouse to the top edge also shows it. At first it shows only the buttons used most while watching: **Link / live**, Previous and Next, the video buttons (play, ±10 s, sound), the **AI** depth model, **2D / 3D**, **Copy**, **Paste**, **Save as**, and **All buttons**, which brings every command below as a button with an icon and a label (**Fewer** goes back; your choice is kept). Under the picture, a bar comes and goes with the toolbar. It shows the address of what is on screen, the link or the file's path. Copy it, type or paste another link or path there (right-click for Cut, Copy, Paste), and press **Open link** or Enter. With the box empty, **Open link** lets you pick a file instead. It is the same box as the one in **Link / live**: change one and the other follows. For videos, a timeline above it shows where you are; drag or click it to jump. Beside it, the viewer's own volume: drag the slider or turn the mouse wheel over it, and click the speaker to mute. It sets only the viewer's sound, not Windows' volume, and is kept for next time. After it, the camera button (or `F12`) copies a snapshot of the frame on screen to the clipboard as a picture, at its own size and shape: the picture of a 2D file, the left view of a stereo one. The last button switches full screen on and off. For pictures these two sit beside **Open link**. Esc, or a click on the picture, gives the keys back to the viewer. Moving the mouse to the bottom edge also brings the toolbar and the bar. The line under the buttons shows the file, layout and current settings, which is handy in fullscreen where the title bar is hidden. Hold `3D ±`, `Focus ±`, `Conv` or `±10 s` to keep stepping. The toolbar hides itself after 5 seconds unless you tap **Pin**. Double-tapping the picture still switches fullscreen. Buttons that don't apply are dimmed, for example the video buttons while a picture is shown, or 3D strength and focus for stereo files.
 
 To find out what a button does, rest the mouse on it, or touch and hold it with a finger. A bubble explains the button and names its keyboard key. On a dimmed button, the bubble also says why it is dimmed. Touching and holding a button only shows its bubble and does not run the button, except for the stepping buttons, which keep stepping while the bubble is shown.
@@ -136,6 +138,10 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 
 They fade away after 5 seconds without use, and come back when you move the mouse or touch the picture. With the toolbar pinned they stay.
 
+![A 3D model of four balls and a block on a checkered board. At the right edge are the navigation tools: the ball with the X, Y and Z axes inside its ring, and the buttons Move, Zoom, Zoom zone and Reset](docs/images/navigation_ball.png)
+
+*A 3D model with the navigation tools beside it. The model's edges look doubled because the capture holds both eyes' views; the tools are flat and stay sharp.*
+
 Since the wheel zooms, go through a folder of models with `N` / `P`. At a 3D strength of about 5.5 % the depth is life-size on a 27" monitor seen from 60 cm; the usual 3 % is easier on the eyes.
 
 **Inside a scene.** Splat scenes made from a photo or a panorama open with you standing where the camera was, because from outside they are only a shell. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up and down. `Space` looks around slowly, and `Home` brings you back to the start. The depth follows what is in front of you: 3D strength is spread between the near and the far things in view. `I` switches between inside and outside for any model, such as a room or a car's interior. Walk far from where the camera stood and you see holes and smears, since the scene has nothing there.
@@ -176,6 +182,10 @@ For videos, `Space`, `Home`, `[` and `]` keep their usual jobs; **Reset** beside
 - **Little planet** (stereographic): looking down, with the ground as a small globe and the sky around it.
 - **Tunnel**: the same looking up, with the sky in the middle and the ground around it.
 - **Whole map**: the panorama laid out flat.
+
+![A 360° panorama of a village square as a little planet: the paved square and lawns form a small globe, with trees and coloured houses standing out from it all round and the sky behind. The ball at the right is marked F, B, L, R and D, and the button under it says Planet](docs/images/little_planet.png)
+
+*A 2D panorama as a little planet, with the navigation tools. It is shown flat here (`3`), so the capture isn't doubled; on the monitor it has depth.*
 
 **Source formats:**
 

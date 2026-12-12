@@ -29,6 +29,7 @@ try {
     Copy-Item $model "$out\models\" -Force
     Copy-Item README.md, LICENSE, THIRD_PARTY.md $out -Force
     Copy-Item browser "$out\" -Recurse -Force  # the browser extension and the bookmark button
+    Copy-Item assets "$out\" -Recurse -Force  # the example files
     Compress-Archive -Path $out -DestinationPath "dist\LeiaSR-Viewer-portable.zip" -Force
 }
 finally {
