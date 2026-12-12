@@ -79,6 +79,26 @@ _g.DeleteObject.argtypes = [wt.HANDLE]
 _g.DeleteDC.argtypes = [wt.HDC]
 
 
+def put_layered(hwnd, image, w, h, x, y, alpha):
+    """Show a picture (premultiplied BGRA) as a see-through window at x, y."""
+    bi = tb.BITMAPINFOHEADER()
+    bi.biSize = ctypes.sizeof(tb.BITMAPINFOHEADER)
+    bi.biWidth, bi.biHeight, bi.biPlanes, bi.biBitCount = w, -h, 1, 32
+    bits = ctypes.c_void_p()
+    screen = _u.GetDC(None)
+    dc = _g.CreateCompatibleDC(screen)
+    bmp = _g.CreateDIBSection(dc, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
+    if bmp:
+        old = _g.SelectObject(dc, bmp)
+        ctypes.memmove(bits, image, w * h * 4)
+        _u.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)), dc,
+                               ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(BLENDFUNCTION(0, 0, alpha, 1)), 2)
+        _g.SelectObject(dc, old)
+        _g.DeleteObject(bmp)
+    _g.DeleteDC(dc)
+    _u.ReleaseDC(None, screen)
+
+
 class _Tip:
     """What toolbar.Bubble wants to know of a button."""
     why_off = None
@@ -147,7 +167,7 @@ class Navigator:
     def tick(self, now):
         """Called every frame."""
         secs, self.last_tick = min(now - self.last_tick, 0.1), now
-        if not self.on or self.view() is None or user32.IsIconic(self.app.hwnd):
+        if not self.on or self.app.bare or self.view() is None or user32.IsIconic(self.app.hwnd):
             self._hide()
             return
         if self.hover is not None and self.held is None and not self._cursor_inside():
@@ -207,25 +227,7 @@ class Navigator:
         elif place == self.place:
             return
         self.sig, self.place = sig, place
-        self._put(w, h, *place)
-
-    def _put(self, w, h, x, y, alpha):
-        bi = tb.BITMAPINFOHEADER()
-        bi.biSize = ctypes.sizeof(tb.BITMAPINFOHEADER)
-        bi.biWidth, bi.biHeight, bi.biPlanes, bi.biBitCount = w, -h, 1, 32
-        bits = ctypes.c_void_p()
-        screen = _u.GetDC(None)
-        dc = _g.CreateCompatibleDC(screen)
-        bmp = _g.CreateDIBSection(dc, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
-        if bmp:
-            old = _g.SelectObject(dc, bmp)
-            ctypes.memmove(bits, self.image, w * h * 4)
-            _u.UpdateLayeredWindow(self.hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)), dc,
-                                   ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(BLENDFUNCTION(0, 0, alpha, 1)), 2)
-            _g.SelectObject(dc, old)
-            _g.DeleteObject(bmp)
-        _g.DeleteDC(dc)
-        _u.ReleaseDC(None, screen)
+        put_layered(self.hwnd, self.image, w, h, *place)
 
     # ---- drawing ---------------------------------------------------------------------------
     def _font(self, names, size):

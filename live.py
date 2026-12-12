@@ -125,6 +125,7 @@ class LiveSource:
         self.first = None     # first frame, for layout detection
         self.out = None       # newest view pair, waiting to be shown
         self.count = 0
+        self.fresh = time.perf_counter()  # when there was last a new view pair
         self.failed = False
         self.cond = threading.Condition()
         self.alive = True
@@ -212,8 +213,15 @@ class LiveSource:
                 continue
             self.out = pair
             self.count += 1
+            self.fresh = time.perf_counter()
 
     # -- the viewer's side --
+    def waiting(self, playing, now):
+        """What keeps the next picture from coming, or ""."""
+        if self.failed or not playing or now - self.fresh < 2.0:
+            return ""
+        return self.error or ("waiting for the stream\u2026" if self.count else "making the 3D picture\u2026")
+
     def poll(self):
         paused = self.last_clock is not None and self.clock == self.last_clock
         self.last_clock = self.clock

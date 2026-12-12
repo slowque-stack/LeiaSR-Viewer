@@ -608,14 +608,18 @@ class VideoSource:
             except Exception as e:  # play silent rather than not at all
                 print("[LeiaSR] audio disabled: %s" % e, flush=True)
         self.audio_hold = 0.0  # no hard resync before this time
+        self.cost = 0.0       # seconds frame_fn takes (smoothed): AI depth can be slower than the video
+        self.doing = "read"   # what the thread is at: "read", or "make" (frame_fn)
+        self.fresh = time.perf_counter()  # when there was last a new picture
         self.alive = True
         self.thread = threading.Thread(target=self._decode, daemon=True)
         self.thread.start()
 
     def _decode(self):
         gen, lap, last, got = 0, 0.0, 0.0, False
-        cost = 0.0  # how long frame_fn takes (smoothed): AI depth can be slower than the video
+        cost = 0.0
         while self.alive:
+            self.doing = "read"
             if self.seek_req is not None:
                 t, gen = self.seek_req
                 self.seek_req = None
@@ -639,6 +643,7 @@ class VideoSource:
             if not ok:
                 continue
             t0 = time.perf_counter()
+            self.doing = "make"
             try:
                 pair = self.frame_fn(f)
             except Exception as e:  # keep playing; a bad frame should not end the video
@@ -646,7 +651,7 @@ class VideoSource:
                 continue
             took = min(time.perf_counter() - t0, 1.0)
             if not first:  # the first frame after a start or seek includes warming up (Depth Pro 2: ~20 s)
-                cost = took if cost == 0.0 else cost + 0.3 * (took - cost)
+                cost = self.cost = took if cost == 0.0 else cost + 0.3 * (took - cost)
             item = (gen, lap + last, last, pair)
             while self.alive and self.seek_req is None:
                 try:
@@ -679,9 +684,26 @@ class VideoSource:
             elif t > self.clock:
                 return out
             out, self.shown, self.lap, self.pending = pair, file_t, t - file_t, None
+            self.fresh = time.perf_counter()
+
+    def late(self, now):
+        """No new picture for longer than they usually take."""
+        return now - self.fresh > max(1.0, 3.0 / self.fps, 3.0 * self.cost)
+
+    def waiting(self, playing, now):
+        """What keeps the next picture from coming, or ""."""
+        if not self.thread.is_alive():
+            return ""
+        if not self.force and (not playing or not self.late(now)):
+            return ""
+        return "making the 3D picture\u2026" if self.doing == "make" else "buffering\u2026"
 
     def sync_audio(self, playing, now):
         """Keep the audio on the video's position and slave the video clock to the sound card."""
+        if not playing:
+            self.fresh = now
+        elif not self.force and self.late(now) and self.doing == "read" and self.pending is None and self.q.empty():
+            self.force = True  # the stream stalled: wait with the sound too, and go on where the picture stopped
         a = self.audio
         if a is None:
             return

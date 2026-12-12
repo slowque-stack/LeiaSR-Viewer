@@ -82,6 +82,7 @@ import media  # noqa: E402
 import convert  # noqa: E402
 import toolbar  # noqa: E402
 import nav  # noqa: E402
+import waiting  # noqa: E402
 import clipboard  # noqa: E402
 import download  # noqa: E402
 import panels  # noqa: E402
@@ -204,7 +205,7 @@ HELP_LINES = [
     ("Save / record", "E save in another 3D format,  B batch convert,  R record"),
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
-    ("Toolbar", "Tap or click the picture, or T"),
+    ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
     ("Help / quit", "F1 / Esc"),
 ]
 
@@ -494,6 +495,9 @@ class App(core.Viewer):
         self.model_scale = min(1.0, max(0.1, float(settings.get("model_scale", 0.5))))
         self.choosing = False  # the Open dialog is on screen
         self.spin = False  # 3D models turn round slowly (Space)
+        self.bare = False  # the controls were hidden with the bottom bar's button: they stay away until asked for
+        self.glass = None  # the hourglass, created with the window
+        self.dl_busy = None  # (token, text) of a link being downloaded
         self.nav = None  # the navigation tools beside a 3D model, created with the window
         kinds = settings.get("panoramas")
         self.pano_kinds = dict(kinds) if isinstance(kinds, dict) else {}  # file or link -> what Y picked for it
@@ -615,6 +619,8 @@ class App(core.Viewer):
         self.toolbar.create()
         self.nav = nav.Navigator(self, bool(self.settings.get("navigator", True)))
         self.nav.create()
+        self.glass = waiting.Hourglass(self)
+        self.glass.create()
         self.panels = panels.Panels(self, APP_NAME, resource("app.ico"))
         self.toolbar.pinned = self.settings.get("toolbar_pinned", False)
         self.toolbar.set_mini(self.settings.get("toolbar_mini", True))
@@ -774,8 +780,16 @@ class App(core.Viewer):
         v = self.turnable()
         v.glide(lambda: v.reset(self._aspect()))
 
+    def hide_controls(self):
+        """The bottom bar's Hide button: nothing but the picture, until a click on it or T."""
+        self.bare = True
+        self.toolbar.hide()
+        self.bar_next = 0.0
+        self.glass.say("Controls hidden. Click the picture or press T to bring them back.")
+
     def toggle_nav(self):
-        self.nav.set_on(not self.nav.on)
+        self.nav.set_on(not self.nav.on or self.bare)
+        self.bare = False
         self.settings["navigator"] = self.nav.on
         self._title()
 
@@ -1121,6 +1135,9 @@ class App(core.Viewer):
                 self.nav.poke()
             if msg == WM_MOUSEMOVE:
                 self.mouse_at = lp
+        if msg == toolbar.WM_SETCURSOR and self.glass is not None and self.glass.instead and (lp & 0xFFFF) == 1:
+            user32.SetCursor(None)  # the hourglass is there instead
+            return 1
         if msg == toolbar.WM_SETCURSOR and self.zone is not None and self.turnable() is not None and (lp & 0xFFFF) == 1:  # HTCLIENT
             user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(32515)))  # IDC_CROSS
             return 1
@@ -1951,6 +1968,7 @@ class App(core.Viewer):
         token = self.dl_token
         name = os.path.basename(url.split("?")[0].rstrip("/")) or url
         self.show_note("downloading %s\u2026" % name, 0)
+        self.dl_busy = (token, self.note)
 
         def note(text, secs=0):
             self.inbox.put({"cmd": "dl_note", "dl": token, "text": text, "secs": secs})
@@ -2040,6 +2058,8 @@ class App(core.Viewer):
         self.note = text
         self.note_clear = time.perf_counter() + secs if secs else 0.0
         self._title()
+        if self.bare and text and self.glass:
+            self.glass.say(text, secs or 6.0)
         if self.toolbar:
             self.toolbar.show()
 
@@ -2210,6 +2230,21 @@ class App(core.Viewer):
             self.playing = True
         self._title()
 
+    def _waiting_for(self, now):
+        """(what the viewer is busy with, whether that goes on in the background), or ("", False)."""
+        if not self.slide_ready and not self.help_shown and (self.path or self.live):
+            return self.status, False
+        if self.dl_busy and self.dl_busy[0] == self.dl_token:
+            return self.dl_busy[1], False
+        text = self.video.waiting(self.playing, now) if self.video is not None else ""
+        if text:
+            return text, False
+        if self.model_dl:
+            return "downloading the %s depth model %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]), True
+        if self.export:
+            return self.export_status, True
+        return ("copying\u2026" if self.copying else ""), True
+
     def step(self):
         now = time.perf_counter()
         dt, self.slide_tick = now - self.slide_tick, now
@@ -2224,6 +2259,9 @@ class App(core.Viewer):
         if self.toolbar:
             self.toolbar.tick(now)
             self._bar_step(now)
+        if self.glass:
+            text, patient = self._waiting_for(now)
+            self.glass.tick(now, text, patient, 3.0 if self.slideshow else waiting.DELAY)
         if self.export_clear and now > self.export_clear:
             self.export_clear = 0.0
             self.export_status = ""
@@ -2301,9 +2339,11 @@ class App(core.Viewer):
             self.show_note(msg["text"])
         elif cmd == "dl_note":
             if msg["dl"] == self.dl_token:
+                self.dl_busy = None if msg.get("secs", 0) else (msg["dl"], msg["text"])  # with a time: it failed
                 self.show_note(msg["text"], msg.get("secs", 0))
         elif cmd == "dl_done":
             if msg["dl"] == self.dl_token:
+                self.dl_busy = None
                 self.show_note("", 0.1)
                 if self.dl_url:
                     self.link_of[os.path.normcase(os.path.abspath(msg["path"]))] = self.dl_url

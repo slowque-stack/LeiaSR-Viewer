@@ -271,6 +271,7 @@ class BottomBar:
             return pair
         self.snap_bs = icon_pair("", 2, lambda: self.app.snapshot())  # camera
         self.full_bs = icon_pair("", 3, lambda: self.app.set_fullscreen(not self.app.fullscreen))
+        self.hide_bs = icon_pair("\uED1A", 4, lambda: self.app.hide_controls())  # a crossed-out eye
         self.full = None
         self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
         self.entry.grid(row=1, column=0, sticky="ew", ipady=5)
@@ -342,7 +343,7 @@ class BottomBar:
         if (video is not None or sound is not None) != self.row_shown:
             self.row_shown = not self.row_shown
             self._show((self.row,), self.row_shown)
-            self._show(self.full_bs[1:] + self.snap_bs[1:], not self.row_shown)
+            self._show(self.full_bs[1:] + self.snap_bs[1:] + self.hide_bs[1:], not self.row_shown)
         if self.app.fullscreen != self.full:
             self.full = self.app.fullscreen
             for b in self.full_bs:  # Segoe Fluent: back to window / full screen
@@ -384,7 +385,7 @@ class BottomBar:
             w.configure(bg=bg)
         for w in (self.now_l, self.end_l, self.vol_l):
             w.configure(bg=bg, fg=dim)
-        for w in (self.sound_b,) + self.full_bs + self.snap_bs:
+        for w in (self.sound_b,) + self.full_bs + self.snap_bs + self.hide_bs:
             w.configure(bg=bg, fg=text)
         self.draw_volume()
         self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,

@@ -290,7 +290,7 @@ class Toolbar:
     def show(self):
         """Show (or keep showing) the toolbar; the hide timer starts again."""
         self.last_use = time.perf_counter()
-        if user32.IsIconic(self.app.hwnd):
+        if user32.IsIconic(self.app.hwnd) or self.app.bare:
             return
         if not self.visible:
             self.visible = True
@@ -322,6 +322,7 @@ class Toolbar:
         if self.visible:
             self.hide()
         else:
+            self.app.bare = False  # asked for: the controls are back
             self.show()
 
     def tick(self, now):
