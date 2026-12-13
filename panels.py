@@ -295,6 +295,9 @@ class Panels:
         if paths:
             app.open_layers(paths)
 
+    def light_open(self):
+        return self.light is not None and self.light.visible()
+
     def toggle_light(self):
         if self.light is None:
             import light_ui

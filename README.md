@@ -139,8 +139,9 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 | `Z`, or **Zoom zone** beside the model | Zoom to a zone: drag a rectangle around what should fill the window |
 | `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
 | `G`, or **Ground** | The ground all models share: standing on it, at their files' places, or none (below) |
-| `L`, or **Light** | The Light window: the light over the ground, and shadows (below) |
-| `Ctrl`+drag | Move that light |
+| `L`, or **Light** | The Light window: the light, and shadows (below) |
+| `Shift+L` | A lamp where you look, also inside a model |
+| `Ctrl`+drag | Move the light; with `Ctrl`+wheel, a lamp goes nearer or deeper |
 | `I`, or **Inside / Outside** | Stand inside the model and look around, or see it from outside |
 | `[` / `]` | Point clouds: smaller / bigger points |
 | `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
@@ -153,7 +154,9 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 
 Models on the ground are turned, moved and zoomed together and share their 3D settings. Drag a model's tab, or `Alt`+drag the model, to slide it over the ground; each can also be lifted, turned and sized by itself, see [Layers](#layers). Models hide what stands behind them whichever layer is on top, except Gaussian splats and see-through layers. From inside a model there is no ground.
 
-**Light and shadows.** One light shines on everything on the ground, and stays with the ground when you turn the scene. Models throw soft shadows on the ground, on each other and on themselves, softer the further they fall. Hold `Ctrl` and drag to move the light: left or right for its direction, up or down for its height. **Light** (`L`) opens a window with Direction, Height, Brightness, Warmth, Soft shadows, Light around (the even light from all sides) and a tick box for the shadows; the viewer remembers them. Both eyes get the same shadows, so they sit at the right depth. Gaussian splats, unlit models, photos and videos have their light in their colours already and aren't changed by it. Splats, glass and layers fainter than 50% throw no shadow. Without a ground, or from inside a model, the light stays fixed to your view, without shadows.
+**Light and shadows.** One light shines on all 3D models. As a sun, it stays with the ground when you turn the scene. Models throw soft shadows on the ground, on each other and on themselves, softer the further they fall. Hold `Ctrl` and drag to move the light: left or right for its direction, up or down for its height. **Light** (`L`) opens a window with Direction, Height, Brightness, Warmth, Soft shadows, Light around (the even light from all sides) and a tick box for the shadows; the viewer remembers them. Both eyes get the same shadows, so they sit at the right depth. Gaussian splats, unlit models, photos and videos have their light in their colours already and aren't changed by it. Splats, glass and layers fainter than 50% throw no shadow. Without a ground, or from inside a model, the sun stays fixed to your view, without shadows.
+
+**Lamp.** `Shift+L`, or **Lamp** in the Light window, makes the light a lamp at the place you look at, also inside a room or another model, with shadows to all sides. Drag its yellow sign, or hold `Ctrl` and drag, to move it; the wheel on the sign, or `Ctrl`+wheel, brings it nearer or puts it deeper. **Distance** and **Reach** in the Light window do that and set how far it shines, and **Put it here** brings it back to where you look. The sign isn't in copies, recordings or saved pictures. Scenes keep the lamp, and a GLB gets it as a point light.
 
 **Navigation tools.** At the right edge of the picture, for the mouse and for touch:
 
@@ -348,7 +351,7 @@ Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folde
 
 **Add files…** and **Add address** add layers; so does **Add layer** (`Shift+Enter`) beside **Open link** in the bar under the picture, which opens what is in the address box in a new layer, or lets you pick files when the box is empty or unchanged, and so does dropping files on the window with `Ctrl` held, or starting with `"LeiaSR Viewer.exe" --layers a.mp4 b.jpg https://…`. **Empty layer** makes one for whatever you open next. Keys, toolbar and mouse work on the layer picked in the list; `Tab` picks the next.
 
-With two or more layers, each has a tab at the corner of its picture: drag it to move the layer anywhere in the window, hold one of the signs at its end and drag to turn it, change its depth or size it, tap it to pick the layer and double-tap it to put the layer back. A photo or video that isn't zoomed in can be dragged itself, and with `Alt` any layer.
+With two or more layers, each has a tab at the corner of its picture: drag it to move the layer anywhere in the window, tap the eye, the chain or the padlock at its start to hide, link or lock the layer, hold one of the signs at its end and drag to turn it, change its depth or size it, tap it to pick the layer and double-tap it to put the layer back. A photo or video that isn't zoomed in can be dragged itself, and with `Alt` any layer.
 
 | With `Alt` held, on the picture or model | |
 |---|---|

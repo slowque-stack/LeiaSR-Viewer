@@ -53,6 +53,8 @@ class View:
     walls in front of it, while it still turns around the middle."""
 
     away = after = body = place = None
+    spot = None     # where it is in the world for the lamp, also when it isn't on the ground (world.Place)
+    lit_key = None  # the light it was last drawn with
 
     def __init__(self, model, aspect=16 / 9):
         self.model = model
@@ -156,6 +158,23 @@ class View:
         b = self.body
         return (self.rotation(), f.scale / self.place.size, self.pivot + b.center, b.center, b.radius, world.cell,
                 self.own_up())
+
+    def from_world(self, p, f):
+        """A place in the world, such as the lamp's, in view units. f: frame()."""
+        s = self.place or self.spot
+        return f.rot @ (s.up.T @ (np.asarray(p, float) - s.at) / s.size - f.pivot) * f.scale + (0.0, 0.0, f.shift)
+
+    def to_world(self, q, f):
+        s = self.place or self.spot
+        return s.up @ (f.rot.T @ (np.asarray(q, float) - (0.0, 0.0, f.shift)) / f.scale + f.pivot) * s.size + s.at
+
+    def ahead(self, aspect, opts):
+        """How far from the eyes the near things in the middle of the picture are, in view units."""
+        f = self._frame(aspect, opts)
+        p = (self.body.sample - self.pivot) @ f.rot.T * f.scale + (0.0, 0.0, f.shift)
+        z = f.dist - p[:, 2]
+        hit = z[(z > 0.5 * f.nearest) & (np.abs(p[:, 0]) * f.dist < 0.5 * z * f.hw) & (np.abs(p[:, 1]) * f.dist < 0.5 * z * f.hh)]
+        return float(np.percentile(hit, 15)) if len(hit) >= 8 else f.dist
 
     def screen_box(self, aspect, opts):
         """Where the model is in the window: left, top, right, bottom, from 0 to 1."""
@@ -569,16 +588,55 @@ void main() {
 # How much of the light over the ground gets to a place: its shadow map is seen from the light. The places looked at are
 # always the same ones, not random: the two eyes must see the same shadow.
 SHADOW = """
-uniform int shadows;           // 0: none
+uniform int shadows;           // 0: none, 1: of the sun, 2: of the lamp
 uniform mat4 toLight;          // from the place (as the shader has it) to the shadow map, 0 to 1
 uniform sampler2DShadow tShade;
 uniform sampler2D tNear;       // the same map, as plain depth
 uniform float spread;          // a shadow's edge in the map for each unit of depth there
 uniform float texel;
+uniform samplerCubeShadow cShade;  // the lamp's map, all around it: how far away things are. toLight then gives the place
+uniform samplerCube cNear;         // as seen from the lamp, 1 being the furthest; spread is how big the lamp is there
+
+float before(vec3 d, vec3 s, float h, float z) {  // how far the lamp sees the surface itself in direction d, or nearer
+    float c = dot(s, d);
+    return min(clamp(c * h > 0.0 ? h / c : z, 0.5 * z, z), 0.99999);
+}
+
+float lampLit(vec3 at, vec3 flat_) {
+    vec3 q = (toLight * vec4(at, 1.0)).xyz;
+    float z = length(q);
+    if (z < 1e-6)
+        return 1.0;
+    vec3 d = q / z, s = normalize(mat3(toLight) * flat_);
+    float h = dot(s, q);
+    vec3 u = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), v = cross(d, u);
+    float wide = clamp(spread * 3.0 / z, 2.0 * texel, 0.12), sum = 0.0, n = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float a = float(i) * 2.39996323, r = wide * sqrt((float(i) + 0.5) / 16.0);
+        vec3 w = normalize(d + r * (cos(a) * u + sin(a) * v));
+        float k = texture(cNear, w).r;
+        if (k < before(w, s, h, z)) {
+            sum += k;
+            n += 1.0;
+        }
+    }
+    if (n < 0.5)
+        return 1.0;
+    wide = clamp(spread * (n / max(sum, 1e-5) - 1.0 / z), 1.2 * texel, 0.12);
+    sum = 0.0;
+    for (int i = 0; i < 40; i++) {
+        float a = float(i) * 2.39996323, r = wide * sqrt((float(i) + 0.5) / 40.0);
+        vec3 w = normalize(d + r * (cos(a) * u + sin(a) * v));
+        sum += texture(cShade, vec4(w, before(w, s, h, z)));
+    }
+    return sum / 40.0;
+}
 
 float lit(vec3 at, vec3 flat_) {  // flat_: the surface's own direction there
     if (shadows == 0)
         return 1.0;
+    if (shadows == 2)
+        return lampLit(at, flat_);
     vec3 q = (toLight * vec4(at, 1.0)).xyz;
     if (any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
         return 1.0;
@@ -613,29 +671,59 @@ SHADE_VERT = """
 layout(location = 0) in vec3 pos;
 layout(location = 2) in vec2 uv;
 layout(location = 3) in vec4 col;
-uniform mat4 toMap;
+uniform mat4 toMap, toLamp;
 uniform vec4 uvm;
 uniform vec2 uvo;
 uniform float pointPx;
 out vec2 T;
 out float A;
+out vec3 Q;  // seen from the lamp
 void main() {
+    Q = (toLamp * vec4(pos, 1.0)).xyz;
     T = mat2(uvm.xy, uvm.zw) * uv + uvo;
     A = col.a;
     gl_Position = toMap * vec4(pos, 1.0);
-    gl_PointSize = pointPx;
+    gl_PointSize = clamp(pointPx / max(gl_Position.w, 1e-4), 1.5, 256.0);
 }
 """
 SHADE_FRAG = """
 #version 330
 in vec2 T;
 in float A;
+in vec3 Q;
 uniform float alpha, cutoff;
 uniform bool hasBase;
 uniform sampler2D tBase;
 void main() {
     if (alpha * A * (hasBase ? texture(tBase, T).a : 1.0) < cutoff)
         discard;
+    //DEPTH
+}
+"""
+# The lamp where it is, to take hold of: a small disc as big at any distance
+LAMP_VERT = """
+#version 330
+uniform mat4 proj;
+uniform vec3 at;
+uniform float size;
+out vec2 c;
+void main() {
+    c = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    gl_Position = proj * vec4(at + vec3(c * size, 0.0), 1.0);
+}
+"""
+LAMP_FRAG = """
+#version 330
+in vec2 c;
+uniform vec3 color;
+uniform float alpha;
+out vec4 frag;
+void main() {
+    float r = length(c), w = fwidth(r);
+    float core = 1.0 - smoothstep(0.34 - w, 0.34 + w, r), rim = 1.0 - smoothstep(0.44 - w, 0.44 + w, r);
+    float glow = 0.5 * (1.0 - smoothstep(0.4, 1.0, r));
+    vec3 k = mix(mix(color, vec3(0.10, 0.09, 0.07), rim), color, core);
+    frag = vec4(k, alpha * max(rim, glow));
 }
 """
 
@@ -658,7 +746,10 @@ uniform sampler2D tBase, tNormal, tMR, tEmissive, tAO;
 uniform vec3 up, key, keyColor, fill, box;  // which way is up and where the lights are, seen from the eye
 uniform float around;    // the light from all around
 uniform vec3 eyeAt;
-uniform float offset;    // how far from a surface its shadow is looked for
+uniform float offset;    // how far from a surface its shadow is looked for; with a lamp, for each unit of distance to it
+uniform bool lamp;       // the light is at a place, and is as strong as keyColor at reach
+uniform vec3 lampAt;
+uniform float reach;
 out vec4 frag;
 """+SHADOW+"""
 
@@ -748,9 +839,18 @@ void main() {
     vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
     vec3 o = ao * around * (diff * mix(vec3(0.26, 0.25, 0.24), vec3(0.52, 0.54, 0.57), dot(n, up) * 0.5 + 0.5)
                    + fres * room(reflect(-v, n), rough));
-    float nl = dot(n, key);
+    vec3 L = key, strong = keyColor;
+    float off = offset;
+    if (lamp) {
+        L = lampAt - P - eyeAt;
+        float d = max(length(L), 1e-5);
+        L /= d;
+        strong *= 2.0 / (1.0 + d * d / (reach * reach));
+        off *= d;
+    }
+    float nl = dot(n, L);
     if (nl > 0.0)  // where the surface itself faces away, the light can't get, however round it is meant to look
-        o += light(key, keyColor, n, v, diff, f0, a2) * lit(P + eyeAt + plane * offset * (1.5 - abs(dot(plane, key))), plane);
+        o += light(L, strong, n, v, diff, f0, a2) * lit(P + eyeAt + plane * off * (1.5 - abs(dot(plane, L))), plane);
     o += light(fill, vec3(0.17, 0.18, 0.20) * around, n, v, diff, f0, a2);
     o += hasEmissive ? emissive * texture(tEmissive, T).rgb : emissive;
     if (alphaMode == 2)  // glass still shines
@@ -809,6 +909,7 @@ uniform vec3 colX, colZ;
 uniform vec2 sgn;     // which way the axes point
 uniform vec3 middle;  // in the world
 uniform float dark;   // how dark a shadow is
+uniform float fade;   // of a lamp: how fast that gets less with the distance
 out vec4 frag;
 """+SHADOW+"""
 void main() {
@@ -823,7 +924,12 @@ void main() {
     c = mix(c, vec4(colZ, 1.0), near.x * way.y);
     float d = length(o), dw = max(fwidth(d), 1e-9);
     c = mix(c, vec4(0.95, 0.96, 0.98, 1.0), 0.9 * (1.0 - clamp(abs(d - 0.06) / dw - 1.0, 0.0, 1.0)));
-    float s = dark * (1.0 - lit(middle + vec3(L.x, 0.0, L.y), vec3(0.0, 1.0, 0.0))), a = c.a + s * (1.0 - c.a);
+    float s = dark * (1.0 - lit(middle + vec3(L.x, 0.0, L.y), vec3(0.0, 1.0, 0.0)));
+    if (shadows == 2) {
+        float far = length((toLight * vec4(middle + vec3(L.x, 0.0, L.y), 1.0)).xyz) * fade;
+        s *= min(1.0, 2.0 / (1.0 + far * far));
+    }
+    float a = c.a + s * (1.0 - c.a);
     c = vec4(c.rgb * c.a / max(a, 1e-4), a);
     c.a *= 1.0 - smoothstep(1.2, 2.5, length(L) / reach);
     c.a *= 1.0 - smoothstep(0.3 * front, 0.9 * front, P.z + eye.z);  // not out of the screen at you
@@ -836,8 +942,13 @@ _AXIS_COLORS = np.array([[0.90, 0.36, 0.36], [0.48, 0.76, 0.36], [0.36, 0.58, 0.
 _UNIFORMS = ["rot", "scale", "pivot", "eye", "shift", "proj", "uvm", "uvo", "pointPx", "base", "metalRough", "emissive",
              "normalScale", "cutoff", "alphaMode", "shading", "isPoint", "hasBase", "hasNormal", "hasMR", "hasEmissive",
              "hasAO", "tBase", "tNormal", "tMR", "tEmissive", "tAO", "up", "key", "keyColor", "fill", "box", "around", "eyeAt",
-             "offset"]
-_SHADOW = ["shadows", "toLight", "tShade", "tNear", "spread", "texel"]
+             "offset", "lamp", "lampAt", "reach"]
+_SHADOW = ["shadows", "toLight", "tShade", "tNear", "spread", "texel", "cShade", "cNear"]
+LAMP_SIZE = 0.11  # of half the picture's height
+_MAP = ["toMap", "toLamp", "uvm", "uvo", "pointPx", "alpha", "cutoff", "hasBase", "tBase"]
+# The six sides of the lamp's map: where each looks, and which way is up there
+_SIDES = [((1, 0, 0), (0, -1, 0)), ((-1, 0, 0), (0, -1, 0)), ((0, 1, 0), (0, 0, 1)), ((0, -1, 0), (0, 0, -1)),
+          ((0, 0, 1), (0, -1, 0)), ((0, 0, -1), (0, -1, 0))]
 _STUDIO = dict(up=(0.0, 1.0, 0.0), key=_unit([-0.45, 0.65, 0.62]), keyColor=(0.62, 0.60, 0.57), fill=_unit([0.75, 0.10, 0.65]),
                box=_unit([-0.35, 0.6, 0.72]), around=1.0)  # without a ground: lamps that stay where they are when the model turns
 _SLOTS = [("base", "hasBase", "tBase"), ("normal", "hasNormal", "tNormal"), ("mr", "hasMR", "tMR"),
@@ -855,10 +966,12 @@ class ModelRenderer:
         self.floor = compile_program(GROUND_VERT, GROUND_FRAG)
         self.floor_loc = {n: GL.glGetUniformLocation(self.floor, n) for n in
                           ("rot", "scale", "at", "reach", "shift", "eye", "proj", "cell", "front", "phase", "origin",
-                           "colX", "colZ", "sgn", "middle", "dark", *_SHADOW)}
+                           "colX", "colZ", "sgn", "middle", "dark", "fade", *_SHADOW)}
         self.shade = compile_program(SHADE_VERT, SHADE_FRAG)
-        self.shade_loc = {n: GL.glGetUniformLocation(self.shade, n) for n in
-                          ("toMap", "uvm", "uvo", "pointPx", "alpha", "cutoff", "hasBase", "tBase")}
+        self.shade_all = compile_program(SHADE_VERT, SHADE_FRAG.replace("//DEPTH", "gl_FragDepth = min(length(Q), 1.0);"))
+        self.shade_loc, self.all_loc = ({n: GL.glGetUniformLocation(p, n) for n in _MAP} for p in (self.shade, self.shade_all))
+        self.lamp = compile_program(LAMP_VERT, LAMP_FRAG)
+        self.lamp_loc = {n: GL.glGetUniformLocation(self.lamp, n) for n in ("proj", "at", "size", "color", "alpha")}
         self.vao = GL.glGenVertexArrays(1)
         self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
         self.samples = min(4, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
@@ -868,8 +981,11 @@ class ModelRenderer:
         self.world = None  # draw its ground (world.World)
         self.lit = None    # the world whose light shines on the model
         self.casters = []  # views of all that throws shadows there
-        self.shade_map = None  # (framebuffer, texture, samplers, size)
-        self.shade_key = self.to_map = None  # what the shadow map was drawn for; from the world to it, -1 to 1
+        self.maps = {}         # the shadow maps of the sun (False) and the lamp (True): (framebuffer, texture, samplers, size)
+        self.drawn = {}        # for each of them: (what it was drawn for, from the world to it: -1 to 1)
+        self.to_map = None     # the one in use now, if there are shadows
+        self.by_lamp = False   # it is the lamp's
+        self.mark_lamp = False  # show where the lamp is
         self.before = []  # views of other models on that ground, already drawn: what is behind those stays away
         self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
 
@@ -1004,69 +1120,86 @@ class ModelRenderer:
             GL.glDeleteFramebuffers(len(fbos), fbos)
             GL.glDeleteTextures(texs)
 
-    def _light(self, L, view, scale, shift):
-        """The light over the ground for a model's shader."""
-        world = self.lit if view.place is not None else None
-        at = _STUDIO
-        if world is not None:
-            light, rot = world.light, view.rotation()
+    def _light(self, L, view, f):
+        """The light of the world for a model's shader. Without a ground, the sun stays where it is when the model turns."""
+        place, light = view.place or view.spot, self.lit.light if self.lit is not None else None
+        lamp = light is not None and light.s["lamp"] and place is not None
+        at, m = _STUDIO, None
+        if light is not None:
+            rot = f.rot @ place.up.T if place is not None and (lamp or view.place is not None) else np.eye(3)
             key = rot @ light.way()
-            at = dict(up=rot[:, 1], key=key, keyColor=light.color() * 0.72, fill=rot @ light.fill(), box=key,
-                      around=light.s["around"] / 100.0)
+            at = dict(up=rot[:, 1], key=key, keyColor=light.color() * 0.72, fill=rot @ light.fill(),
+                      box=_STUDIO["box"] if lamp else key, around=light.s["around"] / 100.0)
         for k in ("up", "key", "keyColor", "fill", "box"):
             GL.glUniform3f(L[k], *at[k])
         GL.glUniform1f(L["around"], at["around"])
-        m = None
-        if world is not None:  # from where things are before the eye, back to the world
+        GL.glUniform1i(L["lamp"], lamp)
+        if lamp:
+            GL.glUniform3f(L["lampAt"], *view.from_world(light.s["at"], f))
+            GL.glUniform1f(L["reach"], light.s["reach"] / 100.0 * f.scale / place.size)
+        if light is not None and (lamp or view.place is not None):  # from where things are before the eye, back to the world
             m = np.eye(4)
-            m[:3, :3] = rot.T / scale
-            m[:3, 3] = view.pivot + view.body.center - m[:3, :3] @ (0.0, 0.0, shift)
+            m[:3, :3] = place.size / f.scale * place.up @ f.rot.T
+            m[:3, 3] = view.to_world((0.0, 0.0, 0.0), f)
         self._shadows(L, m)
 
     def _shadows(self, L, m):
         on = m is not None and self.to_map is not None
-        GL.glUniform1i(L["shadows"], on)
-        GL.glUniform1i(L["tShade"], 5)
-        GL.glUniform1i(L["tNear"], 6)
+        GL.glUniform1i(L["shadows"], (2 if self.by_lamp else 1) if on else 0)
+        for k, name in enumerate(("tShade", "tNear", "cShade", "cNear"), 5):  # two kinds of map can't share a unit
+            GL.glUniform1i(L[name], k)
         if not on:
             return
-        _, tex, samplers, size = self.shade_map
-        m = np.array([[0.5, 0, 0, 0.5], [0, 0.5, 0, 0.5], [0, 0, 0.5, 0.5], [0, 0, 0, 1]]) @ self.to_map @ m
+        _, tex, samplers, size = self.maps[self.by_lamp]
+        light, m = self.lit.light, self.to_map @ m
+        if self.by_lamp:  # the map has no size of its own: far is how many world units 1 is there
+            far = 1.0 / np.linalg.norm(self.to_map[0, :3])
+            big = (0.004 + 0.15 * light.s["soft"] / 100.0) * min(1.0, light.s["reach"] / 100.0)
+            GL.glUniform1f(L["spread"], big / far)
+            GL.glUniform1f(L["texel"], 2.0 / size)
+        else:
+            m = np.array([[0.5, 0, 0, 0.5], [0, 0.5, 0, 0.5], [0, 0, 0.5, 0.5], [0, 0, 0, 1]]) @ m
+            GL.glUniform1f(L["spread"], light.spread())  # the map is as deep as it is wide
+            GL.glUniform1f(L["texel"], 1.0 / size)
         GL.glUniformMatrix4fv(L["toLight"], 1, True, m.astype(np.float32))
-        GL.glUniform1f(L["spread"], self.lit.light.spread())  # the map is as deep as it is wide
-        GL.glUniform1f(L["texel"], 1.0 / size)
-        for unit, s in zip((5, 6), samplers):
+        for unit, s in zip((7, 8) if self.by_lamp else (5, 6), samplers):
             GL.glActiveTexture(GL.GL_TEXTURE0 + unit)
-            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glBindTexture(GL.GL_TEXTURE_CUBE_MAP if self.by_lamp else GL.GL_TEXTURE_2D, tex)
             GL.glBindSampler(unit, s)
         GL.glActiveTexture(GL.GL_TEXTURE0)
 
     def _shadows_off(self):
         """The weaver and the other shaders find the texture units as they left them."""
-        if self.shade_map is not None:
-            for unit in (5, 6):
+        for lamp in self.maps:
+            for unit in (7, 8) if lamp else (5, 6):
                 GL.glActiveTexture(GL.GL_TEXTURE0 + unit)
-                GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+                GL.glBindTexture(GL.GL_TEXTURE_CUBE_MAP if lamp else GL.GL_TEXTURE_2D, 0)
                 GL.glBindSampler(unit, 0)
+        if self.maps:
             GL.glActiveTexture(GL.GL_TEXTURE0)
 
-    def _make_map(self):
+    def _make_map(self, lamp):
         size = 2048 if b"Intel" in (GL.glGetString(GL.GL_RENDERER) or b"") else min(4096, self.max_tex)
+        if lamp:
+            size //= 2
         fbo, tex, samplers = GL.glGenFramebuffers(1), GL.glGenTextures(1), list(GL.glGenSamplers(2))
-        self.shade_map = fbo, tex, samplers, size
-        GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
-        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_DEPTH_COMPONENT32F, size, size, 0, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, None)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        self.maps[lamp] = fbo, tex, samplers, size
+        kind = GL.GL_TEXTURE_CUBE_MAP if lamp else GL.GL_TEXTURE_2D
+        sides = [GL.GL_TEXTURE_CUBE_MAP_POSITIVE_X + i for i in range(6)] if lamp else [GL.GL_TEXTURE_2D]
+        GL.glBindTexture(kind, tex)
+        for side in sides:
+            GL.glTexImage2D(side, 0, GL.GL_DEPTH_COMPONENT32F, size, size, 0, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, None)
+        GL.glTexParameteri(kind, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+        GL.glTexParameteri(kind, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
+        GL.glBindTexture(kind, 0)
         for s, how in zip(samplers, (GL.GL_LINEAR, GL.GL_NEAREST)):
-            for k, v in ((GL.GL_TEXTURE_MIN_FILTER, how), (GL.GL_TEXTURE_MAG_FILTER, how),
-                         (GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE), (GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)):
+            for k, v in ((GL.GL_TEXTURE_MIN_FILTER, how), (GL.GL_TEXTURE_MAG_FILTER, how), (GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE),
+                         (GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE), (GL.GL_TEXTURE_WRAP_R, GL.GL_CLAMP_TO_EDGE)):
                 GL.glSamplerParameteri(s, k, v)
         GL.glSamplerParameteri(samplers[0], GL.GL_TEXTURE_COMPARE_MODE, GL.GL_COMPARE_REF_TO_TEXTURE)
         GL.glSamplerParameteri(samplers[0], GL.GL_TEXTURE_COMPARE_FUNC, GL.GL_LEQUAL)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
-        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_TEXTURE_2D, tex, 0)
+        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, sides[0], tex, 0)
         GL.glDrawBuffer(GL.GL_NONE)
         GL.glReadBuffer(GL.GL_NONE)
         if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
@@ -1074,24 +1207,42 @@ class ModelRenderer:
 
     def _draw_map(self, view):
         """Everything that throws a shadow, as the light sees it. Only when one of them or the light has changed."""
-        world, casters = self.lit, [v for v in self.casters if v.model.splats is None and v.place is not None]
-        if world is None or view.place is None or not world.light.s["shadows"] or not casters or not bool(GL.glGenSamplers):
-            self.to_map = None
+        world, self.to_map = self.lit, None
+        if world is None or not world.light.s["shadows"] or not bool(GL.glGenSamplers):
             return
-        body, way = view.body, world.light.way()
-        key = [(id(v.model), v.place.key, v.point_scale) for v in casters], tuple(way), tuple(body.center), body.radius
-        if key == self.shade_key and self.shade_map is not None:
-            self.to_map = self.was_map
+        light, lamp = world.light, world.light.s["lamp"]
+        stands = [(v, v.place or v.spot) for v in self.casters if v.model.splats is None]
+        stands = [(v, p) for v, p in stands if p is not None]
+        if not stands or view.place is None and not (lamp and view.spot is not None):
             return
-        for v in casters:
+        self.by_lamp, body, at = lamp, view.body, light.s["at"]
+        key = [(id(v.model), p.key, v.point_scale) for v, p in stands], at if lamp else (
+            tuple(light.way()), tuple(body.center), body.radius)
+        if lamp in self.maps and lamp in self.drawn and self.drawn[lamp][0] == key:
+            self.to_map = self.drawn[lamp][1]
+            return
+        for v, _ in stands:
             self.upload(v.model)
-        right = _unit(np.cross((0.0, 1.0, 0.0) if abs(way[1]) < 0.99 else (0.0, 0.0, 1.0), way))
-        turn = np.stack([right, np.cross(way, right), -way]) / (body.radius * 1.02)
         m = np.eye(4)
-        m[:3, :3], m[:3, 3] = turn, -turn @ body.center
-        if self.shade_map is None:
-            self._make_map()
-        fbo, _, _, size = self.shade_map
+        if lamp:
+            far = 1.02 * max(float(np.linalg.norm(p.at - at)) + v.model.radius * p.size for v, p in stands)
+            m[:3, :3], m[:3, 3] = np.eye(3) / far, -np.asarray(at) / far
+            near = 5e-4
+            looks = []
+            for way, up in _SIDES:
+                side = np.eye(4)
+                side[:3, :3] = np.stack([np.cross(way, up), up, -np.array(way)])
+                looks.append(np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, -(2 + near) / (2 - near), -4 * near / (2 - near)],
+                                       [0, 0, -1, 0]]) @ side)
+        else:
+            way, far = light.way(), body.radius * 1.02
+            right = _unit(np.cross((0.0, 1.0, 0.0) if abs(way[1]) < 0.99 else (0.0, 0.0, 1.0), way))
+            turn = np.stack([right, np.cross(way, right), -way]) / far
+            m[:3, :3], m[:3, 3] = turn, -turn @ body.center
+            looks = [np.eye(4)]
+        if lamp not in self.maps:
+            self._make_map(lamp)
+        fbo, tex, _, size = self.maps[lamp]
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
         GL.glViewport(0, 0, size, size)
         for cap in (GL.GL_BLEND, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE, GL.GL_STENCIL_TEST):
@@ -1101,47 +1252,89 @@ class ModelRenderer:
         GL.glDepthFunc(GL.GL_LEQUAL)
         GL.glDepthMask(True)
         GL.glClearDepth(1.0)
-        GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(2.0, 2.0)
         GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
-        L = self.shade_loc
-        GL.glUseProgram(self.shade)
+        L = self.all_loc if lamp else self.shade_loc
+        GL.glUseProgram(self.shade_all if lamp else self.shade)
         GL.glUniform1i(L["tBase"], 0)
         GL.glActiveTexture(GL.GL_TEXTURE0)
-        if bool(GL.glBindSampler):
-            GL.glBindSampler(0, 0)
-        for v in casters:
-            own = np.eye(4)
-            own[:3, :3], own[:3, 3] = v.place.size * v.place.up, v.place.at
-            GL.glUniformMatrix4fv(L["toMap"], 1, True, (m @ own).astype(np.float32))
-            for p in v.model.parts:
-                a = p.mat
-                if a.alpha == "blend":  # glass
-                    continue
-                tex = p.draw_tex.get("base") if a.alpha == "mask" and p.uv is not None else None
-                GL.glUniform4f(L["uvm"], *a.uv[:4])
-                GL.glUniform2f(L["uvo"], *a.uv[4:])
-                GL.glUniform1f(L["alpha"], a.base[3])
-                GL.glUniform1f(L["cutoff"], a.cutoff if a.alpha == "mask" else -1.0)
-                GL.glUniform1i(L["hasBase"], tex is not None)
-                GL.glBindTexture(GL.GL_TEXTURE_2D, tex or 0)
-                GL.glBindVertexArray(p.vao)
-                if p.col is None:
-                    GL.glVertexAttrib4f(3, 1.0, 1.0, 1.0, 1.0)
-                if p.points:
-                    wide = v.point_scale * 3.0 / math.sqrt(max(len(p.pos), 1)) * v.place.size * v.model.radius
-                    GL.glUniform1f(L["pointPx"], max(1.5, wide / (body.radius * 1.02) * size / 2))
-                    GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
-                else:
-                    GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        GL.glBindSampler(0, 0)
+        for i, look in enumerate(looks):
+            if lamp:
+                GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, tex, 0)
+            GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
+            for v, p in stands:
+                self._cast(L, v, p, look, m, size / far)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         GL.glBindVertexArray(0)
         GL.glUseProgram(0)
         for cap in (GL.GL_POLYGON_OFFSET_FILL, GL.GL_PROGRAM_POINT_SIZE, GL.GL_DEPTH_TEST):
             GL.glDisable(cap)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
-        self.shade_key, self.to_map, self.was_map = key, m, m
+        self.drawn[lamp], self.to_map = (key, m), m
+
+    def _cast(self, L, view, place, look, m, px):
+        """A model into the shadow map. m: from the world to what look sees, px: pixels in two world units there."""
+        own = np.eye(4)
+        own[:3, :3], own[:3, 3] = place.size * place.up, place.at
+        own = m @ own
+        GL.glUniformMatrix4fv(L["toMap"], 1, True, (look @ own).astype(np.float32))
+        if self.by_lamp:
+            GL.glUniformMatrix4fv(L["toLamp"], 1, True, own.astype(np.float32))
+        for p in view.model.parts:
+            a = p.mat
+            if a.alpha == "blend":  # glass
+                continue
+            if self.by_lamp and self._beside(p, look @ own):
+                continue
+            tex = p.draw_tex.get("base") if a.alpha == "mask" and p.uv is not None else None
+            GL.glUniform4f(L["uvm"], *a.uv[:4])
+            GL.glUniform2f(L["uvo"], *a.uv[4:])
+            GL.glUniform1f(L["alpha"], a.base[3])
+            GL.glUniform1f(L["cutoff"], a.cutoff if a.alpha == "mask" else -1.0)
+            GL.glUniform1i(L["hasBase"], tex is not None)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex or 0)
+            GL.glBindVertexArray(p.vao)
+            if p.col is None:
+                GL.glVertexAttrib4f(3, 1.0, 1.0, 1.0, 1.0)
+            if p.points:
+                wide = view.point_scale * 3.0 / math.sqrt(max(len(p.pos), 1)) * place.size * view.model.radius
+                GL.glUniform1f(L["pointPx"], wide * px / 2)
+                GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
+            else:
+                GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+
+    @staticmethod
+    def _beside(p, m):
+        """Whether none of this part is on that side of the lamp."""
+        if getattr(p, "span", None) is None:
+            lo, hi = p.pos.min(0), p.pos.max(0)
+            p.span = np.array([[x, y, z, 1.0] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        x, y, _, w = (p.span @ m.T).T
+        return bool((x > w).all() or (x < -w).all() or (y > w).all() or (y < -w).all() or (w < 0).all())
+
+    def _lamp(self, view, f, eye, proj, behind):
+        """Where the lamp is: to be seen also through what is before it, but faintly."""
+        at = view.from_world(self.lit.light.s["at"], f) - np.asarray(eye)
+        if at[2] > -0.02 * eye[2]:
+            return
+        L, c = self.lamp_loc, self.lit.light.color()
+        GL.glUseProgram(self.lamp)
+        GL.glUniformMatrix4fv(L["proj"], 1, True, proj.astype(np.float32))
+        GL.glUniform3f(L["at"], *at)
+        GL.glUniform1f(L["size"], LAMP_SIZE * f.hh * -at[2] / eye[2])
+        GL.glUniform3f(L["color"], *np.sqrt((1.0, 0.72, 0.16)))
+        GL.glUniform1f(L["alpha"], 0.4 if behind else 1.0)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glDepthMask(False)
+        GL.glDepthFunc(GL.GL_GREATER if behind else GL.GL_LEQUAL)
+        GL.glBindVertexArray(self.vao)
+        GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
+        GL.glDepthFunc(GL.GL_LEQUAL)
+        GL.glDepthMask(True)
+        GL.glDisable(GL.GL_BLEND)
 
     def _ground(self, g, f, eye, proj):
         rot, scale, pivot, middle, reach, cell, up = g
@@ -1165,6 +1358,8 @@ class ModelRenderer:
         GL.glUniform3f(L["middle"], middle[0], 0.0, middle[2])
         bright = self.lit.light.s["bright"] / 100.0 if self.lit is not None else 0.0
         GL.glUniform1f(L["dark"], 0.65 * min(1.0, bright) ** 0.7)
+        if self.to_map is not None and self.by_lamp:
+            GL.glUniform1f(L["fade"], 100.0 / self.lit.light.s["reach"] / np.linalg.norm(self.to_map[0, :3]))
         self._shadows(L, np.eye(4) if self.lit is not None else None)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
@@ -1187,8 +1382,10 @@ class ModelRenderer:
         GL.glUniformMatrix4fv(L["proj"], 1, True, proj.astype(np.float32))
         GL.glUniform3f(L["eyeAt"], *eye)
         world = scale / view.place.size if view.place is not None else scale
-        self._light(L, view, world, f.shift)
-        GL.glUniform1f(L["offset"], 3.0 * view.body.radius / self.shade_map[3] * world if self.to_map is not None else 0.0)
+        self._light(L, view, f)
+        off = 0.0 if self.to_map is None else 4.0 / self.maps[True][3] if self.by_lamp else \
+            3.0 * view.body.radius / self.maps[False][3] * world
+        GL.glUniform1f(L["offset"], off)
         for i, (_, _, name) in enumerate(_SLOTS):
             GL.glUniform1i(L[name], i)
             if bool(GL.glBindSampler):
@@ -1260,6 +1457,8 @@ class ModelRenderer:
             reach = float(np.linalg.norm(view.body.box) + np.linalg.norm(view.pivot)) * scale / view.place.size
             reach += 2.6 * view.body.radius * scale / view.place.size
         far = max(d - shift + reach * 1.5, near * 4.0)
+        if self.mark_lamp and self.lit is not None and model.splats is None:
+            far = max(far, 1.1 * (d - view.from_world(self.lit.light.s["at"], f)[2]))
         k = near / d
         x0, x1, y0, y1 = (-hw - eye[0]) * k, (hw - eye[0]) * k, (-hh - eye[1]) * k, (hh - eye[1]) * k
         proj = np.array([[2 * near / (x1 - x0), 0, (x1 + x0) / (x1 - x0), 0],
@@ -1295,6 +1494,9 @@ class ModelRenderer:
         if ground:
             self._ground(view.ground(f, self.world), f, eye, proj)
         self._parts(view, f, eye, proj, h, clear)
+        if self.mark_lamp and self.lit is not None:
+            for behind in (True, False):
+                self._lamp(view, f, eye, proj, behind)
         self._shadows_off()
         for i in range(len(_SLOTS)):
             GL.glActiveTexture(GL.GL_TEXTURE0 + i)

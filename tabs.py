@@ -17,13 +17,18 @@ import toolbar as tb
 
 user32, kernel32 = core.user32, core.kernel32
 
-HEIGHT, MOST, GRIP = 30.0, 280.0, 30.0  # at 100 % scaling: a tab, its longest, and each of the parts at its end
+HEIGHT, MOST, GRIP = 30.0, 370.0, 30.0  # at 100 % scaling: a tab, its longest, and each of the parts at its ends
 DOUBLE = 0.4  # seconds between two taps
 LINK, LOCK, SIZE, LIFT, TURN = "\uE71B", "\uE72E", "\uE740", "\uE8CB", "\uE7AD"
+SWITCHES = ("show", "\uE7B3", "\uED1A"), ("link", LINK, LINK), ("lock", LOCK, "\uE785")  # at the left: on, off. Tap them
 GRIPS = ("turn", TURN), ("lift", LIFT), ("size", SIZE)  # from left to right
 TIPS = {
     "move": ("Layer", "Drag the tab to move its layer anywhere on the picture, or a 3D model over the ground; linked layers come along. Tap to pick the layer, "
              "double-tap to put it back.", ""),
+    "show": ("Show", "Tap to hide the layer, and again to show it. A hidden layer keeps its tab, its place and its settings.",
+             "Space in the Layers list"),
+    "link": ("Link", "Tap to link the layer or unlink it. What you do to one linked layer is done to all of them.", "K in the Layers list"),
+    "lock": ("Lock", "Tap to lock the layer or unlock it. A locked layer isn't moved, changed or replaced.", "L in the Layers list"),
     "lift": ("Depth, height", "Hold and drag up to bring the layer out of the screen, towards you, or down to push it back. A 3D "
              "model on the ground goes up and down.", "Alt and the mouse wheel"),
     "turn": ("Turn", "Hold and drag to the left or right to turn the picture or the model around, up or down to tilt it. Turn the "
@@ -47,7 +52,7 @@ class Tabs:
         self.pool = []  # one window for each layer there has been at once
         self.alpha = 0.0
         self.last_use = self.last_tick = 0.0
-        self.hover = None  # (tab, "move", "turn", "lift" or "size")
+        self.hover = None  # (tab, "move" or one of the parts)
         self.held = None   # the same
         self.at = self.start = (0, 0)  # the mouse on the screen: last, and when the tab was pressed
         self.moved = False
@@ -188,8 +193,8 @@ class Tabs:
         app, y = self.app, t.layer
         part = next((p[1] for p in (self.held, self.hover) if p is not None and p[0] is t), None)
         name = app.layer_title(y)
-        marks = (LINK if y.linked else "") + (LOCK if y.locked else "")
-        sig = (s, app.theme, name, marks, y is app.active, y.visible, part)
+        states = y.visible, y.linked, y.locked
+        sig = (s, app.theme, name, states, y is app.active, part)
         if sig == t.sig:
             return
         t.sig = sig
@@ -197,7 +202,7 @@ class Tabs:
         text_f, icon_f = self._font(("segoeui.ttf", "arial.ttf"), int(13 * s)), self._font(("SegoeIcons.ttf", "segmdl2.ttf"), int(12 * s))
         d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
         pad, h, grip = int(9 * s), int(HEIGHT * s), int(GRIP * s)
-        side = int(16 * s) * len(marks)
+        side = len(SWITCHES) * grip
         room = int(MOST * s) - 2 * pad - side - len(GRIPS) * grip
         if d.textlength(name, font=text_f) > room:
             while name and d.textlength(name + "…", font=text_f) > room:
@@ -209,10 +214,14 @@ class Tabs:
         active = y is app.active
         d.rounded_rectangle((0, 0, w - 1, h - 1), 6 * s, fill=(*(on if active else btn_hi if part else btn), 235))
         col = (255, 255, 255, 255) if active else (*(fg if y.visible else off), 255)
-        d.text((pad, h / 2), name, font=text_f, fill=col, anchor="lm")
-        for i, m in enumerate(marks):
-            d.text((w - len(GRIPS) * grip - side + int(16 * s) * i + 8 * s, h / 2), m, font=icon_f, fill=col, anchor="mm")
+        d.text((side + pad, h / 2), name, font=text_f, fill=col, anchor="lm")
         back = on if active else btn_hi if part else btn
+
+        def mix(k):
+            return (*(int(b + (c - b) * k) for b, c in zip(back, (255, 255, 255) if active else fg)), 255)
+        for i, ((what, sign, other), set_) in enumerate(zip(SWITCHES, states)):  # what is off is faint
+            d.text(((i + 0.5) * grip, h / 2), sign if set_ else other, font=icon_f, fill=mix(1.0 if part == what or set_ else 0.45), anchor="mm")
+        d.line((side, h * 0.25, side, h * 0.75), fill=mix(0.35), width=max(1, int(s)))
         for i, (what, sign) in enumerate(GRIPS):
             left = w - (len(GRIPS) - i) * grip
             faint, near = (tuple(int(b + (c - b) * k) for b, c in zip(back, col)) for k in (0.35, 1.0 if part == what else 0.75))
@@ -235,6 +244,9 @@ class Tabs:
             self.bubble.hide()
 
     def _part(self, t, x):
+        k = int(x / (GRIP * self.app.toolbar.scale()))
+        if 0 <= x and k < len(SWITCHES):
+            return t, SWITCHES[k][0]
         i = math.ceil((t.rect[2] - x) / (GRIP * self.app.toolbar.scale()))  # 1: the last one
         return t, GRIPS[-i][0] if 1 <= i <= len(GRIPS) else "move"
 
@@ -257,6 +269,8 @@ class Tabs:
             if self.app.refuse():
                 self.held = None
                 return
+            if self.held[1] in ("show", "link", "lock"):  # not a tap: the tab is dragged by it
+                self.held = self.held[0], "move"
         dx, dy = at[0] - self.at[0], at[1] - self.at[1]
         self.at = at
         t, part = self.held
@@ -278,6 +292,10 @@ class Tabs:
     def _up(self):
         held, self.held = self.held, None
         if held is None or self.moved or held[0].layer is None:
+            return
+        if held[1] in ("show", "link", "lock"):
+            self.tapped = (None, 0.0)
+            self.app.switch_layer(held[1])
             return
         now = time.perf_counter()
         if self.tapped[0] is held[0].layer and now - self.tapped[1] < DOUBLE:

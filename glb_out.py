@@ -183,7 +183,7 @@ class _Writer:
 
 
 def write(path, items, light=None, camera=None, progress=lambda part: None, stop=lambda: False):
-    """light: (towards it, RGB strength). camera: (where, its rotation, height of the view in radians, width / height, how far
+    """light: (towards it, RGB strength), or of a lamp (None, RGB strength at that distance, where it is, distance). camera: (where, its rotation, height of the view in radians, width / height, how far
     it has to see)."""
     w = _Writer()
     for i, it in enumerate(items):
@@ -191,7 +191,14 @@ def write(path, items, light=None, camera=None, progress=lambda part: None, stop
             raise InterruptedError("saving was stopped")
         progress(0.8 * i / len(items))
         (w.solid if isinstance(it, Solid) else w.card)(it)
-    if light is not None:
+    if light is not None and light[0] is None:
+        _, color, at, reach = light
+        most = max(float(np.max(color)), 1e-6)
+        w.use("KHR_lights_punctual")
+        w.j["extensions"] = {"KHR_lights_punctual": {"lights": [{"name": "Lamp", "type": "point", "color": [
+            float(c / most) for c in color], "intensity": math.pi * most * float(reach) ** 2}]}}
+        w.node(name="Lamp", translation=[float(v) for v in at], extensions={"KHR_lights_punctual": {"light": 0}})
+    elif light is not None:
         way, color = np.asarray(light[0], float), np.asarray(light[1], float)
         side = np.cross((0.0, 1.0, 0.0) if abs(way[1]) < 0.99 else (0.0, 0.0, 1.0), way)
         side /= np.linalg.norm(side)

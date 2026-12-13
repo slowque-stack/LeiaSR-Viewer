@@ -1,7 +1,8 @@
-"""The Light window (L, with a 3D model): where the light over the ground comes from, and how bright, warm and soft it is."""
+"""The Light window (L, with a 3D model): where the light comes from, as a sun or a lamp, and how bright, warm and soft it is."""
 
 import ctypes
 import ctypes.wintypes as wt
+import math
 import tkinter as tk
 
 import plugin_ui
@@ -10,10 +11,19 @@ import world
 user32 = ctypes.windll.user32
 
 TIPS = {  # title, text, key
-    "side": ("Direction", "From which side the light comes. It belongs to the ground: when you turn the scene, the light turns along.",
+    "side": ("Direction", "From which side the light comes. It belongs to the ground: when you turn the scene, the light turns along. "
+             "Inside a model and without a ground, it stays with you.",
              "Ctrl and drag left or right on the picture"),
     "height": ("Height", "How high the light stands: low makes long shadows, 90° is straight above.",
                "Ctrl and drag up or down on the picture"),
+    "lamp": ("Lamp", "A lamp at a place you choose, also inside a model, instead of a sun. It shines to all sides and gets weaker with "
+             "the distance. Its sign shows on the picture while this window is open: drag it to move it.", "Shift+L"),
+    "here": ("Put it here", "Put the lamp in front of you, where you look now. Use it when you went into a model, or lost the lamp.",
+             "Shift+L"),
+    "away": ("Distance", "How far the lamp is from you: left is nearer, right is deeper in the picture. To the sides and up and "
+             "down, drag the lamp itself.", "mouse wheel on the lamp, or Ctrl and the wheel"),
+    "reach": ("Reach", "How far the lamp shines. At this distance it is as strong as the sun; 100% is about the size of a model "
+              "on the ground.", ""),
     "bright": ("Brightness", "How strong the light is. At 0 there is only the light from all around, and no shadow.", ""),
     "warm": ("Warmth", "Left: cool, like an overcast sky. Right: warm, like a low sun.", ""),
     "soft": ("Soft shadows", "0 gives sharp shadows, like a small lamp; more makes them softer, the more so the further they are from "
@@ -23,8 +33,11 @@ TIPS = {  # title, text, key
                 "50% don't. Untick it if large models get slow.", ""),
     "reset": ("Reset", "The light as it was at first.", ""),
 }
-ROWS = ("side", "Direction", "°"), ("height", "Height", "°"), ("bright", "Brightness", "%"), ("warm", "Warmth", ""), \
+ROWS = ("side", "Direction", "°"), ("height", "Height", "°"), ("away", "Distance", ""), ("reach", "Reach", "%"), ("bright", "Brightness", "%"), ("warm", "Warmth", ""), \
     ("soft", "Soft shadows", "%"), ("around", "Light around", "%")
+
+
+SUN, LAMP = ("side", "height"), ("away", "reach")  # rows for only one of them
 
 
 class LightWindow:
@@ -38,7 +51,7 @@ class LightWindow:
         top.protocol("WM_DELETE_WINDOW", self.hide)
         top.minsize(int(420 * px), int(300 * px))
         top.bind("<Escape>", lambda e: self.hide())
-        self.shadows = tk.BooleanVar(top)
+        self.shadows, self.lamp = tk.BooleanVar(top), tk.BooleanVar(top)
         self.tips = plugin_ui.Tips(self, TIPS, "LeiaSRViewerLightBubble")
         self.build()
         panels.own(top)
@@ -61,15 +74,20 @@ class LightWindow:
         gap = int(8 * px)
         self.word = ui.label(f, "", ui.dim, anchor="w", justify="left")
         self.word.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, gap // 2))
+        b = ui.frame(f)
+        b.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(0, gap // 2))
+        self.tips.add(ui.check(b, "Lamp", self.lamp, self.lamp_changed), "lamp").pack(side="left")
+        self.button(b, "Put it here", self.app.lamp_here, "here", width=12).pack(side="right")
         self.rows = {}  # name: [holder, text, unit, slider, the value it shows]
-        for i, (k, name, unit) in enumerate(ROWS, 1):
-            ui.label(f, name).grid(row=i, column=0, sticky="w", pady=gap // 2)
+        for i, (k, name, unit) in enumerate(ROWS, 2):
+            label = ui.label(f, name)
+            label.grid(row=i, column=0, sticky="w", pady=gap // 2)
             box, text = ui.frame(f), ui.label(f, "", width=5, anchor="e")
             box.grid(row=i, column=1, sticky="ew", padx=(gap, 0))
             text.grid(row=i, column=2)
-            self.rows[k] = [box, text, unit, None, None]
+            self.rows[k] = [box, text, unit, None, None, label]
         b = ui.frame(f)
-        b.grid(row=len(ROWS) + 1, column=0, columnspan=3, sticky="ew", pady=(gap, 0))
+        b.grid(row=len(ROWS) + 2, column=0, columnspan=3, sticky="ew", pady=(gap, 0))
         self.tips.add(ui.check(b, "Shadows", self.shadows, self.shadows_changed), "shadows").pack(side="left")
         self.button(b, "Reset", self.reset, "reset", width=9).pack(side="right")
         self.refresh()
@@ -113,20 +131,27 @@ class LightWindow:
 
     def refresh(self):
         light = self.app.world.light
-        on = any(y.grounded for y in self.app.layers)
-        word = "One light for all 3D models on the ground." if on else \
-            "Nothing to light: open a 3D model, seen from outside." if self.app.world.mode != "off" else \
-            "The light belongs to the ground. Press G to show it."
+        word = "Nothing to light: open a 3D model." if not any(y.mode == "model" for y in self.app.layers) else \
+            "Drag the lamp on the picture to move it." if light.s["lamp"] else "One light for all 3D models."
         if self.word.cget("text") != word:
             self.word.configure(text=word)
         if self.shadows.get() != light.s["shadows"]:
             self.shadows.set(light.s["shadows"])
+        if self.lamp.get() != light.s["lamp"]:
+            self.lamp.set(light.s["lamp"])
+        pressed = user32.GetKeyState(1) < 0 or user32.GetAsyncKeyState(1) < 0
         for k, row in self.rows.items():
-            v = round(light.s[k])
+            off = k in (SUN if light.s["lamp"] else LAMP)
+            if off != (not row[0].winfo_manager()):
+                for w in (row[0], row[1], row[5]):
+                    w.grid_remove() if off else w.grid()
+            if off or k == "away" and pressed and row[3] is not None:  # in hand
+                continue
+            v = self.distance() if k == "away" else round(light.s[k])
             if row[4] != v:
                 if row[3] is not None:
                     row[3].destroy()
-                lo, hi = light.LIMITS[k]
+                lo, hi = (0, 100) if k == "away" else light.LIMITS[k]
                 row[3] = self.tips.add(self.ui.slider(row[0], lo, hi, 5, v, lambda v, k=k: self.change(k, v)), k)
                 row[3].pack(fill="x")
                 self.say(k, v)
@@ -136,8 +161,29 @@ class LightWindow:
         row[4] = v
         row[1].configure(text="%d%s" % (v, row[2]))
 
+    # from 1/20 of the way to the screen to 20 times that
+    def distance(self):
+        at = self.app.lamp_spot()
+        y = self.app.lamp_layer()
+        if at is None:
+            return self.rows["away"][4] or 0
+        f = y.model.frame(self.app._aspect(), y.opts)
+        return round(min(100.0, max(0.0, 50.0 + 50.0 * math.log((f.dist - at[2][2]) / f.dist, 20.0))))
+
+    def lamp_changed(self):
+        light = self.app.world.light
+        if self.lamp.get() and light.s["at"] is None:
+            self.app.lamp_here()
+        else:
+            light.s["lamp"] = self.lamp.get()
+        self.refresh()
+
     def change(self, k, v):
         v = int(round(v))
+        if k == "away":
+            self.app.push_lamp(20.0 ** ((v - self.distance()) / 50.0))
+            self.say(k, v)
+            return v
         if k == "warm" and abs(v) < 4:
             v = 0
         self.app.world.light.set(k, v)

@@ -410,7 +410,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 
 <section id="light" data-index="light on 3D models; shadows; sun; lighting; brightness of 3D models; warm or cool light">
 <h3>Light and shadows</h3>
-<p>One light shines on all 3D models on the <a href="#ground">ground</a>. It belongs to the ground: when you turn the scene, the light and the shadows turn along. Models throw shadows on the ground and on each other, so you can see how high a lifted one floats.</p>
+<p>One light shines on all 3D models: a sun, or a <a href="#lamp">lamp</a> that you can put anywhere. The sun belongs to the <a href="#ground">ground</a>: when you turn the scene, the light and the shadows turn along. Models throw shadows on the ground and on each other, so you can see how high a lifted one floats.</p>
 <p>Hold <kbd>Ctrl</kbd> and drag on the picture to move the light: left or right changes from which side it comes, up or down how high it stands. For the rest, press <kbd>L</kbd> or <strong>Light</strong> on the toolbar:</p>
 <ul>
 <li><strong>Direction</strong> and <strong>Height</strong>: the same as dragging. A low light makes long shadows; 90° is straight above.</li>
@@ -421,12 +421,25 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li><strong>Reset</strong>: the light as it was at first.</li>
 </ul>
 <p>The viewer remembers your light. It is in copies, recordings and saved pictures as you see it.</p>
-<p>Gaussian splats, photos, videos and models made from photos have their light in their colours already, so this light doesn't change them. Gaussian splats, glass and layers fainter than 50% throw no shadow. With <strong>No ground</strong>, or from inside a model, the light stays where it is when you turn the model, and there are no shadows.</p>
+<p>Gaussian splats, photos, videos and models made from photos have their light in their colours already, so this light doesn't change them. Gaussian splats, glass and layers fainter than 50% throw no shadow. With <strong>No ground</strong>, or from inside a model, the sun stays with you when you turn the model or look around, and throws no shadows. For light and shadows inside a model, use the lamp.</p>
+<section id="lamp" data-index="lamp; light inside a model; light source, moving the; point light; Shift+L">
+<h3>A lamp you can put anywhere</h3>
+<p>A lamp shines from one place to all sides, for example inside a room, where the sun doesn't get. Press <kbd>Shift+L</kbd>: the light becomes a lamp and comes to where you look, between you and what is there. <strong>Lamp</strong> in the Light window does the same, and gives you the sun again when you untick it.</p>
+<p>A yellow sign shows where the lamp is, as long as the Light window is open and for a moment after you move it. It isn't in copies, recordings and saved pictures.</p>
+<div class="wide"><table>
+<tr><th>To</th><th>Do this</th></tr>
+<tr><td>Move the lamp to the sides, up and down</td><td>Drag its sign, also with a finger; or hold <kbd>Ctrl</kbd> and drag anywhere</td></tr>
+<tr><td>Move it nearer to you or deeper into the picture</td><td>Turn the wheel on its sign, or anywhere with <kbd>Ctrl</kbd> held; or use <strong>Distance</strong> in the Light window</td></tr>
+<tr><td>Bring it to where you look now</td><td><kbd>Shift+L</kbd>, or <strong>Put it here</strong> in the Light window</td></tr>
+<tr><td>Let it shine further</td><td><strong>Reach</strong> in the Light window</td></tr>
+</table></div>
+<p>The lamp stays at its place when you turn the scene, walk on, or change between inside and outside. Models throw shadows to all sides of it. If it is dark, the lamp is probably behind a wall: press <kbd>Shift+L</kbd>.</p>
+</section>
 </section>
 <section id="inside" data-index="inside a scene; walking through a scene; scenes; room">
 <h3>Inside a scene</h3>
 <p>Scenes made from a photo or a panorama open with you standing where the camera was. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up or down. <kbd>Space</kbd> looks round slowly, and <kbd>Home</kbd> takes you back to the start.</p>
-<p><kbd>I</kbd> switches any model between inside and outside, such as a room or the inside of a car. Far from where the camera stood you see holes and smears, because the scene has nothing there.</p>
+<p><kbd>I</kbd> switches any model between inside and outside, such as a room or the inside of a car. Bring a <a href="#lamp">lamp</a> with <kbd>Shift+L</kbd>. Far from where the camera stood you see holes and smears, because the scene has nothing there.</p>
 </section>
 <section id="up" data-index="up axis; model on its side; model upside down">
 <h3>A model that lies on its side</h3>
@@ -535,7 +548,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <p>The toolbar, the bottom bar and the keys work on the layer picked in the list, and so do the mouse and your fingers. <kbd>Tab</kbd> picks the next one. The title bar says which it is.</p>
 <ul>
 <li><strong>Move up</strong> and <strong>Move down</strong> change which layer lies over which.</li>
-<li><strong>Show</strong> hides a layer and brings it back. A hidden video waits where it is.</li>
+<li><strong>Show</strong>, or the eye on the layer's tab, hides a layer and brings it back. A hidden video waits where it is.</li>
 <li><strong>Sound</strong> lets a layer be heard. Only the first video has sound until you tick it for others.</li>
 <li><strong>Play all</strong> and <strong>Pause all</strong> are for all videos.</li>
 <li><strong>Remove</strong>, or <kbd>Delete</kbd> in the list, closes the layer. The file stays where it is.</li>
@@ -546,6 +559,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <p>With two or more layers open, each has a tab with its name at the corner of its picture. A 3D model on the <a href="#ground">ground</a> has one also when it is alone. The tabs come with the mouse or a touch and go away by themselves.</p>
 <ul>
 <li>Drag the tab to move its layer anywhere in the window. You can also drag a photo or video itself, unless you have zoomed in to it: then that shows another part of it. Holding <kbd>Alt</kbd> moves any layer, also a 3D model or a panorama. A 3D model slides over the <a href="#ground">ground</a> if there is one.</li>
+<li>Tap one of the three signs at the start of the tab: the eye hides the layer or shows it again, the chain <a href="#layerlink">links</a> it to other layers, and the padlock <a href="#layerlink">locks</a> it. What is off is faint. The tab of a hidden layer stays, so you can bring the layer back.</li>
 <li>Hold one of the three signs at the end of the tab and drag:
 <ul>
 <li><strong>Turn</strong> (round arrow): left or right to turn it around, up or down to tilt it. It catches when it is straight. The mouse wheel on this sign lets it lean left or right.</li>
@@ -569,7 +583,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <h3>Link and lock</h3>
 <p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, lift, size, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
 <p><strong>Lock</strong> keeps a layer as it is. You can't zoom, move, size, turn, fade, reorder, replace or remove it, and a linked layer doesn't change it either. A locked 3D model keeps its place on the <a href="#ground">ground</a>, but you still see the ground and all on it turn when you turn another model there. You can still show or hide it, play it and hear it. Untick <strong>Lock</strong> to change it again.</p>
-<p>With the list picked, <kbd>K</kbd> links or unlinks the layer and <kbd>L</kbd> locks or unlocks it. The list and the title bar say which layers are linked or locked.</p>
+<p>The chain and the padlock on the layer's <a href="#layermove">tab</a> do the same. With the list picked, <kbd>K</kbd> links or unlinks the layer and <kbd>L</kbd> locks or unlocks it. The list and the title bar say which layers are linked or locked.</p>
 </section>
 <section id="layerheavy" data-index="layers are slow">
 <h3>When it gets slow</h3>
@@ -815,6 +829,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>S</kbd></td><td><a href="#swap">Swap eyes</a></td></tr>
 <tr><td><kbd>3</kbd></td><td><a href="#flat">2D or 3D</a></td></tr>
 <tr><td><kbd>L</kbd></td><td><a href="#layout">Layout</a>; with a 3D model, its <a href="#light">light</a></td></tr>
+<tr><td><kbd>Shift+L</kbd></td><td>Models: a <a href="#lamp">lamp</a> where you look</td></tr>
 <tr><td><kbd>H</kbd></td><td><a href="#half">Half or full size</a></td></tr>
 <tr><td><kbd>F</kbd></td><td><a href="#fit">Fit</a></td></tr>
 <tr><td><kbd>D</kbd></td><td><a href="#models-ai">AI depth model</a></td></tr>
@@ -899,7 +914,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE707;</i>Inside, Outside</td><td>Stand inside the 3D model and look around, or see it from outside and turn it. Scenes made from a photo or a panorama open inside.</td><td>I</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE74A;</i>Up</td><td>Which of the model&#x27;s axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.</td><td>U</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE81D;</i>Ground, File places, No ground</td><td>The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: every model stands on it, the first at the origin; models are where their files have them, at their true sizes beside each other; no ground, each model by itself.</td><td>G</td></tr>
-<tr><td><i class="g" aria-hidden="true">&#xE706;</i>Light</td><td>Open or close the Light window: from where the light over the ground comes, how bright and warm it is, and the shadows 3D models throw. You can also hold Ctrl and drag on the picture to move the light.</td><td>L, for 3D models</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE706;</i>Light</td><td>Open or close the Light window: from where the light comes, how bright and warm it is, and the shadows 3D models throw. There you can also make it a lamp to put anywhere, also inside a model. Hold Ctrl and drag on the picture to move it.</td><td>L, for 3D models</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE792;</i>Save as</td><td>Save this file in another 3D format: side-by-side, top-bottom, anaglyph, image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.</td><td>E</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE74E;</i>Save scene</td><td>Save all layers with their places, the light and your view in a scene file, and open that later as any other file. Pick GLB in the list of types to save the scene as a 3D file for other programs.</td><td>Ctrl+S</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7C8;</i>Record, Stop rec</td><td>Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a video file or to a live stream (RTMP, SRT, UDP). Press again to stop.</td><td>R</td></tr>

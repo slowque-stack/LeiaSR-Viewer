@@ -356,19 +356,15 @@ class LayersWindow:
         self.refresh()
 
     def toggle_link(self):
-        self.app.active.linked = not self.app.active.linked
-        self.app._title()
+        self.app.switch_layer("link")
         self.refresh()
 
     def toggle_lock(self):
-        self.app.sync()
-        self.app.active.locked = not self.app.active.locked
-        self.app._title()
+        self.app.switch_layer("lock")
         self.refresh()
 
     def toggle_eye(self):
-        self.app.active.visible = not self.app.active.visible
-        self.app.sync()
+        self.app.switch_layer("show")
         self.refresh()
         return "break"
 

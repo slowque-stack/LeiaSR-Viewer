@@ -194,7 +194,7 @@ HELP_LINES = [
     ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas"),
     ("Zoom", "Z drag a rectangle around a zone,  + / \u2212,  Ctrl+wheel;  then drag, wheel,  Home whole picture"),
     ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
-                  "I inside / outside,  G ground,  L light"),
+                  "I inside / outside,  G ground,  L light,  Shift+L lamp here"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
@@ -247,8 +247,8 @@ TOOLBAR_TIPS = {
     "ground": ("Ground", "The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: "
                "every model stands on it, the first at the origin; models are where their files have them, at their true sizes "
                "beside each other; no ground, each model by itself.", "G"),
-    "light": ("Light", "Open or close the Light window: from where the light over the ground comes, how bright and warm it is, "
-              "and the shadows 3D models throw. You can also hold Ctrl and drag on the picture to move the light.", "L, for 3D models"),
+    "light": ("Light", "Open or close the Light window: from where the light comes, how bright and warm it is, and the shadows 3D models "
+              "throw. There you can also make it a lamp to put anywhere, also inside a model. Hold Ctrl and drag on the picture to move it.", "L, for 3D models"),
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
@@ -452,6 +452,9 @@ class App(core.Viewer):
         self.scene_camera = None  # how all on the ground was seen in the scene that is being opened
         self.scene_name = ""      # the scene file opened or saved last
         self.scene_busy = None   # the thread that writes a scene
+        self.lone = world.World("stand")  # gives models that aren't on the ground a place, for the lamp
+        self.lamp_until = 0.0    # the lamp is shown until then
+        self.no_lamp = False     # it isn't in a picture that is saved
         self.ground_key = self.grabbed = None  # how the ground was drawn last; what is being moved over it
         self.mark = None  # how the active layer was at the last step, for linked and locked ones
         self.tokens = itertools.count(1)  # for load_token and dl_token: no two layers have the same
@@ -967,6 +970,8 @@ class App(core.Viewer):
             self.show_note("inside: drag to look around, wheel to walk" if m.inside else "from outside: drag to turn it")
         elif vk in (core.VK_OEM_4, core.VK_OEM_6) and m.model.points:
             m.point_scale = min(8.0, max(0.125, m.point_scale * (1.25 if vk == core.VK_OEM_6 else 0.8)))
+        elif vk == ord("L") and shift:
+            self.lamp_here()
         elif vk == ord("L"):
             self.panels.toggle_light()
         elif vk == ord("H"):
@@ -1152,6 +1157,10 @@ class App(core.Viewer):
         x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
             alt = user32.GetKeyState(0x12) < 0
+            if self.drag is None and msg == WM_LBUTTONDOWN and self.zone is None and not alt and self.on_lamp(x, y):
+                self.drag = ["lamp", x, y, False]
+                user32.SetCapture(self.hwnd)
+                return False
             if self.drag is None and self.zone is None and (len(self.layers) > 1 or self.active.moved() or alt):
                 cw, ch = self.client_size()
                 if not self.covers(self.active, x / cw, y / ch):  # beside the one picked: the one you touch
@@ -1172,9 +1181,11 @@ class App(core.Viewer):
                     self.tabs.free = self.grab_layer()
                     user32.SetCapture(self.hwnd)
                     return False
-            if self.drag is None and msg == WM_LBUTTONDOWN and self.zone is None and self.active.grounded and \
-                    user32.GetKeyState(VK_CONTROL) < 0:
-                self.drag = ["light", x, y, False]
+            if self.drag is None and msg == WM_LBUTTONDOWN and self.zone is None and self.active.mode == "model" and \
+                    self.active.model is not None and user32.GetKeyState(VK_CONTROL) < 0:
+                self.drag = ["lamp" if self.world.light.s["lamp"] and self.lamp_layer() else "light", x, y, False]
+                if self.drag[0] == "lamp" and self.lamp_spot() is None:  # out of sight: it comes to the mouse
+                    self.lamp_here(x / self.client_size()[0], y / self.client_size()[1])
                 user32.SetCapture(self.hwnd)
                 return False
             if self.drag is None and (self.turnable() is not None or self.zoomable() is not None and
@@ -1199,6 +1210,10 @@ class App(core.Viewer):
             if what == "lift":
                 self.lifted += (y0 - y) / self.client_size()[1]
                 self.lift_layer(self.lifted)
+                return True
+            if what == "lamp":
+                cw, ch = self.client_size()
+                self.move_lamp((x - x0) / cw, (y - y0) / ch)
                 return True
             if what == "light":  # it goes with the mouse, as if seen from above the ground
                 light, ch = self.world.light, self.client_size()[1]
@@ -1254,7 +1269,7 @@ class App(core.Viewer):
         """What is on screen, as convert.render takes it, and the settings to render it with."""
         o = self.opts
         if self.stacked():  # all layers, with their 3D settings in them
-            return self.screen_pair(height), convert.default_opts(ref_w=self.eye_w)
+            return self.clean_pair(height), convert.default_opts(ref_w=self.eye_w)
         opts = convert.default_opts(**{k: o[k] for k in ("depth_strength", "depth_focus", "swap", "convergence")})
         opts["ref_w"] = self.eye_w
         if self.mode == "model":  # drawn now, as it is turned; formats with one picture or a depth map get those
@@ -1269,6 +1284,19 @@ class App(core.Viewer):
             frame, k = self.look.cut(frame, self.mode == "stereo")
             opts["depth_strength"] *= k
         return {"frames": [frame], "mode": self.mode, "par": tuple(o["par"])}, opts
+
+    def clean_pair(self, height):
+        """The picture as it is, without the lamp's sign."""
+        if not self.lamp_shown():
+            return self.screen_pair(height)
+        self.no_lamp = True
+        try:
+            self.ground_step()
+            with self.on(self.active):
+                self.draw_picture()
+            return self.screen_pair(height)
+        finally:
+            self.no_lamp = False
 
     def toggle_flat(self):
         self.flat = not self.flat
@@ -1390,6 +1418,12 @@ class App(core.Viewer):
                 elif not self.active.blank() and not self.active.card_args:
                     self.grab_layer()
                     self.lift_layer(0.04 * delta / 120.0)
+                return 0
+            p = wt.POINT(ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value)
+            user32.ScreenToClient(self.hwnd, ctypes.byref(p))
+            if self.on_lamp(p.x, p.y) or self.world.light.s["lamp"] and user32.GetKeyState(VK_CONTROL) < 0 and \
+                    self.active.mode == "model" and self.lamp_spot():
+                self.push_lamp(1.1 ** (delta / 120.0))
                 return 0
             if self.turnable() is not None:
                 self.zoom_model(1.15 ** (delta / 120.0))
@@ -2929,7 +2963,7 @@ class App(core.Viewer):
                 if y not in on and self.layer_title(y) not in left:
                     left[self.layer_title(y)] = "models seen from inside"
         else:
-            w, on = world.World("stand"), models
+            w, on = world.World("file" if self.world.mode == "file" else "stand"), models
         places = dict(zip(on, w.places(on))) if on else {}
         unit = 1.0 / w.unit if w.mode == "file" and on else 1.0  # back to the size in the files
         solid = [y for y in models if y in places and self.layer_title(y) not in left]
@@ -2987,7 +3021,9 @@ class App(core.Viewer):
                                     y.opacity)
         light = self.world.light
         sees = 4.0 * max(far, *(float(np.linalg.norm(c.corners - eye, axis=1).max()) for c in items.values() if isinstance(c, glb_out.Card)), away)
-        return ([items[y] for y in self.layers if y in items], (light.way(), light.color() * 0.72),
+        shine = (None, light.color() * 0.72, np.array(light.s["at"]) * unit, light.s["reach"] / 100.0 * unit) if light.s["lamp"] else \
+            (light.way(), light.color() * 0.72)
+        return ([items[y] for y in self.layers if y in items], shine,
                 (eye, rot.T, 2.0 * math.atan(hh / dist), hw / hh, sees), left)
 
     # where the layers are in the window
@@ -3169,10 +3205,23 @@ class App(core.Viewer):
         layer = layer or self.active
         if not layer.locked or layer.blank():
             return False
-        text = "%s is locked: unlock it in Layers (F7)" % self.layer_title(layer)
+        text = "%s is locked: unlock it on its tab" % self.layer_title(layer)
         if self.note != text:
             self.show_note(text, 4)
         return True
+
+    def switch_layer(self, what):
+        """Show or hide, link or unlink, lock or unlock the picked layer."""
+        y = self.active
+        self.sync()
+        if what == "show":
+            y.visible = not y.visible
+            self.sync()
+        elif what == "link":
+            y.linked = not y.linked
+        else:
+            y.locked = not y.locked
+        self._title()
 
     def change_views(self, change, turn=False):
         """change(v) for the view of the active layer and of those linked to it: how a model or panorama is turned, what
@@ -3249,6 +3298,7 @@ class App(core.Viewer):
         """All models seen from outside stand on one ground and are seen alike: what was done to one of them, the picked
         one first, shows in the others."""
         w, on = self.world, []
+        self._light_alone()
         for y in self.layers:
             there = w.mode != "off" and y.mode == "model" and y.model is not None and bool(y.frames) and \
                 not y.card_args and not y.model.inside
@@ -3280,11 +3330,109 @@ class App(core.Viewer):
                 y.model.follow(first.model)
             y.opts.update(share)
         key = (first.model.camera(), w.light.key(), w.placed, w.members, tuple(sorted(share.items())),
-               [(y.id, y.visible, y.opacity >= 1.0) for y in on])
+               [(y.id, y.visible, y.opacity >= 1.0) for y in on], self.lamp_shown())
         if key != self.ground_key:
             self.ground_key = key
             for y in on:
                 y.dirty = True
+
+    # ---- the lamp: a light with a place ------------------------------------------------------
+    def _models(self):
+        return [y for y in self.layers if y.mode == "model" and y.model is not None and y.frames and not y.card_args]
+
+    def _light_alone(self):
+        """Models that aren't on the ground get the light too. For the lamp, each is where it would stand there."""
+        w, models = self.world, self._models()
+        alone = [y for y in models if y.model.inside or w.mode == "off"]
+        if not alone:
+            return
+        lamp = w.light.s["lamp"]
+        self.lone.mode = "file" if w.mode == "file" else "stand"
+        places = self.lone.places(models) if lamp else [None] * len(models)
+        for y, p in zip(models, places):
+            if y in alone:
+                y.model.spot = p
+                key = w.light.key(), p and p.key, lamp and self.lamp_shown()
+                if y.model.lit_key != key:
+                    y.model.lit_key, y.dirty = key, True
+
+    def lamp_layer(self):
+        """The layer through which the lamp is seen and moved: the picked one, if it is a 3D model."""
+        on = [y for y in self._models() if y.visible and (y.grounded or y.model.spot is not None)]
+        return self.active if self.active in on else on[-1] if on else None
+
+    def lamp_shown(self):
+        """Its sign is in the picture while the Light window is open, and for a moment after it was moved."""
+        return self.world.light.s["lamp"] and not self.no_lamp and self.recorder is None and (
+            self.panels.light_open() or self.drag is not None and self.drag[0] == "lamp" or time.perf_counter() < self.lamp_until)
+
+    def lamp_spot(self):
+        """(where the lamp is in the window, 0 to 1, and before the eyes), or None when it can't be seen."""
+        y = self.lamp_layer()
+        if y is None or self.world.light.s["at"] is None:
+            return None
+        f = y.model.frame(self._aspect(), y.opts)
+        q = y.model.from_world(self.world.light.s["at"], f)
+        away = f.dist - q[2]
+        if away < 0.03 * f.dist:
+            return None
+        px, py, _ = y.point(0.5 + q[0] * f.dist / away / f.hw / 2, 0.5 - q[1] * f.dist / away / f.hh / 2, self._aspect())
+        return (px, py, q) if 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0 else None
+
+    def on_lamp(self, x, y):
+        """Whether its sign is shown at this place in the window."""
+        at = self.lamp_spot() if self.lamp_shown() else None
+        if at is None:
+            return False
+        cw, ch = self.client_size()
+        return math.hypot(at[0] * cw - x, at[1] * ch - y) < max(22 * self.toolbar.scale(), 0.025 * ch)
+
+    def _put_lamp(self, y, f, q):
+        self.world.light.put(y.model.to_world(q, f))
+        self.lamp_until = time.perf_counter() + 2.5
+
+    def move_lamp(self, dx, dy):
+        """Across the picture, by parts of the window, as far from the eyes as it is."""
+        y = self.lamp_layer()
+        if y is None:
+            return
+        f = y.model.frame(self._aspect(), y.opts)
+        q = y.model.from_world(self.world.light.s["at"], f)
+        k, size = 2.0 * max(f.dist - q[2], 0.03 * f.dist) / f.dist, y.frame()
+        self._put_lamp(y, f, q + (dx / size[2] * k * f.hw, -dy / size[3] * k * f.hh, 0.0))
+
+    def push_lamp(self, factor):
+        """Away from the eyes, or nearer."""
+        y = self.lamp_layer()
+        if y is None:
+            return
+        f = y.model.frame(self._aspect(), y.opts)
+        eye = np.array([0.0, 0.0, f.dist])
+        way = y.model.from_world(self.world.light.s["at"], f) - eye
+        far = -way[2] / f.dist
+        if far > 0.0:
+            self._put_lamp(y, f, eye + way * min(1e3, max(0.04, far * factor)) / far)
+
+    def lamp_here(self, x=0.5, y=0.32):
+        """Shift+L: the light becomes a lamp, and comes to where you look: between you and what is there. x, y: in the window."""
+        self.world.light.s["lamp"], was = True, self.world.light.s["at"]
+        if was is None:
+            self.world.light.s["at"] = (0.0, 0.0, 0.0)
+        self._light_alone()
+        one = self.lamp_layer()
+        if one is None:
+            self.world.light.s.update(lamp=False, at=was)
+            self.show_note("a lamp needs a 3D model to shine on")
+            return
+        f = one.model.frame(self._aspect(), one.opts)
+        away = 0.6 * one.model.ahead(self._aspect(), one.opts) / f.dist
+        x, y = one.place_at(x, y, self._aspect())
+        self._put_lamp(one, f, ((2 * x - 1) * f.hw * away, (1 - 2 * y) * f.hh * away, f.dist * (1 - away)))
+        if was is None:  # as strong there as it should be
+            place = one.model.place or one.model.spot
+            far = np.linalg.norm(one.model.from_world(self.world.light.s["at"], f) - (0.0, 0.0, f.dist * (1 - away / 0.6)))
+            self.world.light.set("reach", round(float(100.0 * far * place.size / f.scale)))
+        self.show_note("lamp: drag it, or hold Ctrl and drag; Ctrl+wheel for nearer or further away", 6)
 
     def composite_model(self):
         """The ground is drawn once, with the model farthest back, and models hide what is behind them in others."""
@@ -3293,11 +3441,17 @@ class App(core.Viewer):
         if y in on:
             r.world = self.world if y is on[-1 if self._under_ground(y) else 0] else None
             r.before = [o.model for o in on[:on.index(y)] if o.opacity >= 1.0 and o.model.model.splats is None]
-            r.lit, r.casters = self.world, [o.model for o in on if o.opacity > 0.5]
+            r.casters = [o.model for o in on if o.opacity > 0.5]
+            r.mark_lamp = self.lamp_shown() and y is next((o for o in reversed(on) if o.model.model.splats is None), None)
+        else:
+            r.casters = [y.model]
+            r.mark_lamp = self.lamp_shown() and y is self.lamp_layer()
+        r.lit = self.world
         try:
             super().composite_model()
         finally:
             r.world = r.lit = None
+            r.mark_lamp = False
             r.before, r.casters = [], []
 
     def _under_ground(self, y):
@@ -3309,8 +3463,7 @@ class App(core.Viewer):
 
     def model_frame(self, *args, **kw):
         r = self.model_renderer()
-        r.world = r.lit = self.world if self.cur.grounded else None
-        r.casters = [self.model] if self.cur.grounded else []
+        r.world, r.lit, r.casters = self.world if self.cur.grounded else None, self.world, [self.model]
         try:
             return super().model_frame(*args, **kw)
         finally:

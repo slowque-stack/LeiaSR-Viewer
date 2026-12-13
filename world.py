@@ -36,29 +36,41 @@ def angles(m):
 
 
 class Light:
-    """The one light over the ground, like the sun: from which side (degrees around the vertical, 0: where you are at the start)
-    and how high it comes, how bright and how warm it is, how soft its shadows are, and the light from all around."""
+    """The one light. Like the sun: from which side (degrees around the vertical, 0: where you are at the start) and how high it
+    comes. Or a lamp, which is somewhere in the world (at) and gets weaker with the distance: at reach, in % of a world unit,
+    it is as strong as the sun. And how bright and how warm it is, how soft its shadows are, and the light from all around."""
 
-    LIMITS = {"side": (-180, 180), "height": (15, 90), "bright": (0, 200), "warm": (-100, 100), "soft": (0, 100), "around": (0, 200)}
-    START = {"side": -40, "height": 50, "bright": 100, "warm": 10, "soft": 30, "around": 100, "shadows": True}
+    LIMITS = {"side": (-180, 180), "height": (15, 90), "bright": (0, 200), "warm": (-100, 100), "soft": (0, 100), "around": (0, 200),
+              "reach": (10, 500)}
+    START = {"side": -40, "height": 50, "bright": 100, "warm": 10, "soft": 30, "around": 100, "shadows": True,
+             "reach": 100, "lamp": False, "at": None}
+    FAR = 20.0  # a lamp can't be further from the origin, to each side
 
     def __init__(self, saved=None):
         self.s = dict(self.START)
         for k, v in (saved if isinstance(saved, dict) else {}).items():
             if k in self.LIMITS and isinstance(v, (int, float)) and math.isfinite(v):
                 self.set(k, v)
-            elif k == "shadows":
+            elif k in ("shadows", "lamp"):
                 self.s[k] = bool(v)
+            elif k == "at" and isinstance(v, (list, tuple)) and len(v) == 3 and all(
+                    isinstance(c, (int, float)) and math.isfinite(c) for c in v):
+                self.put(v)
+        self.s["lamp"] = self.s["lamp"] and self.s["at"] is not None
 
     def set(self, k, v):
         lo, hi = self.LIMITS[k]
         self.s[k] = (v + 180.0) % 360.0 - 180.0 if k == "side" and not lo <= v <= hi else min(hi, max(lo, v))
 
+    def put(self, at):
+        """The lamp's place in the world."""
+        self.s["at"] = tuple(min(self.FAR, max(-self.FAR, float(c))) for c in at)
+
     def key(self):
         return tuple(self.s.values())
 
     def way(self):
-        """Towards the light, in the world."""
+        """Towards the sun, in the world."""
         a, b = math.radians(self.s["side"]), math.radians(self.s["height"])
         return np.array([math.sin(a) * math.cos(b), math.sin(b), math.cos(a) * math.cos(b)])
 
