@@ -312,6 +312,7 @@ uniform float sgn;    // +1 left eye, -1 right eye
 uniform float k;      // half disparity per unit depth, in image widths
 uniform float zoom;   // how much the picture is enlarged: its edges are looked for in steps as big as without
 uniform float focus;  // depth value that sits on the screen plane
+uniform float hole;   // 1: nothing around the picture, so that a layer below shows there; 0: black
 varying vec2 uv;
 const int N = 64;
 
@@ -351,7 +352,7 @@ void main() {
         p.x = bx;
     }
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0)
-        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - hole);
     else
         gl_FragColor = vec4(textureGrad(img, p, gx, gy).rgb, 1.0);
 }
@@ -594,6 +595,7 @@ class VideoSource:
         self.q = queue.Queue(maxsize=4)
         self.gen = 0
         self.seek_req = None
+        self.sought, self.seeking = 0.0, False
         self.clock = 0.0      # playback position, grows across loops
         self.shown = 0.0      # file time of the frame on screen
         self.pending = None
@@ -664,8 +666,13 @@ class VideoSource:
     def seek(self, t):
         t = min(max(0.0, t), max(0.0, self.duration - 1.0 / self.fps))
         self.gen += 1
-        self.seek_req = (t, self.gen)
+        self.seek_req = (t, self.gen)  # the reading thread takes it away
+        self.sought, self.seeking = t, True
         self.clock, self.pending, self.force = t, None, True
+
+    def position(self):
+        """Where it is in the file, in seconds."""
+        return self.sought if self.seeking else self.clock - self.lap
 
     def poll(self):
         """Newest decoded frame that is due at the clock, or None."""
@@ -681,7 +688,7 @@ class VideoSource:
                 self.pending = None
                 continue
             if self.force:
-                self.force, self.clock = False, t
+                self.force, self.clock, self.seeking = False, t, False
             elif t > self.clock:
                 return out
             out, self.shown, self.lap, self.pending = pair, file_t, t - file_t, None
@@ -772,6 +779,7 @@ class Viewer:
         self.monitor = monitor
         self.fullscreen = fullscreen
         self.in_sizemove = False
+        self.hole = False       # leave what is around the picture see-through: it is drawn over another one
 
     # ---- window ------------------------------------------------------------------
     def create_window(self):
@@ -977,16 +985,19 @@ class Viewer:
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
         GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
-        self.view_tex = [new_texture(True), new_texture(True)]  # left/right or image
-        self.depth_tex = new_texture(False, nearest=True)  # filtered edges = fake depths
+        self.make_textures()
         self.prog = compile_program(VERT, FRAG)
         self.loc = {n: GL.glGetUniformLocation(self.prog, n)
-                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "zoom", "focus")}
+                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "zoom", "focus", "hole")}
         self.scene_r = None  # the splat renderer and its framebuffer, made on first use
         self.model_r = None  # the 3D model renderer, likewise
         self.pano_r = None  # the panorama renderer, likewise
         self.dressed = None  # the panorama the source textures are set up for
         self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
+
+    def make_textures(self):
+        self.view_tex = [new_texture(True), new_texture(True)]  # left/right or image
+        self.depth_tex = new_texture(False, nearest=True)  # filtered edges = fake depths
 
     def upload_frame(self):
         if self.pano is None and self.dressed is not None:
@@ -1048,7 +1059,7 @@ class Viewer:
         for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE):
             GL.glDisable(cap)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo[0])
-        GL.glClearColor(0, 0, 0, 1)
+        GL.glClearColor(0, 0, 0, 0 if self.hole else 1)
         cw, ch = self.client_size()
         o = dict(self.opts)
         if self.look is not None:
@@ -1133,11 +1144,18 @@ class Viewer:
     def pano_pair(self, height=1080):
         """The two eyes' views as they are on screen, with the 3D settings in them, as a source for convert.render.
         For recording: quicker than making them from the depth map again."""
+        self.composite_pano()
+        return self.screen_pair(height)
+
+    def screen_pair(self, height=1080):
+        """The two eyes' views as they were last drawn, as a source for convert.render."""
+        import pano
         cw, ch = self.client_size()
         w, h = int(round(height * cw / ch / 2)) * 2, height
         if w > 3840:
             w, h = 3840, int(round(3840 * ch / cw / 2)) * 2
-        self.composite_pano()
+        if self.pano_r is None:
+            self.pano_r = pano.PanoRenderer()
         out = []
         for i, name in enumerate(("left", "right")):
             fbo, _ = self.pano_r.target(name, w, h)
@@ -1166,8 +1184,12 @@ class Viewer:
         eyes = self.model.eyes(self.scene_eyes, cw / ch, self.opts)
         if self.flat:  # 2D: both eyes see it from straight in front
             eyes = [(0.0, 0.0, self.model.dist())] * 2
-        self.model_renderer().draw(self.model, eyes, self.fbo, self.eye_w, self.eye_h, self.model_scale, cw / ch,
-                                   self.opts)
+        r = self.model_renderer()
+        r.hole = self.hole
+        try:
+            r.draw(self.model, eyes, self.fbo, self.eye_w, self.eye_h, self.model_scale, cw / ch, self.opts)
+        finally:
+            r.hole = False
 
     def model_frame(self, height=2160, depth=False, now=True):
         """The model as it is turned now, seen from straight in front, as a source for convert.render:
@@ -1253,6 +1275,7 @@ class Viewer:
         GL.glUniform1f(self.loc["k"], k)
         GL.glUniform1f(self.loc["zoom"], zoom)
         GL.glUniform1f(self.loc["focus"], self.opts["depth_focus"])
+        GL.glUniform1f(self.loc["hole"], 1.0 if self.hole else 0.0)
         GL.glActiveTexture(GL.GL_TEXTURE1)
         GL.glBindTexture(GL.GL_TEXTURE_2D, depth_tex)
         GL.glActiveTexture(GL.GL_TEXTURE0)
@@ -1351,9 +1374,25 @@ class Viewer:
         while not self.inbox.empty():
             self.handle(self.inbox.get_nowait())
         now = time.perf_counter()
+        dt, self.last_tick = now - self.last_tick, now
+        self.advance(now, dt)
+        self.draw_picture()
+        w, h = self.client_size()
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        GL.glViewport(0, 0, w, h)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        self.sr.weave(w, h)  # eye-tracked lenticular interlace into the back buffer
+        self.draw_over(w, h)
+        gdi32.SwapBuffers(self.hdc)
+
+    def model_news(self):
+        return self.model_r is not None and self.model_r.news()
+
+    def advance(self, now, dt):
+        """The next picture of a video, if it is time, and what else moves; a new picture goes to the graphics card."""
         if self.video:
             if self.playing:
-                self.video.clock += now - self.last_tick
+                self.video.clock += dt
             pair = self.video.poll()
             self.video.sync_audio(self.playing, now)
             if pair:
@@ -1363,15 +1402,13 @@ class Viewer:
                 if shown != self.title_s:
                     self.title_s = shown
                     self._title()
-        model_dt = now - self.last_tick
-        self.last_tick = now
         if self.scene is not None or (self.model is not None and self.mode == "model"):
             self.track_scene()
         if self.model is not None and self.mode == "model":
             cw, ch = self.client_size()
-            if self.model.settle(min(model_dt, 0.1), cw / ch, self.opts):
+            if self.model.settle(min(dt, 0.1), cw / ch, self.opts):
                 self.dirty = True
-            if self.model_r is not None and self.model_r.news():
+            if self.model_news():
                 self.dirty = True
         if self.fps > 0 and self.playing and len(self.frames) > 1:
             now = time.perf_counter()
@@ -1380,21 +1417,16 @@ class Viewer:
                 self.last_step = now
                 self.tex_dirty = True
                 self._title()
-        if self.frames:
-            if self.tex_dirty:
-                self.upload_frame()
-                self.tex_dirty = False
-                self.dirty = True
-            if self.dirty:
-                self.composite()
-                self.dirty = False
-        w, h = self.client_size()
-        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
-        GL.glViewport(0, 0, w, h)
-        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
-        self.sr.weave(w, h)  # eye-tracked lenticular interlace into the back buffer
-        self.draw_over(w, h)
-        gdi32.SwapBuffers(self.hdc)
+        if self.frames and self.tex_dirty:
+            self.upload_frame()
+            self.tex_dirty = False
+            self.dirty = True
+
+    def draw_picture(self):
+        """Into the texture to weave, if it changed."""
+        if self.frames and self.dirty:
+            self.composite()
+            self.dirty = False
 
     def draw_over(self, w, h):
         """Draw in plain 2D on top of the woven picture."""

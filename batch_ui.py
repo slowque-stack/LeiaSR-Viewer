@@ -12,10 +12,12 @@ import threading
 import time
 import traceback
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import ttk
 
 import convert
+import dialogs
 import media
+import theme
 
 INPUT_LAYOUTS = [("auto", "Auto-detect")] + [(k, media.LAYOUT_NAMES[k]) for k in media.LAYOUTS if k != "auto"]
 INPUT_VIEWS = [("auto", "Auto-detect"), ("half", "Half (squeezed)"), ("full", "Full size")]
@@ -57,7 +59,8 @@ class BatchWindow:
         b = settings.get("batch", {})
         o = settings.get("opts", {})
         root.title("%s - Batch convert" % app_name)
-        root.minsize(760, 560)
+        self.px = root.winfo_fpixels("1i") / 96.0
+        self.theme = None
 
         self.inputs = []
         self.recursive = tk.BooleanVar(value=b.get("recursive", False))
@@ -146,8 +149,8 @@ class BatchWindow:
                                                                                                 padx=6)
         ttk.Checkbutton(f, text="Swap eyes", variable=self.swap).pack(side="left", padx=(10, 0))
         ttk.Label(main, text="Strength and focus shape the two eye views made from 2D pictures and depth maps; "
-                             "stereo files keep their own views.", foreground="gray50",
-                  wraplength=900).grid(row=5, column=1, sticky="w", padx=8)
+                             "stereo files keep their own views.", style="Dim.TLabel",
+                  wraplength=int(600 * self.px), justify="left").grid(row=5, column=1, sticky="w", padx=8)
 
         f = ttk.Frame(main)
         f.grid(row=6, column=1, sticky="w", **pad)
@@ -187,7 +190,22 @@ class BatchWindow:
         root.protocol("WM_DELETE_WINDOW", self.close)
         for p in inputs:
             self._add(p)
+        self.follow_theme()
+        root.update_idletasks()
+        root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())  # everything in sight
         root.after(100, self.poll)
+
+    def follow_theme(self):
+        """Dark or light, as Windows says; looked at again now and then, as it can change."""
+        if self.theme != theme.now():
+            self.theme = theme.now()
+            theme.native(self.theme)
+            theme.paint(self.root, theme.style(self.root, self.theme, self.px))
+        self.root.after(1000, self.follow_theme)
+
+    def _ask(self, fn, *a, **kw):
+        """One of dialogs' functions, for this window."""
+        return fn(int(self.root.wm_frame(), 16), *a, **kw)
 
     # ---- inputs ---------------------------------------------------------------------
     def _add(self, p):
@@ -201,16 +219,15 @@ class BatchWindow:
         return os.path.dirname(self.inputs[-1]) if self.inputs else os.path.expanduser("~")
 
     def add_files(self):
-        pics = " ".join("*" + e for e in sorted(media.IMAGE_EXT))
-        vids = " ".join("*" + e for e in sorted(media.VIDEO_EXT))
-        for p in filedialog.askopenfilenames(parent=self.root, title="Add pictures and videos",
-                                             initialdir=self._start_dir(),
-                                             filetypes=[("Pictures and videos", pics + " " + vids),
-                                                        ("Pictures", pics), ("Videos", vids), ("All files", "*.*")]):
+        pics = ";".join("*" + e for e in sorted(media.IMAGE_EXT))
+        vids = ";".join("*" + e for e in sorted(media.VIDEO_EXT))
+        for p in self._ask(dialogs.open_files, "Add pictures and videos",
+                           [("Pictures and videos", pics + ";" + vids), ("Pictures", pics), ("Videos", vids), ("All files", "*.*")],
+                           self._start_dir()):
             self._add(p)
 
     def add_folder(self):
-        p = filedialog.askdirectory(parent=self.root, title="Add a folder", initialdir=self._start_dir())
+        p = self._ask(dialogs.open_folder, "Add a folder", self._start_dir())
         if p:
             self._add(p)
 
@@ -224,8 +241,7 @@ class BatchWindow:
         self.inputs.clear()
 
     def browse_out(self):
-        p = filedialog.askdirectory(parent=self.root, title="Save converted files in",
-                                    initialdir=self.out_dir.get() or self._start_dir())
+        p = self._ask(dialogs.open_folder, "Save converted files in", self.out_dir.get() or self._start_dir())
         if p:
             self.out_dir.set(os.path.abspath(p))
             self.out_mode.set("folder")
@@ -246,16 +262,16 @@ class BatchWindow:
         fmt = next(k for k, n, _, _ in convert.OUT_FORMATS if n == self.fmt.get())
         out_dir = self.out_dir.get().strip() if self.out_mode.get() == "folder" else None
         if self.out_mode.get() == "folder" and not out_dir:
-            messagebox.showinfo(self.root.title(), "Choose the folder to save to.", parent=self.root)
+            self._ask(dialogs.tell, self.root.title(), "Choose the folder to save to.")
             return
         try:
             strength, focus = float(self.strength.get()), float(self.focus.get())
         except (tk.TclError, ValueError):
-            messagebox.showinfo(self.root.title(), "Strength and focus must be numbers.", parent=self.root)
+            self._ask(dialogs.tell, self.root.title(), "Strength and focus must be numbers.")
             return
         files = convert.collect(self.inputs, self.recursive.get(), [out_dir] if out_dir else [])
         if not files:
-            messagebox.showinfo(self.root.title(), "There are no pictures or videos to convert.", parent=self.root)
+            self._ask(dialogs.tell, self.root.title(), "There are no pictures or videos to convert.")
             return
         half = self._key(INPUT_VIEWS, self.views.get())
         opts = convert.default_opts(depth_strength=strength, depth_focus=min(1.0, max(0.0, focus)),
@@ -347,8 +363,7 @@ class BatchWindow:
 
     def close(self):
         if self.worker:
-            if not messagebox.askyesno(self.root.title(), "A conversion is running. Stop it and close?",
-                                       parent=self.root):
+            if not self._ask(dialogs.yes_no, self.root.title(), "A conversion is running. Stop it and close?"):
                 return
             self.conv.cancel.set()
             self.worker.join(10.0)  # let it delete its half-written file
@@ -363,10 +378,6 @@ def run(inputs, settings, settings_path, estimator, app_name, icon=None, plugins
     except Exception:
         pass
     root = tk.Tk()
-    try:
-        ttk.Style(root).theme_use("vista")
-    except tk.TclError:
-        pass
     if icon and os.path.isfile(icon):
         try:
             root.iconbitmap(icon)

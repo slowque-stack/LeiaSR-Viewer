@@ -206,7 +206,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 <section id="title" data-index="title bar; status line; theme, light or dark">
 <h3>Title bar and colours</h3>
-<p>The title bar shows the file, its place in the folder, the layout that was found, the fit, convergence, 3D strength and focus, and for videos the time. The controls follow the light or dark app mode set in Windows.</p>
+<p>The title bar shows the file, its place in the folder, the layout that was found, the fit, convergence, 3D strength and focus, and for videos the time. The controls, all windows (play list, link, record, layers, plugins, batch converter), menus and messages follow the light or dark app mode set in Windows, also when it changes while they are open.</p>
 </section>
 </section>
 
@@ -491,6 +491,42 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 </section>
 
+<section id="layers" data-index="layers; several files at once; transparent; see-through; opacity; F7 key; Tab key">
+<h2>Layers: several files at once</h2>
+<p>Up to 8 files or links can be open at the same time, each in a layer of its own. The layers lie over each other, and you choose how see-through each one is. Anything the viewer opens can be in a layer: photos, videos, panoramas, 3D models, links, cameras and streams. Each keeps its own 3D settings and zoom.</p>
+<ol>
+<li>Press <kbd>F7</kbd>, or <strong>Layers</strong> on the toolbar with all buttons shown.</li>
+<li>Press <strong>Add files…</strong> and pick one or more files, or type a web address and press <strong>Add address</strong>.</li>
+<li>Pick a layer in the list and drag <strong>Opacity</strong>: at 100% it hides what is below it, at 50% you see both, at 0% it is gone. Around its picture a layer is always see-through.</li>
+</ol>
+<p>You can also hold <kbd>Ctrl</kbd> while you drop files on the window. To put something from the history, the clipboard or a scanner in a layer, press <strong>Empty layer</strong> first and then open it as usual.</p>
+<section id="layerpick" data-index="picking a layer; order of layers; sound of layers">
+<h3>The layer picked</h3>
+<p>The toolbar, the bottom bar and the keys work on the layer picked in the list, and so do the mouse and your fingers. <kbd>Tab</kbd> picks the next one. The title bar says which it is.</p>
+<ul>
+<li><strong>Move up</strong> and <strong>Move down</strong> change which layer lies over which.</li>
+<li><strong>Show</strong> hides a layer and brings it back. A hidden video waits where it is.</li>
+<li><strong>Sound</strong> lets a layer be heard. Only the first video has sound until you tick it for others.</li>
+<li><strong>Play all</strong> and <strong>Pause all</strong> are for all videos.</li>
+<li><strong>Remove</strong>, or <kbd>Delete</kbd> in the list, closes the layer. The file stays where it is.</li>
+</ul>
+</section>
+<section id="layerlink" data-index="linking layers; unlinking layers; locking a layer; unlocking a layer; locked layer">
+<h3>Link and lock</h3>
+<p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
+<p><strong>Lock</strong> keeps a layer as it is. You can't zoom, turn, fade, reorder, replace or remove it, and a linked layer doesn't change it either. You can still show or hide it, play it and hear it. Untick <strong>Lock</strong> to change it again.</p>
+<p>With the list picked, <kbd>K</kbd> links or unlinks the layer and <kbd>L</kbd> locks or unlocks it. The list and the title bar say which layers are linked or locked.</p>
+</section>
+<section id="layerheavy" data-index="layers are slow">
+<h3>When it gets slow</h3>
+<p class="note">All layers are loaded and played at the same time. Several large videos, or ordinary 2D videos that need AI depth, may be too much for the graphics card to play smoothly. Hide or pause the ones you don't need.</p>
+</section>
+<section id="layersave" data-index="saving layers">
+<h3>Saving layers</h3>
+<p><strong>Copy</strong> of the 3D picture, <strong>Record</strong>, and <strong>Save as</strong> for a picture take all layers as you see them. <strong>Save as</strong> for a video saves only that video: use <a href="#record">Record</a> for all layers. The viewer doesn't remember the layers when you close it.</p>
+</section>
+</section>
+
 <section id="plugins" data-index="plugins; upscaling; sharpening; segmentation; background, blurring or removing the; image processing">
 <h2>Plugins: upscaling, cut-outs and more</h2>
 <p>Plugins process the picture before you see it, in 2D and 3D. They work on photos, videos, panoramas, cameras and streams, but not on 3D models. 3D scenes made by Apple SHARP use the original photo.</p>
@@ -513,7 +549,8 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 <section id="pluginadd" data-index="installing a plugin; plugins folder; writing a plugin">
 <h3>Adding more</h3>
-<p><strong>Install…</strong> adds a plugin from a <code>.zip</code> file. Or put its folder in the plugins folder (<strong>Open folder</strong>) and press <strong>Look again</strong>.</p>
+<p><strong>Install…</strong> adds a plugin from a <code>.zip</code> file. Or put its folder in the plugins folder (<strong>Open folder</strong>) and press <strong>Look again</strong>. Rest the mouse on a button in this window, or hold a finger on it, for a bubble that explains it.</p>
+<p><strong>Uninstall…</strong>, or <kbd>Delete</kbd> in the list, removes a plugin you added, with its settings. Its files go to the Recycle Bin, so you can get them back. The plugins that came with the viewer can't be removed: switch them off instead.</p>
 <p class="note">A plugin is a program. Once it is on, it can do anything on this PC that you can. Turn on only plugins from people you trust.</p>
 <p>To write one yourself, read <code>README.md</code> in the <code>plugins</code> folder beside the program. It takes a small settings file and a few lines of Python.</p>
 </section>
@@ -671,6 +708,8 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>F11</kbd>, double-click</td><td><a href="#fullscreen">Full screen</a> or window</td></tr>
 <tr><td><kbd>A</kbd></td><td><a href="#fullscreen">Always on top</a></td></tr>
 <tr><td><kbd>T</kbd>, click</td><td>Show or hide the <a href="#toolbar">toolbar</a></td></tr>
+<tr><td><kbd>F7</kbd></td><td><a href="#layers">Layers</a>: several files or links at once</td></tr>
+<tr><td><kbd>Tab</kbd></td><td>Pick the next layer</td></tr>
 <tr><td><kbd>J</kbd></td><td>The Plugins window</td></tr>
 <tr><td><kbd>W</kbd></td><td>With or without plugins</td></tr>
 <tr><td><kbd>F1</kbd></td><td>The list of keys on the screen</td></tr>
@@ -743,6 +782,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE786;</i>Slideshow</td><td>Play this folder as a slideshow. Pictures stay for the time on the next button; videos play through once. Tap again to stop.</td><td>F5</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE916;</i>5 s</td><td>How long each picture stays on screen in a slideshow. Tap to step through 3, 5, 10, 20, 30 and 60 seconds.</td><td>+ / − during a slideshow</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE90B;</i>Play list</td><td>Show or hide the play list: your own list of pictures and videos from any folders, in the order you choose. Play shows it as a slideshow; Save list keeps it as an .m3u8 file. Lit while next and previous go through the list.</td><td>Ctrl+L,  Insert adds this file</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7C4;</i>Layers</td><td>Show several files or links at once, over each other, each as see-through as you like. Opens the window to add, order and fade them. Lit while there is more than one.</td><td>F7,  Tab picks the next one</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8C8;</i>Copy</td><td>Pick what to copy: this file and its picture (for a video, the frame on screen), or the picture in a 3D format such as side by side, made as you see it now. Paste the file in File Explorer or a chat, or the picture in a photo editor or document.</td><td>Ctrl+C</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE77F;</i>Paste</td><td>Open what you copied: a picture from another program, a picture or video file, a folder, or a file path.</td><td>Ctrl+V</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE768;</i>Play, Pause, Turn</td><td>Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.</td><td>Space</td></tr>

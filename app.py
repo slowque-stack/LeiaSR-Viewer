@@ -8,8 +8,10 @@ files use their depth map; ordinary 2D photos and videos get an AI depth map
 """
 
 import argparse
+import contextlib
 import ctypes
 import ctypes.wintypes as wt
+import itertools
 import json
 import os
 import re
@@ -80,6 +82,7 @@ except Exception as _e:  # depth is optional; stereo files still work without it
 import leiasr_core as core  # noqa: E402
 import media  # noqa: E402
 import convert  # noqa: E402
+from dialogs import OPENFILENAMEW, comdlg32  # noqa: E402
 import toolbar  # noqa: E402
 import nav  # noqa: E402
 import waiting  # noqa: E402
@@ -87,6 +90,8 @@ import picture  # noqa: E402
 import clipboard  # noqa: E402
 import download  # noqa: E402
 import panels  # noqa: E402
+import layers  # noqa: E402
+import theme  # noqa: E402
 import live  # noqa: E402
 import record  # noqa: E402
 import weblink  # noqa: E402
@@ -115,7 +120,6 @@ _add_depth_pro()
 
 user32, kernel32 = core.user32, core.kernel32
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
 
 WM_DROPFILES, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE = 0x0233, 0x0203, 0x0202, 0x0200, 0x0003
 WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP = 0x0201, 0x0204, 0x0205, 0x0207, 0x0208
@@ -126,10 +130,9 @@ shell32.DragAcceptFiles.argtypes = [wt.HWND, wt.BOOL]
 shell32.DragQueryFileW.argtypes = [wt.HANDLE, wt.UINT, wt.LPWSTR, wt.UINT]
 shell32.DragQueryFileW.restype = wt.UINT
 shell32.DragFinish.argtypes = [wt.HANDLE]
-user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
 user32.IsIconic.argtypes = [wt.HWND]
-VK_CONTROL, VK_F1 = 0x11, 0x70
+VK_CONTROL, VK_F1, VK_F7, VK_TAB = 0x11, 0x70, 0x76, 0x09
 HISTORY_MAX, HISTORY_SHOWN = 30, 20
 # formats that make one picture, with their menu letters (all different, so one key picks)
 COPY_FORMATS = [("sbs", "S"), ("hsbs", "h"), ("sbs_rl", "c"), ("tb", "T"), ("htb", "b"), ("anaglyph", "A"),
@@ -146,21 +149,6 @@ user32.TrackPopupMenu.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int,
 user32.DestroyMenu.argtypes = [wt.HMENU]
 MF_STRING, MF_GRAYED, MF_CHECKED, MF_SEPARATOR = 0x0, 0x1, 0x8, 0x800
 TPM_RETURNCMD, TPM_NONOTIFY = 0x0100, 0x0080
-
-
-class OPENFILENAMEW(ctypes.Structure):
-    _fields_ = [("lStructSize", wt.DWORD), ("hwndOwner", wt.HWND), ("hInstance", wt.HINSTANCE),
-                ("lpstrFilter", wt.LPCWSTR), ("lpstrCustomFilter", wt.LPWSTR), ("nMaxCustFilter", wt.DWORD),
-                ("nFilterIndex", wt.DWORD), ("lpstrFile", wt.LPWSTR), ("nMaxFile", wt.DWORD),
-                ("lpstrFileTitle", wt.LPWSTR), ("nMaxFileTitle", wt.DWORD), ("lpstrInitialDir", wt.LPCWSTR),
-                ("lpstrTitle", wt.LPCWSTR), ("Flags", wt.DWORD), ("nFileOffset", wt.WORD),
-                ("nFileExtension", wt.WORD), ("lpstrDefExt", wt.LPCWSTR), ("lCustData", wt.LPARAM),
-                ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wt.LPCWSTR), ("pvReserved", ctypes.c_void_p),
-                ("dwReserved", wt.DWORD), ("FlagsEx", wt.DWORD)]
-
-
-comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-comdlg32.GetSaveFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
 VK_F5, VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT = 0x74, 0xBB, 0xBD, 0x6B, 0x6D
 VK_F12 = 0x7B
 SLIDE_SECONDS = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60]
@@ -168,7 +156,7 @@ SLIDE_SECONDS = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60]
 
 def message_box(text, error=True):
     # MB_TOPMOST: not hidden behind the viewer when it is always on top
-    user32.MessageBoxW(None, text, APP_NAME, (0x10 if error else 0x40) | 0x40000)
+    theme.message(None, text, APP_NAME, (0x10 if error else 0x40) | 0x40000)
 
 
 def resource(*parts):
@@ -209,6 +197,7 @@ HELP_LINES = [
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
+    ("Layers", "F7 several files or links over each other,  Tab the next one,  Ctrl+drop adds"),
     ("Plugins", "J their window: upscaling, segmentation and other processing,  W with / without them"),
     ("Help / quit", "F1 these keys,  Ctrl+F1 the full help with search,  Esc quit"),
 ]
@@ -259,6 +248,8 @@ TOOLBAR_TIPS = {
     "playlist": ("Play list", "Show or hide the play list: your own list of pictures and videos from any "
                  "folders, in the order you choose. Play shows it as a slideshow; Save list keeps it as an "
                  ".m3u8 file. Lit while next and previous go through the list.", "Ctrl+L,  Insert adds this file"),
+    "layers": ("Layers", "Show several files or links at once, over each other, each as see-through as you like. Opens the "
+               "window to add, order and fade them. Lit while there is more than one.", "F7,  Tab picks the next one"),
     "history": ("History", "The files you opened lately, newest first: tap one to open it again. "
                 "Clear history at the end of the list empties it.", "Ctrl+H"),
     "ontop": ("Always on top", "Keep the viewer above other windows, even when you work in another "
@@ -348,7 +339,7 @@ TOOLBAR_WHY_OFF = {
 }
 
 
-# ---- Windows theme ---------------------------------------------------------------------
+# ---- the card: the welcome, the keys, errors --------------------------------------------
 dwmapi = ctypes.WinDLL("dwmapi")
 dwmapi.DwmSetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
@@ -358,20 +349,6 @@ THEMES = {  # background, title, subtitle, key, value
     "dark": ((18, 20, 26), (235, 238, 245), (150, 200, 255), (170, 175, 190), (235, 238, 245)),
     "light": ((243, 244, 247), (24, 26, 32), (0, 95, 184), (95, 100, 115), (24, 26, 32)),
 }
-
-
-def system_dark():
-    """Windows 'Choose your app mode': True for Dark. LEIASR_THEME=light/dark overrides it."""
-    forced = os.environ.get("LEIASR_THEME", "").lower()
-    if forced in ("light", "dark"):
-        return forced == "dark"
-    import winreg
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
-            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
-    except OSError:
-        return False  # Windows default is Light
 
 
 def render_card(title, subtitle="", lines=(), w=1920, h=1080, theme="dark"):
@@ -442,10 +419,18 @@ def save_settings(s):
 
 
 # ---- the app ----------------------------------------------------------------------------
+@layers.holds
 class App(core.Viewer):
     KEEP = ("fit", "convergence", "swap", "depth_strength", "depth_focus", "lookaround")
 
     def __init__(self, monitor, fullscreen, settings):
+        self.layers = [layers.Layer()]  # from the bottom up (F7)
+        self.cur = self.active = self.layers[0]  # the one being worked on, and the one the keys and buttons are for
+        self.stack = layers.Stack()
+        self.mark = None  # how the active layer was at the last step, for linked and locked ones
+        self.tokens = itertools.count(1)  # for load_token and dl_token: no two layers have the same
+        self.seen = None  # what the picture was last put together for: the window, 2D or 3D, the layers
+        self.news = False  # the splats of a 3D model got a new order
         super().__init__(monitor, fullscreen)
         self.settings = settings
         for k in self.KEEP:
@@ -547,7 +532,7 @@ class App(core.Viewer):
     def set_depth_model(self, key):
         """Use another depth model; one that isn't on disk yet is downloaded first, if you agree."""
         if self.model_dl:
-            if user32.MessageBoxW(self.hwnd, "The %s depth model is still downloading. Stop the download?\n\n"
+            if theme.message(self.hwnd, "The %s depth model is still downloading. Stop the download?\n\n"
                                   "It resumes where it stopped when you pick the model again."
                                   % depth_models.MODELS[self.model_dl[0]]["name"], APP_NAME, 0x24) == 6:
                 self.model_dl[1] = True
@@ -561,7 +546,7 @@ class App(core.Viewer):
                     "videos, but is several times slower than Small, so videos may not play smoothly.\n\n"
                     "License: %s.\n\nIt is saved in:\n%s\n\nDownload it now?"
                     % (m["name"], m["file"], depth_models.size_text(key), m["license"], depth_models.FOLDER))
-            if user32.MessageBoxW(self.hwnd, text, APP_NAME, 0x24) != 6:  # MB_YESNO | MB_ICONQUESTION
+            if theme.message(self.hwnd, text, APP_NAME, 0x24) != 6:  # MB_YESNO | MB_ICONQUESTION
                 return False
             self._download_model(key)
             return
@@ -572,8 +557,9 @@ class App(core.Viewer):
             threading.Thread(target=old.close, daemon=True).start()
         self.settings["depth_model"] = key
         self.show_note("AI depth: %s model" % m["name"])
-        if self.mode == "depth" and (self.path or self.live) and not self.card_args:
-            self.reload()
+        for y in self.each():
+            if self.mode == "depth" and (self.path or self.live) and not self.card_args:
+                self.reload()
 
     def _download_model(self, key):
         name = depth_models.MODELS[key]["name"]
@@ -613,8 +599,9 @@ class App(core.Viewer):
         self.show_note("3D scene (Apple SHARP) %s" % ("on, for 2D photos" if self.scene_on else "off: AI depth"))
         if self.toolbar:
             self.toolbar.refresh()
-        if (self.path or self.live) and not self.card_args and self.mode != "model":
-            self.reload()
+        for y in self.each():
+            if (self.path or self.live) and not self.card_args and self.mode != "model":
+                self.reload()
 
     def sharp_service(self):
         with self.est_lock:
@@ -721,7 +708,8 @@ class App(core.Viewer):
                toggled=lambda: self.slideshow),
              B("interval", "\uE916", lambda: "%d s" % self.slide_secs, interval),
              B("playlist", "\uE90B", "Play list", lambda: self.panels.toggle_playlist(),
-               toggled=lambda: self.in_playlist)],
+               toggled=lambda: self.in_playlist),
+             B("layers", "\uE7C4", "Layers", lambda: self.panels.toggle_layers(), toggled=lambda: len(self.layers) > 1)],
             [B("copy", "\uE8C8", "Copy", lambda: self.copy_menu(self._button_anchor("copy")), lambda: has_view() and not self.card_args),
              B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
             [B("play", lambda: "\uE769" if (self.spin if turns() else self.playing) else "\uE768",
@@ -822,34 +810,29 @@ class App(core.Viewer):
 
     def zoom_model(self, factor, at=(0.5, 0.5)):
         """at: for an ordinary picture, the place in the window that stays where it is."""
-        v = self.zoomable()
-        if v is not None:
-            if v is self.look:
-                v.zoom_by(factor, at)
+        if self.zoomable() is not None:
+            self.change_views(lambda v: v.zoom_by(factor, at) if v is self.look else v.zoom_by(factor))
+            if self.zoomable() is self.look:
                 self.nav.poke()
-            else:
-                v.zoom_by(factor)
-            self.dirty = True
             self._title()
 
     def pan_model(self, dx, dy):
         """Move the model by pixels on the screen, right and down."""
         cw, ch = self.client_size()
-        self.dirty = True
-        if self.zoomable() is self.look:
-            self.look.drag(dx / cw, dy / ch)
-            return
-        if self.mode != "model":
-            self.pano.drag(dx / ch, dy / ch, cw / ch)
-            return
-        unit = 2.0 * model_view.window(cw / ch, self.opts)[1] / ch
-        self.model.move(dx * unit, -dy * unit, self.opts)
+
+        def move(v):
+            if v is self.look:
+                v.drag(dx / cw, dy / ch)
+            elif v is self.pano:
+                v.drag(dx / ch, dy / ch, cw / ch)
+            else:
+                unit = 2.0 * model_view.window(cw / ch, self.opts)[1] / ch
+                v.move(dx * unit, -dy * unit, self.opts)
+        self.change_views(move)
 
     def reset_model(self):
         self._set_zone(None)
-        v = self.zoomable()
-        if v is not None:
-            v.glide(v.away if v is self.look else lambda: v.reset(self._aspect()))
+        self.change_views(lambda v: v.glide(v.away if v is self.look else lambda: v.reset(self._aspect())))
 
     def hide_controls(self):
         """The bottom bar's Hide button: nothing but the picture, until a click on it or T."""
@@ -894,7 +877,7 @@ class App(core.Viewer):
         v = self.zoomable()
         if zone and v is not None and min(abs(zone[2] - zone[0]), abs(zone[3] - zone[1])) >= 8:
             part = [min(1.0, max(0.0, v / size)) for v, size in zip(zone, (cw, ch, cw, ch))]
-            v.glide(lambda: v.zoom_to(*part, cw / ch, self.opts))
+            self.change_views(lambda v: v.glide(lambda: v.zoom_to(*part, cw / ch, self.opts)))
 
     def draw_over(self, w, h):
         """The rectangle of a zone being drawn."""
@@ -931,9 +914,9 @@ class App(core.Viewer):
         elif vk == core.VK_ESCAPE and self.zone is not None:
             self.arm_zone()
         elif vk in (core.VK_LEFT, core.VK_RIGHT):
-            m.turn((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
+            self.turn_views((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
         elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
-            m.zoom_by(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
+            self.zoom_model(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
         elif vk == ord("U"):
             m.next_up(self._aspect())
         elif vk == ord("I"):
@@ -965,12 +948,13 @@ class App(core.Viewer):
         self.save_state()
         if self.panels:
             self.panels.plugins_refresh()
-        if self.mode == "model" or self.card_args or not (self.path or self.live):
-            pass
-        elif self.video is None:
-            self.reload()
-        elif not self.playing and not getattr(self.video, "live", False):
-            self.seek_to(self.video.shown)  # the same frame again; while it plays, the next ones have it
+        for y in self.each():
+            if self.mode == "model" or self.card_args or not (self.path or self.live):
+                pass
+            elif self.video is None:
+                self.reload()
+            elif not (self.playing and y.visible) and not getattr(self.video, "live", False):
+                self.seek_to(self.video.shown)  # the same frame again; while it plays, the next ones have it
         self._title()
 
     def _frames(self, frame_fn, layout, path=""):
@@ -979,7 +963,7 @@ class App(core.Viewer):
 
     def _still_chain(self, token, path):
         return self.plugins.chain(path=path, status=lambda text: self._status(token, text),
-                                  stop=lambda: token != self.load_token)
+                                  stop=lambda: not any(y.load_token == token for y in list(self.layers)))
 
     # ---- panoramas ------------------------------------------------------------------------
     def _pano_id(self, path=None):
@@ -1000,6 +984,8 @@ class App(core.Viewer):
 
     def pano_menu(self, anchor=None):
         """Y: a menu of the ways a file can hold a panorama, the one in use ticked."""
+        if self.refuse():
+            return
         if not (self.path or self.live) or self.mode == "model":
             self.show_note("panorama formats are for pictures and videos")
             return
@@ -1031,6 +1017,8 @@ class App(core.Viewer):
 
     def next_proj(self):
         """V: the next way to draw the panorama."""
+        if self.refuse():
+            return
         if self.pano is None:
             self.show_note("views are for panoramas: press Y if this is one")
             return
@@ -1055,9 +1043,9 @@ class App(core.Viewer):
         elif vk == ord("Z") or vk == core.VK_ESCAPE and self.zone is not None:
             self.arm_zone()
         elif vk in (core.VK_LEFT, core.VK_RIGHT):
-            v.turn((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
+            self.turn_views((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
         elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
-            v.zoom_by(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
+            self.zoom_model(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
         elif vk in (core.VK_OEM_4, core.VK_OEM_6) and v.can_widen() and self.video is None:
             v.widen(1.05 if vk == core.VK_OEM_6 else 1 / 1.05)
         else:
@@ -1147,10 +1135,9 @@ class App(core.Viewer):
             cw, ch = self.client_size()
             if v is self.look:
                 self.pan_model(x - x0, y - y0)
-            elif what == "turn" and v is self.pano:
-                v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, at=((x - cw / 2) / ch, (y - ch / 2) / ch))
             elif what == "turn":
-                v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts)
+                self.change_views(lambda v: v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, at=((x - cw / 2) / ch, (y - ch / 2) / ch))
+                                  if v is self.pano else v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts), turn=True)
             else:
                 self.pan_model(x - x0, y - y0)
             self.dirty = True
@@ -1173,6 +1160,8 @@ class App(core.Viewer):
     def view_source(self, fmt, height=2160):
         """What is on screen, as convert.render takes it, and the settings to render it with."""
         o = self.opts
+        if self.stacked():  # all layers, with their 3D settings in them
+            return self.screen_pair(height), convert.default_opts(ref_w=self.eye_w)
         opts = convert.default_opts(**{k: o[k] for k in ("depth_strength", "depth_focus", "swap", "convergence")})
         opts["ref_w"] = self.eye_w
         if self.mode == "model":  # drawn now, as it is turned; formats with one picture or a depth map get those
@@ -1195,14 +1184,15 @@ class App(core.Viewer):
         self.show_note("2D: the picture shows flat" if self.flat else "3D")
 
     def set_model(self, view):
-        if view is not self.model:
+        if view is not self.model and self.cur is self.active:
             self._set_zone(None)
             if self.nav is not None:
                 self.nav.poke()
         super().set_model(view)
 
     def _title(self):
-        super()._title()
+        with self.on(self.active):
+            super()._title()
         if getattr(self, "toolbar", None):
             self.toolbar.refresh()
 
@@ -1213,9 +1203,9 @@ class App(core.Viewer):
 
     def apply_theme(self):
         """Title bar and on-screen cards follow Windows' app mode (Settings > Personalization > Colors)."""
-        self.theme = "dark" if system_dark() else "light"
-        on = ctypes.c_int(1 if self.theme == "dark" else 0)
-        dwmapi.DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(on), 4)
+        self.theme = theme.now()
+        theme.native(self.theme)
+        theme.title_bar(self.hwnd, self.theme)
         # repaint the frame now, not on the next activation
         user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
         if self.card_args:
@@ -1225,7 +1215,7 @@ class App(core.Viewer):
 
     def _proc(self, hwnd, msg, wp, lp):
         if msg == WM_SETTINGCHANGE and lp and ctypes.wstring_at(lp) == "ImmersiveColorSet":
-            if self.theme != ("dark" if system_dark() else "light"):
+            if self.theme != theme.now():
                 self.apply_theme()
             return 0
         if msg == 0x0006 and wp & 0xFFFF and getattr(self, "on_top", False):  # WM_ACTIVATE: on top again after the help
@@ -1247,6 +1237,9 @@ class App(core.Viewer):
                 shell32.DragQueryFileW(wp, i, buf, 32768)
                 paths.append(buf.value)
             shell32.DragFinish(wp)
+            if len(self.layers) < layers.MAX and user32.GetKeyState(VK_CONTROL) < 0:
+                self.open_layers(paths)  # with Ctrl: on top of what is there
+                return 0
             path = next((p for p in paths if media.kind(p) or panels.is_playlist(p)), None) or first_in_folders(paths)
             if path:
                 self.open(path)
@@ -1314,6 +1307,10 @@ class App(core.Viewer):
 
     def _key(self, vk):
         ctrl = user32.GetKeyState(VK_CONTROL) < 0
+        sizes = self.mode == "model" or self.pano is not None and self.video is None
+        if not ctrl and (vk in (ord("L"), ord("H")) or self.mode == "model" and vk in (ord("U"), ord("I")) or
+                         sizes and vk in (core.VK_OEM_4, core.VK_OEM_6)) and self.refuse():
+            return
         if self.mode == "model" and self._model_key(vk, ctrl):
             return
         if self.mode != "model" and self.turnable() is not None and self._pano_key(vk, ctrl):
@@ -1322,6 +1319,12 @@ class App(core.Viewer):
             return
         if vk == ord("O"):
             self.open_dialog()
+        elif vk == ord("0") and not ctrl and self.active.linked:
+            if not self.refuse():
+                for y in self.together():
+                    y.put("convergence", 0)
+                self.mark = None
+                self._title()
         elif vk == ord("N") or (vk == core.VK_RIGHT and ctrl):
             self.step_file(1)
         elif vk == ord("P") or (vk == core.VK_LEFT and ctrl):
@@ -1347,6 +1350,10 @@ class App(core.Viewer):
             self.set_on_top(not self.on_top)
         elif vk == ord("J") and not ctrl:
             self.plugins_window()
+        elif vk == VK_F7:
+            self.panels.toggle_layers()
+        elif vk == VK_TAB and not ctrl:
+            self.next_layer()
         elif vk == ord("W") and not ctrl:
             self.set_plugins(not self.plugins.on)
         elif vk == ord("D"):
@@ -1404,7 +1411,7 @@ class App(core.Viewer):
 
     def _title_prefix(self):
         if not self.path and not self.live:
-            return APP_NAME + " | " + self._rec_status()
+            return APP_NAME + " | " + self._layer_name() + self._rec_status()
         lay, half = self.resolved
         name = media.LAYOUT_NAMES.get(lay, lay)
         if self.layout_choice == "auto" and lay and lay != "model":
@@ -1433,7 +1440,15 @@ class App(core.Viewer):
             status += " | " + self.note
         status += self._rec_status()
         shown = os.path.basename(self.path) if self.path else live.describe(self.live)
-        return "%s%s | %s%s | " % (shown, pos, name, status)
+        return "%s%s%s | %s%s | " % (self._layer_name(), shown, pos, name, status)
+
+    def _layer_name(self):
+        """Which layer the keys and the title are for, when there are several."""
+        n, y = len(self.layers), self.active
+        how = ", ".join(t for t, on in (("linked", y.linked), ("locked", y.locked)) if on)
+        if n == 1:
+            return "locked: " if y.locked else ""
+        return "layer %d of %d%s: " % (self.layers.index(y) + 1, n, " (%s)" % how if how else "")
 
     def _rec_status(self):
         if not self.recorder:
@@ -1489,10 +1504,15 @@ class App(core.Viewer):
 
     def open(self, path, keep_list=False, front=True):
         path = os.path.abspath(path)
+        if self.refuse(self.cur):
+            if self.slideshow:
+                self.set_slideshow(False)
+            return
         if panels.is_playlist(path):  # an .m3u / .m3u8 file: load it and play it
             self.load_playlist(path, play=True)
             return
-        self.dl_token += 1  # a download still running is no longer wanted
+        self.dl_token = next(self.tokens)  # a download still running is no longer wanted
+        self.dl_busy = None
         self.live = None
         self._remember(path, stepping=keep_list)
         if not keep_list or path not in self.files:
@@ -1509,8 +1529,9 @@ class App(core.Viewer):
             self.show_help()
             return
         self.help_shown = False
+        self.cur.error = ""
         self.slide_ready = False
-        self.load_token += 1
+        self.load_token = next(self.tokens)
         token, path = self.load_token, self.path or self.live
         if self.video is not None and getattr(self.video, "live", False):
             self.video.close()  # a camera opens only once: free it for the new connection
@@ -1707,7 +1728,9 @@ class App(core.Viewer):
     # ---- live: cameras, streams, scanners (Ctrl+U) --------------------------------------
     def open_live(self, source):
         """Show a camera ("camera:Name") or a stream link live."""
-        self.dl_token += 1
+        if self.refuse(self.cur):
+            return
+        self.dl_token = next(self.tokens)
         if self.slideshow:
             self.set_slideshow(False)
         if not source.startswith(live.CAMERA_PREFIX):
@@ -1723,8 +1746,7 @@ class App(core.Viewer):
 
     def scan(self):
         """Windows' scan dialog; the scanned picture opens like a file."""
-        self.dl_token += 1
-        token = self.dl_token
+        self.dl_token = token = next(self.tokens)
         self.dl_url = ""
         self.show_note("scanning: choose the scanner and press Scan in the Windows dialog", 0)
 
@@ -1743,7 +1765,7 @@ class App(core.Viewer):
     def toggle_record(self):
         if self.recorder:
             self.stop_record()
-        elif not self.live and (not self.path or self.card_args or not self.frames):
+        elif not self.stacked() and not self.live and (not self.path or self.card_args or not self.frames):
             self.show_note("nothing to record: open a picture, video, camera or stream first")
         else:
             self.panels.record_dialog()
@@ -1778,6 +1800,11 @@ class App(core.Viewer):
             if r.error:
                 self.stop_record("recording stopped: %s" % r.error)
                 message_box("Recording to %s stopped:\n\n%s" % (r.name, r.error))
+            elif self.stacked():
+                now = time.perf_counter()
+                if self.stack.count != self.rec_key and now - self.rec_at >= 1 / 31.0:
+                    self.rec_key, self.rec_at = self.stack.count, now
+                    r.push(self.screen_pair(), convert.default_opts())
             elif self.mode == "model" and self.model is not None and not self.card_args:
                 o, now = self.opts, time.perf_counter()
                 key = (self.model.key(), o["depth_strength"], o["depth_focus"], o["swap"], self._aspect(),
@@ -1844,7 +1871,7 @@ class App(core.Viewer):
             self.show_note("a cubemap video can't be converted to 3D as a file: record what you see with R")
             return
         if self.export:
-            if user32.MessageBoxW(self.hwnd, "An export is still running. Stop it?", APP_NAME, 0x24) == 6:
+            if theme.message(self.hwnd, "An export is still running. Stop it?", APP_NAME, 0x24) == 6:
                 self.export.cancel.set()
             return
         video = media.kind(self.path) == "video"
@@ -1907,7 +1934,9 @@ class App(core.Viewer):
         src = None
         if self.pano is not None and video:  # the whole of it, as the file holds it
             opts["layout"] = self.resolved[0]
-        if self.mode == "model" or self.pano is not None and not video:
+        if self.stacked() and video:
+            self.show_note("saving only the video of this layer: Record (R) saves what you see", 12)
+        if self.stacked() and not video or self.mode == "model" or self.pano is not None and not video:
             try:
                 src, now = self.view_source(fmt)
             except Exception as e:
@@ -1998,7 +2027,7 @@ class App(core.Viewer):
 
     def clear_history(self):
         n = len(self.history)
-        if user32.MessageBoxW(self.hwnd, "Clear the list of %d recent file%s?" % (n, "" if n == 1 else "s"),
+        if theme.message(self.hwnd, "Clear the list of %d recent file%s?" % (n, "" if n == 1 else "s"),
                               APP_NAME, 0x24) != 6:  # MB_YESNO | MB_ICONQUESTION -> IDYES
             return
         self.history = []
@@ -2076,13 +2105,16 @@ class App(core.Viewer):
     def set_volume(self, v):
         """The viewer's own sound level (0-1), apart from Windows' volume; kept for next time."""
         self.volume = v
-        self.muted = False
+        self.muted = self.active.hushed = False
+        self.active.heard = True
         self.settings["volume"] = round(v, 2)
-        self._apply_volume()
+        for y in self.each():
+            self._apply_volume()
         self._title()
 
     def toggle_mute(self):
-        self.muted = not self.muted
+        self.muted, self.active.hushed = not self.muted, False
+        self.active.heard = not self.muted
         self._apply_volume()
         self._title()
 
@@ -2117,11 +2149,12 @@ class App(core.Viewer):
         if live.is_link_source(url):
             self.open_live(url)
             return
-        self.dl_url = url
+        if then != "playlist" and self.refuse(self.cur):
+            return
+        self.dl_url, self.cur.error = url, ""
         self.recent_urls = ([url] + [u for u in self.recent_urls if u != url])[:10]
         self.settings["recent_urls"] = self.recent_urls
-        self.dl_token += 1
-        token = self.dl_token
+        self.dl_token = token = next(self.tokens)
         name = os.path.basename(url.split("?")[0].rstrip("/")) or url
         self.show_note("downloading %s\u2026" % name, 0)
         self.dl_busy = (token, self.note)
@@ -2135,7 +2168,7 @@ class App(core.Viewer):
 
         def work():
             try:
-                path = download.fetch(url, progress, lambda: self.dl_token != token, referer)
+                path = download.fetch(url, progress, lambda: not any(y.dl_token == token for y in list(self.layers)), referer)
                 if then == "playlist":  # the download folder is cleared after a day
                     path = download.keep(path)
                 self.inbox.put({"cmd": "dl_done", "dl": token, "path": path, "then": then})
@@ -2268,7 +2301,8 @@ class App(core.Viewer):
             return
         src, opts = self.view_source(fmt)
         opts["pad169"] = self.settings.get("batch", {}).get("pad169", True)
-        path, video = self.path, bool(self.path) and media.kind(self.path) == "video"
+        path = None if self.stacked() else self.path  # of several layers, just the picture
+        video = bool(path) and media.kind(path) == "video"
         depth_fn = None
         if fmt == "rgbd" and src["mode"] != "depth":  # a stereo picture: AI depth of the left view
             import depth
@@ -2282,7 +2316,7 @@ class App(core.Viewer):
                 if fmt:
                     items = clipboard.encode_picture(convert.render(fmt, src, opts, depth_fn)[0][1])
                     done = "copied as %s" % convert.FORMAT_NAMES[fmt].lower()
-                elif path is None:  # a camera or stream: just the picture
+                elif path is None:  # a camera, a stream or layers: just the picture
                     items = clipboard.encode_picture(convert.render("2d", src, opts, None)[0][1])
                     done = "copied this picture"
                 else:
@@ -2399,6 +2433,11 @@ class App(core.Viewer):
             return "downloading the %s depth model %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]), True
         if self.export:
             return self.export_status, True
+        for y in self.each():
+            if y is not self.active and y.visible:
+                text = self.dl_busy[1] if self.dl_busy else self.status if not self.slide_ready and not y.blank() else ""
+                if text:
+                    return "layer %d: %s" % (self.layers.index(y) + 1, text), True
         return ("copying\u2026" if self.copying else ""), True
 
     def step(self):
@@ -2428,13 +2467,24 @@ class App(core.Viewer):
             self.note_clear = 0.0
             self.note = ""
             self._title()
+        self.sync()
+        for y in self.each():
+            self._move(dt)
+        if self.nav:
+            self.nav.tick(now)
+        super().step()
+        self._record_step()
+
+    def _move(self, dt):
+        """What moves in a layer besides a video: a model that turns, a view that glides."""
         v = self.video
-        if v is not None and getattr(v, "live", False) and v.error != getattr(self, "live_error", ""):
+        if v is not None and getattr(v, "live", False) and v.error != self.live_error:
             self.live_error = v.error  # lost, reconnecting, back
             self._title()
         turned = self.turnable()
         if self.spin and turned is not None and (turned is self.model or self.video is None and not self.slideshow) and \
-                (self.drag is None or self.drag[0] != "turn") and self.nav.held is None and not turned.gliding:
+                (self.cur is not self.active or (self.drag is None or self.drag[0] != "turn") and self.nav.held is None) and \
+                not turned.gliding:
             turned.spin(min(dt, 0.1))
             self.dirty = True
         if turned is not None and turned.glide_on(min(dt, 0.1)):
@@ -2448,13 +2498,264 @@ class App(core.Viewer):
             if self.look.settle(self.frames[self.frame_i % len(self.frames)] if stereo else None,
                                 self.video is not None, min(dt, 0.1)):
                 self.dirty = True
-        if self.nav:
-            self.nav.tick(now)
-        super().step()
-        self._record_step()
+
+    # ---- layers (F7, Tab) ---------------------------------------------------------------
+    @contextlib.contextmanager
+    def on(self, layer):
+        """Work on another layer for a moment."""
+        was, self.cur = self.cur, layer
+        try:
+            yield
+        finally:
+            self.cur = was
+
+    def each(self):
+        """for y in self.each(): the body works on that layer."""
+        for y in list(self.layers):
+            with self.on(y):
+                yield y
+
+    def select_layer(self, layer):
+        """The keys, the toolbar and the bottom bar are for this one from now on."""
+        if layer is self.active or layer not in self.layers:
+            return
+        self.sync()
+        self._set_zone(None)
+        self.drag = self.mark = None
+        self.active = self.cur = layer
+        self.bar_addr, self.bar_next = None, 0.0
+        self.nav.poke()
+        self._title()
+        self.panels.refresh()
+
+    def next_layer(self):
+        if len(self.layers) < 2:
+            self.show_note("there is one layer: press F7 to add more")
+            return
+        i = (self.layers.index(self.active) + 1) % len(self.layers)
+        self.select_layer(self.layers[i])
+        self.show_note("layer %d of %d: %s" % (i + 1, len(self.layers), self.layer_title(self.active)), 3)
+
+    def layer_title(self, y):
+        if y.path:
+            return os.path.basename(y.path)
+        return live.describe(y.live) if y.live else os.path.basename(y.dl_url.split("?")[0].rstrip("/")) or "empty"
+
+    def add_layer(self):
+        """A layer for the next file, above the one picked, and pick it. None: there are too many."""
+        if self.active.blank():
+            return self.active
+        if len(self.layers) >= layers.MAX:
+            self.show_note("there are %d layers, which is the most" % layers.MAX)
+            return None
+        old, new = self.active, layers.Layer()
+        new.opts = dict(old.opts, par=(1.0, 1.0), convergence=0)
+        new.format_choice = old.format_choice
+        with self.on(new):
+            self.make_textures()
+        if old.help_shown or old.card_args:  # the list of keys covers everything: back to its file
+            self.reload()
+        self.layers.insert(self.layers.index(old) + 1, new)
+        self.select_layer(new)
+        return new
+
+    def open_layers(self, items):
+        """Each file, folder, link or camera in a layer of its own. -> those that can't be opened."""
+        bad = []
+        for text in items:
+            before = self.active
+            new = self.add_layer()
+            if new is None:
+                bad.append(text)
+            elif not self.open_address(text):
+                bad.append(text)
+                if new is not before:
+                    self.remove_layer(new)
+                    self.select_layer(before)
+        if bad and len(self.layers) < layers.MAX:
+            self.show_note("can't open %s" % ", ".join(os.path.basename(b) or b for b in bad), 10)
+        return bad
+
+    def remove_layer(self, layer):
+        """Only this one, also when it is linked."""
+        if layer not in self.layers or self.refuse(layer):
+            return
+        i = self.layers.index(layer)
+        last = len(self.layers) == 1
+        if layer is self.active and not last:
+            self.select_layer(self.layers[i - 1 if i else 1])
+        if last:
+            new = layers.Layer()
+            new.opts, new.format_choice = dict(layer.opts, par=(1.0, 1.0)), layer.format_choice
+            with self.on(new):
+                self.make_textures()
+            self.layers.append(new)
+            self.select_layer(new)
+        with self.on(layer):
+            self.set_scene(None)
+            core.Viewer.set_model(self, None)
+        self.layers.remove(layer)
+        layer.close()
+        if last:
+            self.set_slideshow(False)
+            self.show_help()
+        elif not any(y.sounds() for y in self.layers):  # one that was silent because of it may be heard now
+            y = next((y for y in [self.active] + self.layers if y.hushed), None)
+            if y is not None:
+                y.muted = y.hushed = False
+                with self.on(y):
+                    self._apply_volume()
+        self.seen = None
+        self._title()
+        self.panels.refresh()
+
+    def move_layer(self, layer, up):
+        """One place up (1) or down (-1), with the ones linked to it."""
+        if self.refuse(layer) or not self.can_move(layer, up):
+            return
+        for y in sorted(self.together(layer), key=self.layers.index, reverse=up > 0):
+            i = self.layers.index(y)
+            self.layers.insert(i + up, self.layers.pop(i))
+        self._title()
+
+    def can_move(self, layer, up):
+        at = [self.layers.index(y) for y in self.together(layer)]
+        return max(at) < len(self.layers) - 1 if up > 0 else min(at) > 0
+
+    def together(self, layer=None):
+        """What a change to this layer (the active one) is for: itself, and if it is linked, the other linked ones that
+        aren't locked."""
+        layer = layer or self.active
+        return [layer] + [y for y in self.layers if layer.linked and y.linked and y is not layer and not y.locked]
+
+    def refuse(self, layer=None):
+        """True, and a word about it, when the layer (the active one) is locked."""
+        layer = layer or self.active
+        if not layer.locked or layer.blank():
+            return False
+        text = "%s is locked: unlock it in Layers (F7)" % self.layer_title(layer)
+        if self.note != text:
+            self.show_note(text, 4)
+        return True
+
+    def change_views(self, change, turn=False):
+        """change(v) for the view of the active layer and of those linked to it: how a model or panorama is turned, what
+        is zoomed in to. turn: only for what can be turned."""
+        if self.refuse():
+            return
+        for y in self.together():
+            with self.on(y):
+                v = self.turnable() if turn else self.zoomable()
+                if v is not None:
+                    change(v)
+                    self.dirty = True
+
+    def turn_views(self, angle):
+        self.change_views(lambda v: v.turn(angle), turn=True)
+
+    def sync(self):
+        """What was changed in the active layer since the last time: do it to the linked ones too, or undo it if it is
+        locked. The keys, the buttons and the Layers window just change the layer."""
+        y, old = self.active, self.mark
+        v = y.video
+        now = {k: y.get(k) for k in (*layers.LIMITS, *layers.SAME, "visible", "playing")}
+        now["video"] = v, getattr(v, "gen", None), v.position() if hasattr(v, "position") else 0.0
+        if old is not None and old[0] is y:
+            was = old[1]
+            keep = [k for k in (*layers.LIMITS, *layers.SAME) if now[k] != was[k]]
+            if keep and self.refuse():
+                for k in keep:
+                    y.put(k, was[k])
+                    now[k] = was[k]
+                self._title()
+                keep = []
+            others = [o for o in self.layers if y.linked and o.linked and o is not y]
+            for o in others:
+                for k in keep if not o.locked else ():
+                    if k in layers.SAME:
+                        o.put(k, now[k])
+                    else:
+                        o.change(k, now[k] - was[k])
+                for k in ("visible", "playing"):  # a locked layer can be shown and played
+                    if now[k] != was[k]:
+                        setattr(o, k, now[k])
+                if v is not None and was["video"][0] is v and now["video"][1] != was["video"][1] and \
+                        getattr(o.video, "gen", None) is not None:
+                    to = v.sought
+                    o.video.seek(0.0 if to == 0.0 else o.video.position() + to - was["video"][2])
+        self.mark = y, now
+
+    def play_layers(self, on):
+        for y in self.each():
+            self.playing = on
+        self._title()
+
+    def stacked(self):
+        """Whether the picture is put together from layers, and isn't just one file."""
+        if self.active.card_args:
+            return False
+        shown = [y for y in self.layers if y.visible]
+        return len(shown) != 1 or shown[0] is not self.active or shown[0].opacity < 1.0
+
+    def model_news(self):
+        return self.news
+
+    def advance(self, now, dt):
+        self.news = super().model_news()  # it tells only once, and is for all models
+        for y in self.each():
+            playing = self.playing
+            if not y.visible:  # a hidden video waits, and leaves the graphics card to the others
+                self.playing = False
+            try:
+                super().advance(now, dt)
+            finally:
+                if not y.visible:
+                    self.playing = playing
+
+    def draw_picture(self):
+        stacked = self.stacked()
+        window = (self.client_size(), self.flat, stacked, None if stacked else self.active)
+        if window != self.seen:
+            self.seen = window
+            for y in self.layers:
+                y.dirty, y.scene_eyes = True, None
+                if not stacked:
+                    y.free()
+            self.stack.last = None
+        if not stacked:
+            super().draw_picture()
+            return
+        shown, new = [], False
+        for y in self.each():
+            if not y.visible:
+                continue
+            through = bool(shown)  # over another: nothing around its picture
+            if self.frames and (self.dirty or through != y.through):
+                fbo = self.fbo
+                try:
+                    self.fbo, self.hole = self.stack.target(y, self.tex_w, self.tex_h), through
+                    self.composite()
+                    y.held, y.through, new = True, through, True
+                finally:
+                    self.fbo, self.hole = fbo, False
+                self.dirty = False
+            if y.held:
+                shown.append(y)
+        now = [(y.id, y.opacity) for y in shown]
+        if new or now != self.stack.last:
+            self.stack.last = now
+            self.stack.draw(shown, self.fbo, self.tex_w, self.tex_h)
 
     # ---- messages ---------------------------------------------------------------------
     def show_card(self, title, subtitle="", lines=()):
+        if len(self.layers) > 1 and not lines:  # one layer's trouble must not cover the others
+            self.cur.error = "%s: %s" % (title, subtitle) if subtitle else title
+            self.show_note(self.cur.error, 12)
+            if self.video:
+                self.video.close()
+                self.video = None
+            self.frames, self.cur.held, self.seen = [], False, None
+            return
         self.card_args = (title, subtitle, lines)
         self.look.reset()
         self._set_zone(None)
@@ -2480,10 +2781,22 @@ class App(core.Viewer):
         self._title()
 
     def handle(self, msg):
-        if msg.get("token") not in (None, self.load_token):
-            if msg.get("live"):
-                msg["live"].close()
-            return  # superseded by a newer file
+        """A message from a thread goes to the layer that waits for it."""
+        for key, name in (("token", "load_token"), ("dl", "dl_token")):
+            if msg.get(key) is not None:
+                y = next((y for y in self.layers if getattr(y, name) == msg[key]), None)
+                if y is None:  # superseded by a newer file
+                    if msg.get("live"):
+                        msg["live"].close()
+                elif y is self.cur:
+                    self._handle(msg)
+                else:
+                    with self.on(y):
+                        self._handle(msg)
+                return
+        self._handle(msg)
+
+    def _handle(self, msg):
         cmd = msg.get("cmd")
         if cmd == "choose":
             self.open_dialog()
@@ -2510,6 +2823,8 @@ class App(core.Viewer):
             if msg["dl"] == self.dl_token:
                 self.dl_busy = None if msg.get("secs", 0) else (msg["dl"], msg["text"])  # with a time: it failed
                 self.show_note(msg["text"], msg.get("secs", 0))
+                if msg.get("secs", 0) and len(self.layers) > 1 and not self.path and not self.live:
+                    self.cur.error = msg["text"]  # for the list of layers
         elif cmd == "dl_done":
             if msg["dl"] == self.dl_token:
                 self.dl_busy = None
@@ -2549,7 +2864,9 @@ class App(core.Viewer):
         elif cmd == "show":
             self.slide_ready, self.slide_elapsed = True, 0.0
             self.resolved = msg.pop("resolved", ("", False))
-            self.card_args = None
+            self.card_args, self.cur.error = None, ""
+            if len(self.layers) > 1:
+                msg["front"] = False
             self.status = ("AI depth (%s) on %s" % (self.model_name(), msg["device"])) if msg.get("device") else ""
             if msg.get("scene") is not None:
                 self.status = "3D scene (Apple SHARP%s%s), %s splats" % (
@@ -2561,11 +2878,15 @@ class App(core.Viewer):
                 msg["model"] = model_view.View(m, self._aspect())
             if msg.get("pano") is not None:
                 msg["pano"] = pano.View(msg["pano"], self._aspect(), self.pano_proj)
-            self._set_zone(None)
+            if self.cur is self.active:
+                self._set_zone(None)
             if self.look_id != self._pano_id():  # the same file again, as with another depth model, stays zoomed in
                 self.look_id = self._pano_id()
                 self.look.reset()
             super().handle(msg)
+            if self.cur.sounds() and not self.cur.heard and any(y.sounds() for y in self.layers if y is not self.cur):
+                self.muted = self.cur.hushed = True  # one sound is enough
+                self._apply_volume()
             self.nav.poke()
             self._title()
         else:
@@ -2579,7 +2900,8 @@ class App(core.Viewer):
         self.settings["fullscreen"] = self.fullscreen
         save_settings(self.settings)
 
-    def run(self, initial_path=None, slideshow=False):
+    def run(self, initial_path=None, slideshow=False, more=()):
+        """more: what else to open, each in a layer over the one before."""
         self.create_window()
         self.create_gl()
         try:
@@ -2606,6 +2928,8 @@ class App(core.Viewer):
                 self.set_slideshow(True)
         else:
             self.show_help()
+        if more:
+            self.open_layers(more)
         self.toolbar.show()  # shown at start so touch users find it; it hides itself
         print("[LeiaSR] %s %s ready on %dx%d monitor" % (APP_NAME, APP_VERSION, self.mon["w"], self.mon["h"]),
               flush=True)
@@ -2625,8 +2949,9 @@ class App(core.Viewer):
             if self.export:  # stop it and let it delete its half-written file
                 self.export.cancel.set()
                 self.export_thread.join(5.0)
-            if self.video:
-                self.video.close()
+            for y in self.layers:
+                if y.video:
+                    y.video.close()
             if self.panels:
                 self.panels.close()
             if self.sharp:
@@ -2725,6 +3050,7 @@ def main():
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--windowed", action="store_true")
     ap.add_argument("--slideshow", action="store_true", help="start a slideshow of the file's folder")
+    ap.add_argument("--layers", action="store_true", help="open all the files and links at once, each in a layer over the one before")
     ap.add_argument("--no-plugins", action="store_true", help="start with plugins off (W turns them on), if one gives trouble")
     ap.add_argument("--batch", action="store_true", help="open the batch converter window")
     ap.add_argument("--register", action="store_true",
@@ -2794,7 +3120,7 @@ def main():
             app.plugins.s["on"] = False
         if web:  # opened (or added to the play list) as if it came from a running viewer
             app.first_web, path = web, None
-        app.run(path, a.slideshow)
+        app.run(path, a.slideshow, a.file[1:] if a.layers else ())
     except Exception as e:
         traceback.print_exc()
         message_box(str(e) + "\n\nLog: " + LOG)

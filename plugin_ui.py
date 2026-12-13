@@ -8,10 +8,12 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import ttk
 
+import dialogs
 import panels as pn
 import plugin_host
+import theme
 import toolbar
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -23,12 +25,10 @@ class Look:
     """The window's controls in the colours of the toolbar and the bottom bar. ttk's own follow the light Windows theme
     whatever the viewer's is."""
 
-    def __init__(self, theme, px):
-        self.theme, self.px = theme, px
-        rgb = ["#%02x%02x%02x" % tuple(c) for c in toolbar.COLORS.get(theme, toolbar.COLORS["dark"])]
-        self.bg, self.btn, self.btn_hi, self.on, self.fg, self.off, self.accent = rgb
-        _, self.field, _, _, self.on_fg, self.track, self.played, self.dim = pn.BAR_COLORS.get(theme, pn.BAR_COLORS["dark"])
-        self.bad = "#ff8a80" if theme == "dark" else "#b00020"
+    def __init__(self, name, px):
+        self.__dict__.update(vars(theme.Colors(name)))
+        self.px = px
+        self.skip = lambda: False  # asked when a tick box is let go: True leaves it as it is
 
     def frame(self, box):
         return tk.Frame(box, bg=self.bg)
@@ -37,10 +37,10 @@ class Look:
         return tk.Label(box, text=text, bg=self.bg, fg=color or self.fg, padx=0, **kw)
 
     def button(self, box, text, command, **kw):
-        b = tk.Button(box, text=text, command=command, relief="flat", bd=0, padx=int(10 * self.px), pady=int(4 * self.px),
+        b = tk.Button(box, text=text, command=command, relief="flat", bd=0, disabledforeground=self.off, padx=int(10 * self.px), pady=int(4 * self.px),
                       bg=self.btn, fg=self.fg, activebackground=self.btn_hi, activeforeground=self.fg, cursor="hand2",
                       highlightthickness=1, highlightbackground=self.track, highlightcolor=self.accent, **kw)
-        b.bind("<Enter>", lambda e: b.configure(bg=self.btn_hi))
+        b.bind("<Enter>", lambda e: b.configure(bg=self.btn_hi if str(b["state"]) != "disabled" else self.btn))
         b.bind("<Leave>", lambda e: b.configure(bg=self.btn))
         return b
 
@@ -64,6 +64,8 @@ class Look:
                                fg=self.off if not enabled else self.accent if var.get() else self.dim)
 
         def press(e):
+            if self.skip():
+                return "break"
             var.set(not var.get())
             command()
             return "break"
@@ -75,18 +77,59 @@ class Look:
             f.bind("<space>", press)
         return f
 
-    def choice(self, box, var, choices, command):
-        b = tk.Menubutton(box, textvariable=var, relief="flat", bd=0, anchor="w", width=max(map(len, choices)) + 4,
-                          padx=int(10 * self.px), pady=int(5 * self.px), bg=self.btn, fg=self.fg, cursor="hand2",
-                          activebackground=self.btn_hi, activeforeground=self.fg, indicatoron=False, takefocus=True,
-                          highlightthickness=1, highlightbackground=self.track, highlightcolor=self.accent)
+    def choice(self, box, var, choices, command, own):
+        """A button with the choice on it, that opens the list. Not a tk.Menu: the 3D would stand still while it is open."""
+        b = self.button(box, "", lambda: pop(), textvariable=var, anchor="w", width=max(map(len, choices)) + 4)
         arrow = tk.Label(b, text="\uE70D", font=("Segoe Fluent Icons", 8), bg=self.btn, fg=self.dim)
         arrow.place(relx=1.0, rely=0.5, x=-int(8 * self.px), anchor="e")
-        menu = b["menu"] = tk.Menu(b, tearoff=False, bg=self.field, fg=self.fg, activebackground=self.on,
-                                   activeforeground=self.on_fg, selectcolor=self.accent, relief="flat", bd=1)
-        for c in choices:
-            menu.add_radiobutton(label=c, variable=var, value=c, command=command)
-        arrow.bind("<Button-1>", lambda e: menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height()))
+        arrow.bind("<ButtonRelease-1>", lambda e: b.invoke())
+        b.list = None
+
+        def close(back=True):
+            if b.list is not None:
+                top, b.list = b.list, None
+                top.destroy()
+                if back:
+                    b.focus_set()
+
+        def take(c):
+            close()
+            if c != var.get():
+                var.set(c)
+                command()
+
+        def pop():
+            if b.list is not None:
+                return close()
+            top = b.list = tk.Toplevel(b, bg=self.track)
+            top.withdraw()
+            top.overrideredirect(True)
+            rows = [tk.Label(top, text=c, anchor="w", padx=int(10 * self.px), pady=int(5 * self.px), cursor="hand2")
+                    for c in choices]
+            at = [choices.index(var.get()) if var.get() in choices else 0]
+
+            def mark(i):
+                at[0] = i % len(rows)
+                for k, r in enumerate(rows):
+                    r.configure(bg=self.on if k == at[0] else self.field, fg=self.on_fg if k == at[0] else self.fg)
+            for i, r in enumerate(rows):
+                r.pack(fill="x", padx=1, pady=(1 if i == 0 else 0, 1 if i == len(rows) - 1 else 0))
+                r.bind("<Enter>", lambda e, i=i: mark(i))
+                r.bind("<ButtonRelease-1>", lambda e, i=i: take(choices[i]))
+            mark(at[0])
+            for key, d in (("<Up>", -1), ("<Down>", 1)):
+                top.bind(key, lambda e, d=d: mark(at[0] + d))
+            for key in ("<Return>", "<space>"):
+                top.bind(key, lambda e: take(choices[at[0]]))
+            top.bind("<Escape>", lambda e: close())
+            top.bind("<FocusOut>", lambda e: top.after(1, lambda: close(False)) if b.list is top else None)
+            top.update_idletasks()
+            top.geometry("%dx%d+%d+%d" % (max(b.winfo_width(), top.winfo_reqwidth()), top.winfo_reqheight(),
+                                          b.winfo_rootx(), b.winfo_rooty() + b.winfo_height()))
+            top.deiconify()
+            own(top)
+            top.lift()
+            top.focus_force()
         return b
 
     def slider(self, box, low, high, step, value, command):
@@ -130,6 +173,96 @@ class Look:
         return ttk.Treeview(box, style=name, show="tree", selectmode="browse", **kw)
 
 
+TIPS = {  # title, text, key
+    "use": ("Use plugins", "Switch all plugins off and on again, to compare the picture with and without them. What is on in the "
+            "list stays as it is.", "W"),
+    "up": ("Move up", "Run the plugin picked in the list earlier. The order matters: each gets the picture that the one above "
+           "it made.", ""),
+    "down": ("Move down", "Run the plugin picked in the list later. The order matters: each gets the picture that the one above "
+             "it made.", ""),
+    "rescan": ("Look again", "Read the plugins folder again, after you put a plugin there or changed one. Plugins that failed "
+               "are tried again.", ""),
+    "install": ("Install", "Add a plugin from a .zip file. It starts switched off.", ""),
+    "folder": ("Open folder", "Show the folder your plugins are in. Put a plugin's folder there, then press Look again.", ""),
+    "uninstall": ("Uninstall", "Remove the plugin picked in the list, with its settings. Its files go to the Recycle Bin.",
+                  "Delete in the list"),
+    "on": ("On", "Run this plugin. The first time, the viewer asks if you trust it.", "Space in the list, or double-click"),
+    "video": ("For videos too", "Run it for videos, cameras and streams as well as photos. Switch it off for a plugin that is too "
+              "slow to keep up.", ""),
+    "browse": ("Browse", "Pick the file.", ""),
+    "defaults": ("Defaults", "Put all settings of this plugin back to how it came.", ""),
+}
+
+
+class Tips:
+    """The toolbar's help bubbles, for a window's controls: rest the mouse on one, or hold a finger on it.
+    texts: {key: (title, text, keyboard key)}; name: the bubble's window class, one for each window."""
+
+    def __init__(self, win, texts=TIPS, name="LeiaSRViewerPluginsBubble"):
+        self.texts = texts
+        self.win, self.app, self.top = win, win.app, win.top
+        self.bubble = toolbar.Bubble(self)
+        self.bubble.create(win.app.hwnd, name)
+        self.at = self.job = None
+        self.off_why = {}  # key: why that control can't be used now
+        self.held = False  # a finger held on it: it asked for the bubble, not for the action
+
+    def add(self, widget, key):
+        for w in (widget, *widget.winfo_children()):
+            toolbar.disable_press_and_hold(w.winfo_id())
+            w.bind("<Enter>", lambda e: self.enter(widget, key), add="+")
+            w.bind("<Leave>", lambda e: self.later(60, self.off), add="+")
+            w.bind("<ButtonPress-1>", lambda e: self.press(widget, key), add="+")
+        return widget
+
+    def later(self, ms, fn):
+        if self.job is not None:
+            self.top.after_cancel(self.job)
+        self.job = self.top.after(ms, fn)
+
+    def enter(self, widget, key):
+        if self.at is widget:  # from one part of it to another
+            if self.job is not None:
+                self.top.after_cancel(self.job)
+                self.job = None
+            return
+        self.off()
+        self.later(toolbar.TIP_DELAY_MS, lambda: self.show(widget, key, False))
+
+    def press(self, widget, key):
+        self.off()
+        self.held = False
+        if toolbar.from_touch():
+            self.later(toolbar.TIP_DELAY_MS, lambda: self.show(widget, key, True))
+
+    def show(self, widget, key, held):
+        self.job = None
+        if widget.winfo_exists() and widget.winfo_viewable():
+            self.at, self.held = widget, held
+            s = self.app.toolbar.scale()
+            tip = toolbar.Tip(self.texts[key])
+            tip.why_off = self.off_why.get(key)
+            tip.enabled = lambda: not tip.why_off
+            self.bubble.show(tip, (widget.winfo_rootx() + widget.winfo_width() // 2,
+                             widget.winfo_rooty() - int((24 if held else 6) * s)), s, self.app.theme, above=True)
+
+    def off(self):
+        if self.job is not None:
+            self.top.after_cancel(self.job)
+            self.job = None
+        self.at = None
+        self.bubble.hide()
+
+    def was_held(self):
+        held, self.held = self.held, False
+        self.off()
+        return held
+
+    def wrap(self, command):
+        """A button's command, unless a finger was held on it."""
+        return lambda: None if self.was_held() else command()
+
+
 class PluginsWindow:
     def __init__(self, panels):
         self.panels, self.app = panels, panels.app
@@ -146,27 +279,29 @@ class PluginsWindow:
         self.size = size
         self.on = tk.BooleanVar(top)
         top.bind("<Escape>", lambda e: self.hide())
+        self.tips = Tips(self)
         self.build()
         panels.own(top)
         self.title_bar()
 
     def title_bar(self):
-        dark = ctypes.c_int(self.ui.theme == "dark")
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(int(self.top.wm_frame(), 16)), 20, ctypes.byref(dark), 4)
+        theme.title_bar(int(self.top.wm_frame(), 16), self.ui.theme)
 
     def build(self):
         """All of the window, in the viewer's theme. Again when Windows changes it."""
         top, px = self.top, self.px
+        self.tips.off()
         for w in top.winfo_children():
             w.destroy()
         self.msg = None  # where a failure is told; made by details()
         ui = self.ui = Look(self.app.theme, px)
+        ui.skip = self.tips.was_held
         top.configure(bg=ui.bg)
         f = ui.frame(top)
         f.pack(fill="both", expand=True, padx=int(14 * px), pady=int(12 * px))
         f.columnconfigure(1, weight=1)
         f.rowconfigure(1, weight=1)
-        ui.check(f, "Use plugins  (W, to compare with and without)", self.on, self.switch).grid(
+        self.tips.add(ui.check(f, "Use plugins  (W, to compare with and without)", self.on, self.switch), "use").grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, int(8 * px)))
 
         left = ui.frame(f)
@@ -180,18 +315,26 @@ class PluginsWindow:
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.select())
         self.tree.bind("<Double-1>", lambda e: self.toggle())
         self.tree.bind("<space>", lambda e: self.toggle())
+        self.tree.bind("<Delete>", lambda e: self.uninstall())
         b = ui.frame(left)
         b.grid(row=2, column=0, sticky="w", pady=(int(8 * px), 0))
-        for i, (text, cmd) in enumerate((("Move up", lambda: self.move(-1)), ("Move down", lambda: self.move(1)),
-                                         ("Look again", self.rescan), ("Install…", self.install),
-                                         ("Open folder", self.open_folder))):
-            ui.button(b, text, cmd, width=10).grid(row=i // 3, column=i % 3, padx=(0, int(4 * px)),
-                                                                 pady=(0, int(4 * px)))
+        made = {}
+        for i, (text, cmd, tip) in enumerate((("Move up", lambda: self.move(-1), "up"),
+                                              ("Move down", lambda: self.move(1), "down"),
+                                              ("Look again", self.rescan, "rescan"), ("Install…", self.install, "install"),
+                                              ("Open folder", self.open_folder, "folder"),
+                                              ("Uninstall…", self.uninstall, "uninstall"))):
+            made[tip] = self.button(b, text, cmd, tip, width=10)
+            made[tip].grid(row=i // 3, column=i % 3, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
+        self.uninstall_b = made["uninstall"]
 
         self.right = ui.frame(f)
         self.right.grid(row=1, column=1, sticky="nsew")
         self.right.columnconfigure(1, weight=1)
         self.fill()
+
+    def button(self, box, text, command, tip, **kw):
+        return self.tips.add(self.ui.button(box, text, self.tips.wrap(command), **kw), tip)
 
     # ---- showing ----
     def visible(self):
@@ -221,6 +364,7 @@ class PluginsWindow:
         self.poll()
 
     def hide(self):
+        self.tips.off()
         self.flush()
         self.top.withdraw()
 
@@ -269,9 +413,13 @@ class PluginsWindow:
 
     def details(self):
         px, box, ui = self.px, self.right, self.ui
+        self.tips.off()
         for w in box.winfo_children():
             w.destroy()
         p = self.cur
+        self.tips.off_why["uninstall"] = why = "" if p is None or self.mgr.yours(p) else \
+            "%s came with the viewer, so it can't be removed. Switch it off instead." % p.name
+        self.uninstall_b.configure(state="disabled" if why or p is None else "normal", cursor="" if why else "hand2")
         wrap = dict(wraplength=int(430 * px), justify="left")
         if p is None:
             self.msg = ui.label(box)
@@ -288,8 +436,9 @@ class PluginsWindow:
         self.msg.grid(row=3, column=0, columnspan=3, sticky="w")
         self.enabled = tk.BooleanVar(value=self.mgr.enabled(p))
         self.video = tk.BooleanVar(value=self.mgr.for_video(p))
-        ui.check(box, "On", self.enabled, self.toggle, not p.broken).grid(row=4, column=0, sticky="w", pady=int(4 * px))
-        ui.check(box, "For videos, cameras and streams too", self.video, self.video_changed).grid(row=4, column=1, columnspan=2, sticky="w")
+        self.tips.add(ui.check(box, "On", self.enabled, self.toggle, not p.broken), "on").grid(row=4, column=0, sticky="w", pady=int(4 * px))
+        self.tips.add(ui.check(box, "For videos, cameras and streams too", self.video, self.video_changed), "video").grid(
+            row=4, column=1, columnspan=2, sticky="w")
         row = 5
         if p.process():
             self.python = tk.StringVar(value=self.mgr.python(p))
@@ -307,7 +456,8 @@ class PluginsWindow:
                 ui.label(box, q["help"], color=ui.dim, **wrap).grid(row=row, column=1, columnspan=2, sticky="w")
                 row += 1
         if m["params"]:
-            ui.button(box, "Defaults", self.defaults, width=10).grid(row=row, column=1, sticky="w", pady=int(10 * px))
+            self.button(box, "Defaults", self.defaults, "defaults", width=10).grid(
+                row=row, column=1, sticky="w", pady=int(10 * px))
         self.filling = False
         self.states()
 
@@ -326,7 +476,7 @@ class PluginsWindow:
         ui.label(box, q["label"]).grid(row=row, column=0, sticky="w", padx=(0, int(10 * px)), **pad)
         if kind == "choice":
             v = tk.StringVar(value=value)
-            w = ui.choice(box, v, q["choices"], lambda: self.set(key, v.get()))
+            w = ui.choice(box, v, q["choices"], lambda: self.set(key, v.get()), self.panels.own)
             w.grid(row=row, column=1, columnspan=2, sticky="w", **pad)
         elif kind == "text":
             v = tk.StringVar(value=value)
@@ -357,13 +507,13 @@ class PluginsWindow:
             e.bind(ev, lambda _: changed())
 
         def browse():
-            path = self.panels.modal(filedialog.askopenfilename, parent=self.top, title=label,
-                                     initialdir=os.path.dirname(var.get()) or None,
-                                     filetypes=[(label, pattern), ("All files", "*.*")])
+            path = self.panels.modal(dialogs.open_file, self.top, label,
+                                     [(label, ";".join(pattern.split())), ("All files", "*.*")],
+                                     os.path.dirname(var.get()))
             if path:
                 var.set(os.path.normpath(path))
                 changed()
-        ui.button(box, "Browse…", browse).grid(row=row, column=2, padx=(int(8 * px), 0))
+        self.button(box, "Browse…", browse, "browse").grid(row=row, column=2, padx=(int(8 * px), 0))
 
     # ---- changes ---------------------------------------------------------------------------------------
     def set(self, key, value):
@@ -400,8 +550,7 @@ class PluginsWindow:
         on = not self.mgr.enabled(p)
         if on and self.mgr.item(p).get("allowed") is not True:
             by = " by %s" % p.manifest["author"] if p.manifest["author"] else ""
-            if not self.panels.modal(messagebox.askyesno, "Plugins", WARNING % (p.name, by, p.folder), parent=self.top,
-                                     icon="warning", default="no"):
+            if not self.panels.modal(dialogs.yes_no, self.top, "Plugins", WARNING % (p.name, by, p.folder), warning=True):
                 self.enabled.set(False)
                 return "break"
             self.mgr.item(p)["allowed"] = True
@@ -450,21 +599,37 @@ class PluginsWindow:
         except OSError as e:
             self.app.show_note("can't open the plugins folder: %s" % e)
 
+    def uninstall(self):
+        p = self.cur
+        if p is None or not self.mgr.yours(p) or not self.panels.modal(
+                dialogs.yes_no, self.top, "Plugins", "Uninstall %s?\n\nIts settings are forgotten, and its files go to the "
+                "Recycle Bin:\n%s" % (p.name, p.folder), warning=True):
+            return
+        self.flush()
+        i = self.mgr.plugins.index(p)
+        try:
+            self.panels.modal(lambda owner: self.mgr.uninstall(p, lambda path: dialogs.recycle(owner, path)), self.top)
+        except plugin_host.BadPlugin as e:
+            self.panels.modal(dialogs.error, self.top, "Plugins", "Can't uninstall %s: %s." % (p.name, e))
+        left = self.mgr.plugins
+        self.cur = p if p in left else left[min(i, len(left) - 1)] if left else None
+        self.fill()
+        self.now()
+
     def install(self):
-        path = self.panels.modal(filedialog.askopenfilename, parent=self.top, title="Install a plugin",
-                                 filetypes=[("Plugins (.zip)", "*.zip")])
+        path = self.panels.modal(dialogs.open_file, self.top, "Install a plugin", [("Plugins (.zip)", "*.zip")])
         if not path:
             return
         try:
             try:
                 p = self.mgr.install(path)
             except plugin_host.Exists as e:
-                if not self.panels.modal(messagebox.askyesno, "Plugins", "The plugin \"%s\" is installed already. Replace it?" % e,
-                                         parent=self.top):
+                if not self.panels.modal(dialogs.yes_no, self.top, "Plugins",
+                                         "The plugin \"%s\" is installed already. Replace it?" % e):
                     return
                 p = self.mgr.install(path, replace=True)
         except plugin_host.BadPlugin as e:
-            self.panels.modal(messagebox.showerror, "Plugins", "Can't install this plugin: %s" % e, parent=self.top)
+            self.panels.modal(dialogs.error, self.top, "Plugins", "Can't install this plugin: %s" % e)
             return
         self.cur = p
         self.fill()

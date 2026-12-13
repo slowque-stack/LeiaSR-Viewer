@@ -1,0 +1,296 @@
+"""The Layers window (F7): what is open, over each other, and how see-through each of it is."""
+
+import ctypes
+import ctypes.wintypes as wt
+import os
+import tkinter as tk
+
+import dialogs
+import layers
+import media
+import plugin_ui
+
+user32 = ctypes.windll.user32
+
+TIPS = {  # title, text, key
+    "eye": ("Show", "Show or hide the layer picked in the list. A hidden video waits where it is.",
+            "Space in the list, or double-click"),
+    "sound": ("Sound", "Let this layer be heard. A new layer starts silent when another one has sound.", "M"),
+    "linked": ("Link", "What you do to one linked layer happens to all of them: zoom, move, turn, 3D settings, opacity, show, "
+               "play, go to another time, and the order. Settings change by the same amount, so layers keep their differences. "
+               "Opening, removing and sound stay for one layer.", "K in the list"),
+    "locked": ("Lock", "Keep this layer as it is: it can't be zoomed, moved, turned, faded, reordered, replaced or removed, nor "
+               "by a layer linked to it. You can still show, play and hear it.", "L in the list"),
+    "opacity": ("Opacity", "How much of this layer you see: 100% hides what is below it, less lets that shine through, 0% is "
+                "invisible. Around its picture a layer is always see-through.", "Left and Right, when the slider is picked"),
+    "up": ("Move up", "Put the layer picked in the list over the one above it.", ""),
+    "down": ("Move down", "Put the layer picked in the list under the one below it.", ""),
+    "files": ("Add files", "Open pictures, videos or 3D models, each in a layer of its own over the one picked. You can also "
+              "hold Ctrl while you drop files on the 3D window.", ""),
+    "new": ("Empty layer", "Add a layer with nothing in it, and pick it. What you open next goes there: with Open, Link, Paste, "
+            "History or by dropping it on the 3D window.", ""),
+    "remove": ("Remove", "Close the layer picked in the list. The file itself stays where it is.", "Delete in the list"),
+    "link": ("Add address", "Open a web or stream address in a layer of its own. A path, or camera: and the camera's name, works too.", "Enter"),
+    "play": ("Play all", "Let all videos play on.", ""),
+    "pause": ("Pause all", "Stop all videos where they are.", ""),
+}
+
+
+class LayersWindow:
+    def __init__(self, panels):
+        self.panels, self.app = panels, panels.app
+        px = self.px = panels.px
+        self.poll_job = None
+        self.shown = None  # the rows as they are in the list: [(id, text, state)]
+        self.top = top = tk.Toplevel(panels._tk())
+        top.withdraw()
+        top.title("Layers - " + panels.name)
+        top.protocol("WM_DELETE_WINDOW", self.hide)
+        top.minsize(int(560 * px), int(420 * px))
+        top.bind("<Escape>", lambda e: self.hide())
+        top.bind("<F7>", lambda e: self.hide())
+        self.eye, self.sound, self.linked, self.locked = (tk.BooleanVar(top) for _ in range(4))
+        self.link = tk.StringVar(top)
+        self.tips = plugin_ui.Tips(self, TIPS, "LeiaSRViewerLayersBubble")
+        self.build()
+        panels.own(top)
+        self.title_bar()
+
+    title_bar = plugin_ui.PluginsWindow.title_bar
+
+    def build(self):
+        """All of the window, in the viewer's theme. Again when Windows changes it."""
+        top, px = self.top, self.px
+        self.tips.off()
+        for w in top.winfo_children():
+            w.destroy()
+        ui = self.ui = plugin_ui.Look(self.app.theme, px)
+        ui.skip = self.tips.was_held
+        self.shown = None
+        top.configure(bg=ui.bg)
+        f = ui.frame(top)
+        f.pack(fill="both", expand=True, padx=int(14 * px), pady=int(12 * px))
+        f.columnconfigure(0, weight=1)
+        f.rowconfigure(1, weight=1)
+        gap = int(8 * px)
+        ui.label(f, "The top one covers the others. Keys and buttons work on the one picked (Tab picks the next).", ui.dim).grid(
+            row=0, column=0, sticky="w", pady=(0, int(4 * px)))
+        t = self.tree = ui.tree(f, columns=("state", "how", "opacity"), height=6)
+        t.column("#0", width=int(340 * px))
+        t.column("state", width=int(130 * px), stretch=False)
+        t.column("how", width=int(120 * px), stretch=False)
+        t.column("opacity", width=int(60 * px), anchor="e", stretch=False)
+        t.grid(row=1, column=0, sticky="nsew")
+        t.bind("<<TreeviewSelect>>", lambda e: self.select())
+        t.bind("<Double-1>", lambda e: self.toggle_eye())
+        t.bind("<space>", lambda e: self.toggle_eye())
+        t.bind("<Delete>", lambda e: self.remove())
+        for keys, change in (("kK", self.toggle_link), ("lL", self.toggle_lock)):
+            for k in keys:
+                t.bind("<%s>" % k, lambda e, change=change: change())
+
+        b = ui.frame(f)
+        b.grid(row=2, column=0, sticky="ew", pady=(gap, 0))
+        self.tips.add(ui.check(b, "Show", self.eye, self.eye_changed), "eye").pack(side="left")
+        self.tips.add(ui.check(b, "Sound", self.sound, self.sound_changed), "sound").pack(side="left", padx=gap)
+        self.tips.add(ui.check(b, "Link", self.linked, self.toggle_link), "linked").pack(side="left")
+        self.tips.add(ui.check(b, "Lock", self.locked, self.toggle_lock), "locked").pack(side="left", padx=gap)
+        ui.label(b, "Opacity").pack(side="left", padx=(gap, 0))
+        self.percent = ui.label(b, "100%", width=5, anchor="e")
+        self.percent.pack(side="right")
+        self.holder = ui.frame(b)
+        self.holder.pack(side="left", fill="x", expand=True, padx=(gap, 0))
+        self.slider = self.slider_for = None
+
+        b = ui.frame(f)
+        b.grid(row=3, column=0, sticky="w", pady=(gap, 0))
+        self.buttons = {}
+        for i, what in enumerate((("Add files…", self.add_files, "files"), ("Empty layer", self.app.add_layer, "new"),
+                                              ("Remove", self.remove, "remove"), None,
+                                              ("Move up", lambda: self.move(1), "up"), ("Move down", lambda: self.move(-1), "down"),
+                                              ("Play all", lambda: self.app.play_layers(True), "play"),
+                                              ("Pause all", lambda: self.app.play_layers(False), "pause"))):
+            if what is None:
+                continue
+            (text, cmd, tip), (row, col) = what, divmod(i, 4)
+            self.buttons[tip] = self.button(b, text, cmd, tip, width=11)
+            self.buttons[tip].grid(row=row, column=col, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
+
+        b = ui.frame(f)
+        b.grid(row=4, column=0, sticky="ew", pady=(int(4 * px), 0))
+        b.columnconfigure(1, weight=1)
+        ui.label(b, "Address").grid(row=0, column=0, padx=(0, gap))
+        e = ui.entry(b, self.link)
+        e.grid(row=0, column=1, sticky="ew")
+        e.bind("<Return>", lambda _: self.add_link())
+        self.buttons["link"] = self.button(b, "Add address", self.add_link, "link", width=11)
+        self.buttons["link"].grid(row=0, column=2, padx=(gap, 0))
+        self.refresh()
+
+    button = plugin_ui.PluginsWindow.button
+
+    # ---- showing ----
+    def visible(self):
+        return bool(self.top.winfo_viewable())
+
+    def show(self):
+        top = self.top
+        self.follow_theme()
+        self.refresh()
+        top.deiconify()
+        top.update_idletasks()
+        if not getattr(self, "placed", False):  # at the top right of the 3D window, to leave the picture in sight
+            self.placed = True
+            r = wt.RECT()
+            user32.GetWindowRect(self.app.hwnd, ctypes.byref(r))
+            w = max(int(560 * self.px), top.winfo_reqwidth())
+            top.geometry("+%d+%d" % (max(r.left, r.right - w - int(40 * self.px)), r.top + int(120 * self.px)))
+        top.lift()
+        top.focus_force()
+        self.poll()
+
+    def hide(self):
+        self.tips.off()
+        self.top.withdraw()
+
+    def follow_theme(self):
+        if self.ui.theme != self.app.theme:
+            self.build()
+            self.title_bar()
+
+    def poll(self):
+        """Loading, failures, and what the keys changed."""
+        if self.poll_job is not None:
+            self.top.after_cancel(self.poll_job)
+            self.poll_job = None
+        if self.visible():
+            self.follow_theme()
+            self.refresh()
+            self.poll_job = self.top.after(300, self.poll)
+
+    @staticmethod
+    def state(y):
+        if y.error:
+            return "can't be shown"
+        if y.blank():
+            return "empty"
+        if y.dl_busy:
+            return "downloading"
+        if not y.slide_ready:
+            return "loading…"
+        kind = "3D model" if y.mode == "model" else "live" if y.live else "picture" if y.video is None else \
+            "video" if y.playing else "paused"
+        return kind + (", sound" if y.sounds() else "")
+
+    def refresh(self):
+        app = self.app
+        rows = [(str(y.id), ("☑  " if y.visible else "☐  ") + app.layer_title(y), self.state(y),
+                 ", ".join(t for t, on in (("linked", y.linked), ("locked", y.locked)) if on), "%d%%" % round(y.opacity * 100))
+                for y in reversed(app.layers)]
+        if rows != self.shown:
+            if [r[0] for r in rows] != [r[0] for r in self.shown or ()]:
+                self.tree.delete(*self.tree.get_children())
+                for r in rows:
+                    self.tree.insert("", "end", iid=r[0])
+            for id_, text, *values in rows:
+                self.tree.item(id_, text=text, values=values)
+            self.shown = rows
+        y = app.active
+        if self.tree.selection() != (str(y.id),):
+            self.tree.selection_set(str(y.id))
+            self.tree.focus(str(y.id))
+            self.tree.see(str(y.id))
+        for var, value in ((self.eye, y.visible), (self.sound, not y.muted), (self.linked, y.linked), (self.locked, y.locked)):
+            if var.get() != value:
+                var.set(value)
+        if self.slider_for != (y.id, round(y.opacity * 100)):
+            if self.slider is not None:
+                self.slider.destroy()
+            self.slider_for = y.id, round(y.opacity * 100)
+            self.slider = self.tips.add(self.ui.slider(self.holder, 0, 100, 5, y.opacity * 100, self.fade), "opacity")
+            self.slider.pack(fill="x")
+            self.percent.configure(text="%d%%" % round(y.opacity * 100))
+        n = len(app.layers)
+        full = "There are %d layers, which is the most. Remove one first." % layers.MAX if n >= layers.MAX and not y.blank() else ""
+        lock = "This layer is locked." if y.locked and not y.blank() else ""
+        many = len(app.together()) > 1
+        for key, why in (("up", lock or ("" if app.can_move(y, 1) else "A linked layer is on top already." if many else "It is on top already.")),
+                         ("down", lock or ("" if app.can_move(y, -1) else "A linked layer is at the bottom already." if many
+                                           else "It is at the bottom already.")),
+                         ("files", full), ("link", full),
+                         ("new", full or ("The layer picked is empty: open something in it." if y.blank() else "")),
+                         ("remove", lock or ("There is nothing open." if n == 1 and y.blank() else ""))):
+            if self.tips.off_why.get(key) != why:
+                self.tips.off_why[key] = why
+                self.buttons[key].configure(state="disabled" if why else "normal", cursor="" if why else "hand2")
+
+    # ---- changes ----
+    def select(self):
+        got = self.tree.selection()
+        y = next((y for y in self.app.layers if got and str(y.id) == got[0]), None)
+        if y is not None and y is not self.app.active:
+            self.app.select_layer(y)
+
+    def fade(self, v):
+        y, v = self.app.active, int(round(v))
+        if self.app.refuse():
+            return y.opacity * 100
+        y.opacity = v / 100.0
+        self.app.sync()  # the linked ones at once
+        self.slider_for = y.id, v
+        self.percent.configure(text="%d%%" % v)
+        self.refresh()
+        return v
+
+    def eye_changed(self):
+        self.app.active.visible = self.eye.get()
+        self.app.sync()
+        self.refresh()
+
+    def toggle_link(self):
+        self.app.active.linked = not self.app.active.linked
+        self.app._title()
+        self.refresh()
+
+    def toggle_lock(self):
+        self.app.sync()
+        self.app.active.locked = not self.app.active.locked
+        self.app._title()
+        self.refresh()
+
+    def toggle_eye(self):
+        self.app.active.visible = not self.app.active.visible
+        self.app.sync()
+        self.refresh()
+        return "break"
+
+    def sound_changed(self):
+        if self.sound.get() == self.app.muted:
+            self.app.toggle_mute()
+        self.refresh()
+
+    def move(self, d):
+        self.app.move_layer(self.app.active, d)
+        self.refresh()
+
+    def remove(self):
+        if len(self.app.layers) > 1 or not self.app.active.blank():
+            self.app.remove_layer(self.app.active)
+            self.refresh()
+
+    def add_files(self):
+        def stars(exts):
+            return ";".join("*" + e for e in sorted(exts))
+        paths = self.panels.modal(dialogs.open_files, self.top, "Add files, each in a layer of its own", [
+            ("Pictures, videos and 3D models", stars(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT)),
+            ("Pictures", stars(media.IMAGE_EXT)), ("Videos", stars(media.VIDEO_EXT)), ("3D models", stars(media.MODEL_EXT)),
+            ("All files", "*.*")], os.path.dirname(self.app.path) if self.app.path else self.app.settings.get("last_dir"))
+        if paths:
+            self.app.open_layers(paths)
+            self.refresh()
+
+    def add_link(self):
+        text = self.link.get().strip().strip('"')
+        if text and not self.app.open_layers([text]):
+            self.link.set("")
+        self.refresh()

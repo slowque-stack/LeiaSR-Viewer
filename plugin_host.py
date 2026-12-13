@@ -12,6 +12,7 @@ that are turned on; Frames is a Chain for the frames of a video or a stream. No 
 runs before someone turned it on.
 """
 
+import gc
 import itertools
 import json
 import os
@@ -396,6 +397,40 @@ class Manager:
         j = max(0, min(len(self.plugins) - 1, i + d))
         self.plugins.insert(j, self.plugins.pop(i))
         self.s["order"] = [q.id for q in self.plugins]
+
+    def yours(self, p):
+        """Whether it is in your plugins folder, and not one that came with the viewer."""
+        return os.path.normcase(os.path.dirname(p.folder)) == os.path.normcase(self.user_dir)
+
+    def uninstall(self, p, recycle):
+        """Take a plugin out of your plugins folder, and forget its settings and that it was allowed. recycle(path)
+        moves a folder to the Recycle Bin and tells if it went."""
+        if not self.yours(p):
+            raise BadPlugin("it came with the viewer")
+        item = self.s["items"].pop(p.id, None)  # off from here on, also for a video that is playing
+        p.stop(5)
+        gc.collect()  # what it had open
+        try:
+            if os.path.islink(p.folder) or os.path.isjunction(p.folder):  # only the link: the folder is someone's work
+                os.unlink(p.folder)
+            else:
+                probe = os.path.join(self.user_dir, ".gone-" + p.id)
+                os.rename(p.folder, probe)  # can't be done while a file in it is in use: all of it goes, or nothing
+                os.rename(probe, p.folder)
+                if not recycle(p.folder):
+                    raise OSError("Windows did not delete %s" % p.folder)
+        except OSError as e:
+            if isinstance(item, dict) and os.path.isdir(p.folder):
+                self.s["items"][p.id] = dict(item, enabled=False)
+            raise BadPlugin("%s. A file of it may be in use: close the viewer and delete the folder yourself" % e)
+        if os.path.isdir(p.data):
+            recycle(p.data)
+        try:
+            os.remove(p.log)
+        except OSError:
+            pass
+        self.s["order"] = [i for i in self.s["order"] if i != p.id]
+        self.scan()
 
     def install(self, path, replace=False):
         """Put a plugin from a .zip file in your plugins folder. It starts turned off."""

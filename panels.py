@@ -10,17 +10,20 @@ import os
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import filedialog, messagebox, ttk
+from tkinter import ttk
 
 import convert
+import dialogs
 import download
 import media
+import theme
 import toolbar
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
 user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
+user32.SetTimer.restype = ctypes.c_size_t
 user32.KillTimer.argtypes = [wt.HWND, ctypes.c_size_t]
 GWLP_HWNDPARENT = -8
 PLAYLIST_EXT = (".m3u", ".m3u8")
@@ -109,6 +112,7 @@ class Panels:
         self.url = None
         self.record = None
         self.plugins = None
+        self.layers = None
         self.bar = None
         self.addr = None  # the link: the bottom bar's address box and the Link / live dialog's
 
@@ -137,19 +141,19 @@ class Panels:
     def _tk(self):
         if self.root is None:
             self.root = tk.Tk()
+            # Tcl looks whether there is a message and then waits for it. If it is gone by then (a repaint that another
+            # program's screenshot has answered), update() stands still until the next one: let there always be a next one.
+            self.alive = user32.SetTimer(None, 0, 50, None)
             self.root.withdraw()
             if self.icon and os.path.isfile(self.icon):
                 try:
                     self.root.iconbitmap(default=self.icon)  # every window, not Tk's feather
                 except tk.TclError:
                     pass
-            try:
-                ttk.Style(self.root).theme_use("vista")
-            except tk.TclError:
-                pass
             for name in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
                 tkfont.nametofont(name).configure(size=11)
             self.px = self.root.winfo_fpixels("1i") / 96.0  # Tk pixels per 96-dpi pixel
+            self.colors = theme.style(self.root, self.app.theme, self.px)
         return self.root
 
     def own(self, top):
@@ -158,25 +162,39 @@ class Panels:
         hwnd = int(top.wm_frame(), 16)
         user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, self.app.hwnd)
 
+    def follow_theme(self):
+        """Windows went from dark to light or back."""
+        if self.root is not None:
+            self.colors = theme.style(self.root, self.app.theme, self.px)
+            for w in (self.playlist, self.url, self.record):
+                if w is not None:
+                    w.paint()
+            for w in (self.plugins, self.layers):
+                if w is not None:
+                    w.follow_theme()
+
     def pump(self):
         if self.root is not None and not self.busy:
+            if self.colors.theme != self.app.theme:
+                self.follow_theme()
             try:
                 self.root.update()
             except tk.TclError:
                 pass
 
-    def modal(self, fn, *a, **kw):
-        """Run a Tk file dialog; the 3D window keeps weaving from a timer meanwhile."""
+    def modal(self, fn, top, *a, **kw):
+        """Run one of dialogs' functions for the window top; the 3D window keeps weaving from a timer meanwhile."""
         self.busy += 1
         user32.SetTimer(self.app.hwnd, 1, 15, None)
         try:
-            return fn(*a, **kw)
+            return fn(int(top.wm_frame(), 16), *a, **kw)
         finally:
             user32.KillTimer(self.app.hwnd, 1)
             self.busy -= 1
 
     def close(self):
         if self.root is not None:
+            user32.KillTimer(None, self.alive)
             try:
                 self.root.destroy()
             except tk.TclError:
@@ -201,6 +219,8 @@ class Panels:
     def refresh(self):
         if self.playlist is not None:
             self.playlist.refresh()
+        if self.layers is not None:
+            self.layers.refresh()
 
     # ---- plugins ---------------------------------------------------------------------
     def toggle_plugins(self):
@@ -217,6 +237,18 @@ class Panels:
     def plugins_refresh(self):
         if self.plugins is not None:
             self.plugins.refresh()
+
+    # ---- layers ------------------------------------------------------------------------
+    def toggle_layers(self):
+        if self.layers is None:
+            import layers_ui
+            self._tk()
+            self.layers = layers_ui.LayersWindow(self)
+            self.layers.show()
+        elif self.layers.visible():
+            self.layers.hide()
+        else:
+            self.layers.show()
 
     # ---- open URL --------------------------------------------------------------------
     def open_url_dialog(self, prefill=""):
@@ -587,7 +619,7 @@ class UrlDialog:
         ttk.Label(f, text="A direct link to a file (.jpg, .png, .mp4 and so on), or a live stream: rtsp://, "
                           "rtmp://, srt://, udp://, or an http link to an .m3u8 (HLS) stream or an MJPEG "
                           "camera, or a YouTube video's page. Other web pages do not work.",
-                  foreground="#666", wraplength=int(640 * px), justify="left").grid(row=2, column=0, columnspan=3,
+                  style="Dim.TLabel", wraplength=int(640 * px), justify="left").grid(row=2, column=0, columnspan=3,
                                                                                     sticky="w")
         ttk.Separator(f).grid(row=3, column=0, columnspan=3, sticky="ew", pady=int(12 * px))
         ttk.Label(f, text="Camera:").grid(row=4, column=0, columnspan=3, sticky="w")
@@ -598,7 +630,7 @@ class UrlDialog:
         self.cam_btn.grid(row=5, column=1, columnspan=2, sticky="ew", pady=(int(6 * px), 0), **pad)
         ttk.Label(f, text="A 3D camera that shows both views side by side is detected; a normal camera gets "
                           "3D from AI depth. Press L to choose the layout yourself.",
-                  foreground="#666", wraplength=int(640 * px), justify="left").grid(row=6, column=0, columnspan=3,
+                  style="Dim.TLabel", wraplength=int(640 * px), justify="left").grid(row=6, column=0, columnspan=3,
                                                                                     sticky="w")
         ttk.Separator(f).grid(row=7, column=0, columnspan=3, sticky="ew", pady=int(12 * px))
         ttk.Label(f, text="Scanner: scan a photo or page with Windows' scan dialog, then see it in 3D.").grid(
@@ -611,6 +643,10 @@ class UrlDialog:
         top.bind("<Return>", lambda e: self.ok())
         top.bind("<Escape>", lambda e: top.withdraw())
         panels.own(top)
+        self.paint()
+
+    def paint(self):
+        theme.paint(self.top, self.panels.colors)
 
     def show(self, prefill):
         app = self.panels.app
@@ -703,7 +739,7 @@ class RecordDialog:
         pad = dict(padx=int(4 * px), ipady=int(4 * px))
         ttk.Label(f, text="Records what the viewer shows, with the 3D settings you see, until you press R or "
                           "Stop rec. Pictures and pauses keep their real length. Sound is not recorded.",
-                  foreground="#666", wraplength=int(640 * px), justify="left").grid(row=0, column=0, columnspan=3,
+                  style="Dim.TLabel", wraplength=int(640 * px), justify="left").grid(row=0, column=0, columnspan=3,
                                                                                     sticky="w")
         ttk.Label(f, text="3D format:").grid(row=1, column=0, sticky="w", padx=(0, int(10 * px)),
                                              pady=(int(12 * px), 0))
@@ -727,9 +763,9 @@ class RecordDialog:
         self.file_box.bind("<FocusIn>", lambda e: self.kind.set("file"))
         ttk.Label(f, text="For example rtmp://server/live/stream-key (YouTube, Twitch, OBS, a media server), "
                           "srt://host:port, or udp://host:port to watch it in VLC or ffplay on another PC.",
-                  foreground="#666", wraplength=int(640 * px), justify="left").grid(row=4, column=1, columnspan=2,
+                  style="Dim.TLabel", wraplength=int(640 * px), justify="left").grid(row=4, column=1, columnspan=2,
                                                                                     sticky="w")
-        self.msg = ttk.Label(f, text="", foreground="#b00")
+        self.msg = ttk.Label(f, text="", style="Bad.TLabel")
         self.msg.grid(row=5, column=0, columnspan=3, sticky="w", pady=(int(8 * px), 0))
         b = ttk.Frame(f)
         b.grid(row=6, column=0, columnspan=3, sticky="e", pady=(int(12 * px), 0))
@@ -738,6 +774,10 @@ class RecordDialog:
         top.bind("<Return>", lambda e: self.ok())
         top.bind("<Escape>", lambda e: top.withdraw())
         panels.own(top)
+        self.paint()
+
+    def paint(self):
+        theme.paint(self.top, self.panels.colors)
 
     def _default_file(self):
         import convert
@@ -786,10 +826,9 @@ class RecordDialog:
 
     def browse(self):
         cur = self.file.get()
-        path = self.panels.modal(filedialog.asksaveasfilename, parent=self.top, title="Record to",
-                                 initialdir=os.path.dirname(cur) or None, initialfile=os.path.basename(cur),
-                                 defaultextension=".mp4",
-                                 filetypes=[("MP4 video", "*.mp4"), ("Matroska video", "*.mkv")])
+        path = self.panels.modal(dialogs.save_file, self.top, "Record to",
+                                 [("MP4 video", "*.mp4"), ("Matroska video", "*.mkv")],
+                                 os.path.dirname(cur), os.path.basename(cur), "mp4")
         if path:
             self.file.set(os.path.normpath(path))
             self.kind.set("file")
@@ -817,8 +856,7 @@ class RecordDialog:
                 self.top.bell()
                 return
             if os.path.exists(target) and not self.panels.modal(
-                    messagebox.askyesno, "Record in 3D", "%s exists. Replace it?" % os.path.basename(target),
-                    parent=self.top):
+                    dialogs.yes_no, self.top, "Record in 3D", "%s exists. Replace it?" % os.path.basename(target)):
                 return
             app.settings["record_dir"] = folder
         self.top.withdraw()
@@ -837,9 +875,7 @@ class PlaylistWindow:
         top.minsize(int(560 * px), int(360 * px))
         top.geometry("%dx%d" % (int(760 * px), int(520 * px)))
         line = tkfont.nametofont("TkDefaultFont").metrics("linespace")
-        style = ttk.Style(top)
-        style.configure("Play.Treeview", rowheight=int(line * 2.1))  # big enough to tap
-        style.configure("Play.TButton", padding=(int(10 * px), int(7 * px)))
+        self.row_height = int(line * 2.1)  # big enough to tap
         self.bold = tkfont.nametofont("TkDefaultFont").copy()
         self.bold.configure(weight="bold")
 
@@ -857,8 +893,6 @@ class PlaylistWindow:
                                       ("folder", "Folder", 200, True)):
             self.tree.heading(col, text=text, anchor="w")
             self.tree.column(col, width=int(w * px), stretch=stretch, anchor="w")
-        self.tree.tag_configure("current", font=self.bold, background="#dbeafe")
-        self.tree.tag_configure("missing", foreground="#999")
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -892,6 +926,7 @@ class PlaylistWindow:
         top.bind("<Escape>", lambda e: top.withdraw())
         self.drag = None
         panels.own(top)
+        self.paint()
         r = wt.RECT()  # beside the 3D window's right edge, inside the screen
         user32.GetWindowRect(app.hwnd, ctypes.byref(r))
         top.update_idletasks()
@@ -907,6 +942,14 @@ class PlaylistWindow:
         top.geometry("+%d+%d" % (max(0, x), max(0, y)))
 
     # ---- view ------------------------------------------------------------------------
+    def paint(self):
+        c, px, style = self.panels.colors, self.panels.px, ttk.Style(self.top)
+        style.configure("Play.Treeview", rowheight=self.row_height)
+        style.configure("Play.TButton", padding=(int(10 * px), int(7 * px)))
+        self.tree.tag_configure("current", font=self.bold, background=c.mark)
+        self.tree.tag_configure("missing", foreground=c.off)
+        theme.paint(self.top, c)
+
     def refresh(self):
         sel = [self.tree.index(i) for i in self.tree.selection()]
         self.tree.delete(*self.tree.get_children())
@@ -963,18 +1006,16 @@ class PlaylistWindow:
             self.app.add_to_playlist([self.app.path])
 
     def add_files(self):
-        exts = " ".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT))
+        exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT))
         start = os.path.dirname(self.app.path) if self.app.path else self.app.settings.get("last_dir")
-        files = self.panels.modal(filedialog.askopenfilenames, parent=self.top, title="Add to the play list",
-                                  initialdir=start or None,
-                                  filetypes=[("Pictures, videos and 3D models", exts), ("All files", "*.*")])
+        files = self.panels.modal(dialogs.open_files, self.top, "Add to the play list",
+                                  [("Pictures, videos and 3D models", exts), ("All files", "*.*")], start)
         if files:
             self.app.add_to_playlist([os.path.normpath(f) for f in files if media.kind(f)])
 
     def add_folder(self):
         start = os.path.dirname(self.app.path) if self.app.path else self.app.settings.get("last_dir")
-        folder = self.panels.modal(filedialog.askdirectory, parent=self.top, title="Add a folder to the play list",
-                                   initialdir=start or None, mustexist=True)
+        folder = self.panels.modal(dialogs.open_folder, self.top, "Add a folder to the play list", start)
         if folder:
             self.app.add_to_playlist(convert.collect([os.path.normpath(folder)], kinds=("image", "video", "model")))
 
@@ -1012,24 +1053,22 @@ class PlaylistWindow:
 
     def clear(self):
         n = len(self.app.playlist)
-        if n and (n == 1 or self.panels.modal(messagebox.askyesno, "Clear the play list",
-                                               "Remove all %d files from the play list?" % n,
-                                               parent=self.top)):
+        if n and (n == 1 or self.panels.modal(dialogs.yes_no, self.top, "Clear the play list",
+                                               "Remove all %d files from the play list?" % n)):
             self.app.playlist[:] = []
             self.app.playlist_changed()
 
     def open_list(self):
-        path = self.panels.modal(filedialog.askopenfilename, parent=self.top, title="Open a play list",
-                                 initialdir=self.app.settings.get("playlist_dir") or None,
-                                 filetypes=[("Play lists", "*.m3u8 *.m3u"), ("All files", "*.*")])
+        path = self.panels.modal(dialogs.open_file, self.top, "Open a play list",
+                                 [("Play lists", "*.m3u8;*.m3u"), ("All files", "*.*")],
+                                 self.app.settings.get("playlist_dir"))
         if path:
             self.app.load_playlist(os.path.normpath(path), play=False)
 
     def save_list(self):
-        path = self.panels.modal(filedialog.asksaveasfilename, parent=self.top, title="Save the play list",
-                                 initialdir=self.app.settings.get("playlist_dir") or None,
-                                 initialfile="Play list.m3u8", defaultextension=".m3u8",
-                                 filetypes=[("Play list", "*.m3u8"), ("Play list (older programs)", "*.m3u")])
+        path = self.panels.modal(dialogs.save_file, self.top, "Save the play list",
+                                 [("Play list", "*.m3u8"), ("Play list (older programs)", "*.m3u")],
+                                 self.app.settings.get("playlist_dir"), "Play list.m3u8", "m3u8")
         if path:
             try:
                 write_m3u(path, self.app.playlist)

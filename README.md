@@ -7,6 +7,7 @@ A standalone Windows 11 app that shows photos, videos, panoramas and 3D models i
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
 - **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
 - **Panoramas**, 360° and VR180 pictures and videos, in 2D or stereo: look around in them in 3D, or see them as a little planet, a tunnel or a flat map. Equirectangular, cubemap, EAC, pyramid, barrel, cylindrical and rectilinear sources all work (see [Panoramas](#panoramas)).
+- **Layers**: several files or links open and playing at once, over each other, each as see-through as you like (see [Layers](#layers)).
 - **Plugins** process what you see, in 2D and 3D: upscaling, sharpening, cutting out the subject, or anything you add (see [Plugins](#plugins)).
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
@@ -61,6 +62,8 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `Ctrl+U` | Link or live: a picture or video from a link, a live stream, a camera, or a scan |
 | `Ctrl+H` | History: reopen a recent file, or clear the list |
 | `Ctrl+L` | Play list: show / hide its window |
+| `F7` | Layers: show / hide their window |
+| `Tab` | Pick the next layer |
 | `Insert` | Add the file on screen to the play list |
 | `N` / `P`, mouse wheel | Next / previous file in the folder, or in the play list while it plays (for 3D models, panoramas and zoomed-in pictures the wheel zooms) |
 | `F5` | Slideshow of the folder: start / stop. `+` / `-` change the seconds per picture; `Space` pauses. Videos play through once. `Esc` ends the slideshow |
@@ -325,6 +328,16 @@ Converting a 2D or image | depth video makes new eye views for every frame on th
 
 Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folders`. `FORMAT` is one of `sbs hsbs sbs_rl tb htb anaglyph rgbd depthmap lr mpo jps 2d`. The options are `--out`, `--ext`, `--video-ext`, `--layout`, `--half`, `--strength`, `--focus`, `--swap`, `--model`, `--no-pad`, `--plugins`, `--recursive` and `--overwrite`; `--help` lists them. The packaged app has no console, so progress goes to `%APPDATA%\LeiaSR Viewer\batch.log`.
 
+## Layers
+
+`F7`, or **Layers** on the toolbar (with all buttons shown), opens the list of what is open. Up to 8 files, links, cameras or streams can be open at once, each in a layer of its own with its own 3D settings, zoom and sound. They are loaded, processed and played at the same time, and lie over each other: **Opacity** goes from 100% (opaque) to 0% (invisible), and around its picture, or around a 3D model, a layer is always see-through.
+
+**Add files…** and **Add address** add layers; so does dropping files on the window with `Ctrl` held, or starting with `"LeiaSR Viewer.exe" --layers a.mp4 b.jpg https://…`. **Empty layer** makes one for whatever you open next. Keys, toolbar and mouse work on the layer picked in the list; `Tab` picks the next.
+
+**Link** layers, and what you do to one happens to all linked ones: zoom, move, turn, reset, 3D settings, opacity, show, play, seek and order. Settings change by the same amount, so layers keep their differences. Opening, removing and sound stay for one layer. **Lock** keeps a layer from being changed, replaced or removed, also by a layer linked to it; it can still be shown, played and heard. In the list, `K` links or unlinks and `L` locks or unlocks.
+
+**Record**, **Copy** of the 3D picture, and **Save as** for a picture take all layers as you see them. **Save as** for a video saves only that layer's video. The layers are not remembered when the viewer closes.
+
 ## Plugins
 
 Press `J`, or **Plugins** on the toolbar (with all buttons shown), to open the Plugins window. Turn plugins on there, set them up and put them in order; the picture follows. `W` switches all of them off and on again, to compare. They work on photos, videos, panoramas, cameras and streams, but not on 3D models.
@@ -340,7 +353,7 @@ Four come with the app, all turned off at first:
 
 No models are included. An upscaled photo takes a second or two on an RTX 3090, so the two upscalers are off for videos unless you tick **For videos, cameras and streams too**. A plugin that is slower than the video makes it skip frames; the sound stays in time.
 
-**More plugins.** **Install…** adds one from a `.zip` file, or put its folder in `%APPDATA%\LeiaSR Viewer\plugins` and press **Look again**. A plugin is a program that can do anything on your PC that you can, so turn on only those from people you trust. The viewer asks before it runs one for the first time. [plugins/README.md](plugins/README.md) explains how to write one: a small `plugin.json` and a Python class, running either in the viewer or in a separate Python with PyTorch.
+**More plugins.** **Install…** adds one from a `.zip` file, or put its folder in `%APPDATA%\LeiaSR Viewer\plugins` and press **Look again**. **Uninstall…** removes the one picked in the list, with its settings; its files go to the Recycle Bin. The ones that came with the viewer stay: switch them off. A plugin is a program that can do anything on your PC that you can, so turn on only those from people you trust. The viewer asks before it runs one for the first time. [plugins/README.md](plugins/README.md) explains how to write one: a small `plugin.json` and a Python class, running either in the viewer or in a separate Python with PyTorch.
 
 **Saving.** **Save as**, **Copy** and **Record** include the plugins. The batch converter has a tick box for them, and `--convert` uses them with `--plugins`. If a plugin fails while you watch, the viewer says so and shows the picture without it; while saving, the file is not written. If a plugin keeps the viewer from starting properly, start it with `--no-plugins`.
 

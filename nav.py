@@ -413,17 +413,16 @@ class Navigator:
         app = self.app
         if what == "ball" or isinstance(what, tuple):
             self.held = self.hover = "ball"
-            v.turn_ball(dx / (BALL * self.s), dy / (BALL * self.s))
+            app.change_views(lambda v: v.turn_ball(dx / (BALL * self.s), dy / (BALL * self.s)), turn=True)
         elif what == "ring":
             self.lean += (self._angle(x, y) - self._angle(x0, y0) + 180.0) % 360.0 - 180.0
             level = round(self.lean / 90.0) * 90.0
-            v.set_roll(level if abs(self.lean - level) < 3.0 else self.lean)
+            app.change_views(lambda v: v.set_roll(level if abs(self.lean - level) < 3.0 else self.lean), turn=True)
         elif what == "move":
             if not hasattr(v, "proj"):
                 app.pan_model(dx, dy)
         elif what == "zoom":
-            v.zoom_by(math.exp(-dy / (110.0 * self.s)))
-            app._title()
+            app.zoom_model(math.exp(-dy / (110.0 * self.s)))
         app.dirty = True
 
     def _up(self, x, y):
@@ -434,7 +433,7 @@ class Navigator:
             return
         app = self.app
         if isinstance(what, tuple) and not self.flat():
-            v.glide(lambda: v.look_along(*what))
+            app.change_views(lambda v: v.glide(lambda: v.look_along(*what)), turn=True)
         elif what == "reset":
             app.reset_model()
         elif what == "zone":

@@ -610,15 +610,20 @@ class ModelRenderer:
         self.vao = GL.glGenVertexArrays(1)
         self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
         self.samples = min(4, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
-        self.splat_r = None  # the Gaussian splat renderer, made on first use
+        self.splat_r = None  # the Gaussian splat renderer in use, made on first use
+        self.splat_rs = []  # all of them: one for each model of splats that is open
+        self.hole = False  # draw no background: what is around the model stays see-through
         self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
 
     # ---- models on the graphics card -----------------------------------------------------
     def upload(self, model):
         if model.splats is not None:
+            rs = self.splat_rs
+            self.splat_r = next((r for r in rs if r.splats is model.splats), None) or next((r for r in rs if r.splats is None), None)
             if self.splat_r is None:
                 import splat_view
                 self.splat_r = splat_view.SplatRenderer()
+                rs.append(self.splat_r)
             self.splat_r.upload(model.splats)
             return
         if model.uploaded:
@@ -683,15 +688,16 @@ class ModelRenderer:
 
     def news(self):
         """A new order of the splats is ready: the picture needs drawing again."""
-        return self.splat_r is not None and self.splat_r.update()
+        return any([r.update() for r in self.splat_rs])
 
     def version(self):
         """Changes when the splats were put in a new order."""
-        return self.splat_r.orders if self.splat_r is not None else 0
+        return sum(r.orders for r in self.splat_rs)
 
     def release(self, model):
-        if model is not None and self.splat_r is not None and self.splat_r.splats is model.splats:
-            self.splat_r.release()
+        for r in self.splat_rs:
+            if model is not None and model.splats is not None and r.splats is model.splats:
+                r.release()
         if model is None or not model.uploaded:
             return
         bufs, texs, vaos = model.uploaded
@@ -756,8 +762,12 @@ class ModelRenderer:
         GL.glClearDepth(1.0)
         GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
         GL.glBindVertexArray(self.vao)
-        GL.glUseProgram(self.back)
-        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+        if self.hole:
+            GL.glClearColor(0, 0, 0, 0)
+            GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        else:
+            GL.glUseProgram(self.back)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
 
         if model.splats is not None:
             self.splat_r.draw(f, eye, w, h)
@@ -788,7 +798,7 @@ class ModelRenderer:
         GL.glEnable(GL.GL_MULTISAMPLE)
         GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
         GL.glEnable(GL.GL_POINT_SPRITE)  # gl_PointCoord needs it in a compatibility context
-        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
 
         order = [p for p in model.parts if p.mat.alpha != "blend"]
         clear = [p for p in model.parts if p.mat.alpha == "blend"]
