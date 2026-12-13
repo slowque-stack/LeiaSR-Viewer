@@ -80,6 +80,8 @@ class History:
     def name(self, step):
         if step["order"]:
             a, b = step["order"]
+            if not b:
+                return "clear"
             return "add layer" if set(b) - set(a) else "remove layer" if set(a) - set(b) else "layer order"
         if step["own"]:
             keys = {k for _, k, _, _ in step["own"]}
@@ -117,6 +119,8 @@ class History:
         app.mark = app.grabbed = None  # not again to the linked ones
         if step["order"]:
             want = step["order"][side]
+            if not want:
+                app.wipe()
             for y in [y for y in app.layers if y.id not in want and not y.blank()]:
                 y.locked = False
                 app.remove_layer(y)

@@ -203,6 +203,7 @@ HELP_LINES = [
     ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
     ("Save / record", "E save in another 3D format,  Ctrl+S save the scene,  B batch convert,  R record"),
     ("Undo / redo", "Ctrl+Z undo,  Ctrl+Y redo a change to a layer, the ground or the light"),
+    ("Clear", "Ctrl+N close everything and start with a blank canvas, after asking;  Ctrl+Z brings it back"),
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
@@ -271,6 +272,8 @@ TOOLBAR_TIPS = {
     "undo": ("Undo", "Take back the last change to a layer, the ground or the light: moving, turning, sizing, linking, locking, "
              "their order, and adding or removing a layer. Turning or zooming the view doesn't count.", "Ctrl+Z"),
     "redo": ("Redo", "Do again what you took back.", "Ctrl+Y or Ctrl+Shift+Z"),
+    "clear": ("Clear", "Close everything that is open and start with a blank canvas, without leaving the viewer. It asks first. "
+              "Your files stay where they are, and Undo opens them again.", "Ctrl+N"),
     "copy": ("Copy", "Pick what to copy: this file and its picture (for a video, the frame on screen), "
              "or the picture in a 3D format such as side by side, made as you see it now. Paste the file "
              "in File Explorer or a chat, or the picture in a photo editor or document.", "Ctrl+C"),
@@ -333,7 +336,7 @@ TOOLBAR_TIPS = {
 }
 # The short toolbar: the buttons used most while watching, by key, in groups
 TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light"],
-                ["undo", "redo"], ["copy", "paste", "save"], ["help", "mini"]]
+                ["undo", "redo", "clear"], ["copy", "paste", "save"], ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
@@ -343,6 +346,7 @@ TOOLBAR_WHY_OFF = {
     "nav": "Open a file first.", "inside": "For 3D models.",
     "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "ground": "For 3D models.", "light": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.", "undo": "There is nothing to take back.", "redo": "Nothing was taken back.",
+    "clear": "Nothing is open.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
     "d-": "Only for views made from depth; stereo files keep their own views.",
@@ -751,7 +755,8 @@ class App(core.Viewer):
             [B("copy", "\uE8C8", "Copy", lambda: self.copy_menu(self._button_anchor("copy")), lambda: has_view() and not self.card_args),
              B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content),
              B("undo", "\uE7A7", "Undo", self.undo, lambda: self.undos.can()),
-             B("redo", "\uE7A6", "Redo", lambda: self.undo(False), lambda: self.undos.can(False))],
+             B("redo", "\uE7A6", "Redo", lambda: self.undo(False), lambda: self.undos.can(False)),
+             B("clear", "\uE75C", "Clear", self.clear_canvas, lambda: bool(self.scene_layers()))],
             [B("play", lambda: "\uE769" if (self.spin if turns() else self.playing) else "\uE768",
                lambda: ("Stop" if self.spin else "Turn") if turns() else "Pause" if self.playing else "Play",
                lambda: key(core.VK_SPACE), lambda: self.video is not None or self.slideshow or can_turn()),
@@ -1455,6 +1460,9 @@ class App(core.Viewer):
         if ctrl and vk == ord("S"):
             self.save_scene()
             return
+        if ctrl and vk == ord("N"):
+            self.clear_canvas()
+            return
         if ctrl and vk in (ord("Z"), ord("Y")):
             self.undo(vk == ord("Z") and user32.GetKeyState(core.VK_SHIFT) >= 0)
             return
@@ -1553,6 +1561,8 @@ class App(core.Viewer):
         elif vk in (VK_F1, 0xBF):  # F1, /?
             if self.help_shown and (self.path or self.live):
                 self.reload()
+            elif self.help_shown:
+                self.show_blank()
             else:
                 self.show_help()
         elif vk == ord("Q"):
@@ -1684,7 +1694,8 @@ class App(core.Viewer):
 
     def reload(self, front=False):
         if not self.path and not self.live:
-            self.show_help()
+            if not self.card_args:
+                self.show_help()
             return
         self.help_shown = False
         self.cur.error = ""
@@ -2774,6 +2785,45 @@ class App(core.Viewer):
         self._title()
         self.panels.refresh()
 
+    def clear_canvas(self):
+        """Ctrl+N: close everything that is open, after asking, and go on with a blank canvas."""
+        on = self.scene_layers()
+        if not on:
+            self.show_note("nothing is open", 4)
+            return
+        what = self.layer_title(on[0]) if len(on) == 1 else "all %d layers" % len(on)
+        if not self.panels.modal(dialogs.yes_no, None, "Clear the canvas", "Close %s and start with a blank canvas?\n\n"
+                                 "Your files stay where they are. Undo (Ctrl+Z) opens them again." % what):
+            return
+        self.wipe()
+        self.show_note("cleared: Ctrl+Z brings it back")
+
+    def wipe(self):
+        """Every layer goes, also locked ones. Undo can bring them back as they were."""
+        self.sync()
+        self.scene_token = next(self.tokens)  # a scene still being read is no longer wanted
+        self.set_slideshow(False)
+        self._set_zone(None)
+        self.drag = None
+        specs = {y.id: self.layer_spec(y) for y in self.scene_layers()}
+        seen = self.scene_camera or next((scenefile.camera(y.model) for y in [self.active] + self.layers
+                                          if y.grounded and y.model is not None), None)
+        for d in specs.values():
+            d["camera"] = seen
+        for y in self.layers:
+            y.locked = y.linked = y.hushed = False  # hushed: none is to be heard once another is gone
+        for y in list(self.layers):
+            self.remove_layer(y)
+        self.undos.specs.update(specs)  # with their locks and links, which are off by now
+        self.mark = self.grabbed = self.seen = self.scene_camera = None
+        self.scene_name = ""
+        self.show_blank()
+
+    def show_blank(self):
+        self.help_shown = False
+        self.show_card("")
+        self._title()
+
     # ---- scenes (Ctrl+S) ----------------------------------------------------------------
     UNPACKED = os.path.join(DATA_DIR, "unpacked")  # what packed scenes hold
 
@@ -2862,6 +2912,10 @@ class App(core.Viewer):
         y = self.add_layer()
         if y is None:
             return
+        d = dict(d)
+        seen = d.pop("camera", None)  # everything was cleared: how the ground was seen goes with it
+        if seen and not any(o.grounded for o in self.layers):
+            self.scene_camera = seen
         y.saved, what = dict(d), d.get("path") or d["link"]
         scenefile.prepare(y, d)
         if self.open_address(what):

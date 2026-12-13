@@ -592,6 +592,10 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <p>Press <kbd>Ctrl+Z</kbd>, or <strong>Undo</strong> on the toolbar, to take back the last change, and <kbd>Ctrl+Y</kbd> or <strong>Redo</strong> to do it again. That works for the last 100 changes: moving, turning, sizing, fading, hiding, linking and locking layers, their order and 3D settings, adding or removing a layer, the <a href="#ground">ground</a> and the <a href="#light">light</a>. A removed layer is opened again from its file or link.</p>
 <p>Not taken back are how you look at things, such as turning the view or zooming, and opening another file in a layer. Opening a scene starts afresh.</p>
 </section>
+<section id="clear" data-index="clearing the canvas; blank canvas; new; closing everything; Ctrl+N">
+<h3>Start with a blank canvas</h3>
+<p>Press <kbd>Ctrl+N</kbd>, or <strong>Clear</strong> on the toolbar, to close everything that is open, also locked layers, without leaving the viewer. It asks first. Your files stay where they are, and the play list, the light and your settings are kept. <kbd>Ctrl+Z</kbd> opens everything again as it was.</p>
+</section>
 <section id="layerheavy" data-index="layers are slow">
 <h3>When it gets slow</h3>
 <p class="note">All layers are loaded and played at the same time. Several large videos, or ordinary 2D videos that need AI depth, may be too much for the graphics card to play smoothly. Hide or pause the ones you don't need.</p>
@@ -806,6 +810,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>N</kbd> <kbd>P</kbd>, wheel</td><td><a href="#browse">Next or previous file</a></td></tr>
 <tr><td><kbd>F5</kbd></td><td><a href="#slideshow">Slideshow</a>; <kbd>+</kbd> <kbd>-</kbd> change the time</td></tr>
 <tr><td><kbd>Ctrl+Z</kbd> <kbd>Ctrl+Y</kbd></td><td><a href="#undo">Undo and redo</a></td></tr>
+<tr><td><kbd>Ctrl+N</kbd></td><td><a href="#clear">Clear: start with a blank canvas</a></td></tr>
 <tr><td><kbd>Ctrl+C</kbd> <kbd>Ctrl+V</kbd></td><td><a href="#copy">Copy and paste</a></td></tr>
 <tr><td><kbd>F12</kbd></td><td><a href="#snapshot">Snapshot</a> to the clipboard</td></tr>
 <tr><td><kbd>E</kbd></td><td><a href="#save">Save as</a></td></tr>
@@ -895,6 +900,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE77F;</i>Paste</td><td>Open what you copied: a picture from another program, a picture or video file, a folder, or a file path.</td><td>Ctrl+V</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7A7;</i>Undo</td><td>Take back the last change to a layer, the ground or the light: moving, turning, sizing, linking, locking, their order, and adding or removing a layer. Turning or zooming the view doesn&#x27;t count.</td><td>Ctrl+Z</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7A6;</i>Redo</td><td>Do again what you took back.</td><td>Ctrl+Y or Ctrl+Shift+Z</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE75C;</i>Clear</td><td>Close everything that is open and start with a blank canvas, without leaving the viewer. It asks first. Your files stay where they are, and Undo opens them again.</td><td>Ctrl+N</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE768;</i>Play, Pause, Turn</td><td>Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.</td><td>Space</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xEB9E;</i>−10 s</td><td>Jump 10 seconds back in the video. Hold to keep jumping.</td><td>[</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xEB9D;</i>+10 s</td><td>Jump 10 seconds ahead in the video. Hold to keep jumping.</td><td>]</td></tr>
