@@ -176,6 +176,27 @@ class View:
         hit = z[(z > 0.5 * f.nearest) & (np.abs(p[:, 0]) * f.dist < 0.5 * z * f.hw) & (np.abs(p[:, 1]) * f.dist < 0.5 * z * f.hh)]
         return float(np.percentile(hit, 15)) if len(hit) >= 8 else f.dist
 
+    def first_hit(self, q, f):
+        """How far along the way from the eyes to q (view units) the first surface of the model is, 1 being at q; or None."""
+        eye = f.rot.T @ np.array([0.0, 0.0, f.dist - f.shift]) / f.scale + f.pivot
+        way = f.rot.T @ (np.asarray(q, float) - (0.0, 0.0, f.dist)) / f.scale
+        best = None
+        for p in self.model.parts:
+            if p.points or p.mat.alpha == "blend":
+                continue
+            for i in range(0, len(p.idx), 3 << 18):  # Moeller and Trumbore, many triangles at once
+                a, b, c = (p.pos[p.idx[i + k:i + (3 << 18):3]].astype(np.float64) for k in range(3))
+                b, c, s = b - a, c - a, eye - a
+                h = np.cross(way, c)
+                with np.errstate(all="ignore"):
+                    d = 1.0 / np.einsum("ij,ij->i", b, h)
+                    u, g = np.einsum("ij,ij->i", s, h) * d, np.cross(s, b)
+                    v, t = g @ way * d, np.einsum("ij,ij->i", c, g) * d
+                    t = t[(u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-6) & np.isfinite(t)]
+                if len(t) and (best is None or t.min() < best):
+                    best = float(t.min())
+        return best
+
     def screen_box(self, aspect, opts):
         """Where the model is in the window: left, top, right, bottom, from 0 to 1."""
         f = self.frame(aspect, opts)
@@ -1331,7 +1352,9 @@ class ModelRenderer:
         GL.glDepthMask(False)
         GL.glDepthFunc(GL.GL_GREATER if behind else GL.GL_LEQUAL)
         GL.glBindVertexArray(self.vao)
+        GL.glEnable(GL.GL_DEPTH_CLAMP)  # also where things are too near to be drawn
         GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
+        GL.glDisable(GL.GL_DEPTH_CLAMP)
         GL.glDepthFunc(GL.GL_LEQUAL)
         GL.glDepthMask(True)
         GL.glDisable(GL.GL_BLEND)

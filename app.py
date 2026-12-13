@@ -3427,7 +3427,13 @@ class App(core.Viewer):
         f = one.model.frame(self._aspect(), one.opts)
         away = 0.6 * one.model.ahead(self._aspect(), one.opts) / f.dist
         x, y = one.place_at(x, y, self._aspect())
-        self._put_lamp(one, f, ((2 * x - 1) * f.hw * away, (1 - 2 * y) * f.hh * away, f.dist * (1 - away)))
+        eye = np.array([0.0, 0.0, f.dist])
+        way = np.array([(2 * x - 1) * f.hw, (1 - 2 * y) * f.hh, -f.dist])
+        seen = [o for o in self._models() if o.visible and o.grounded] if one.grounded else [one]
+        hits = [o.model.first_hit(eye + way, o.model.frame(self._aspect(), o.opts)) for o in seen if o.model.model.splats is None]
+        # not in or behind a wall; what is too near to be drawn doesn't count
+        away = min([away] + [0.7 * t for t in hits if t is not None and t * f.dist > 0.4 * f.nearest])
+        self._put_lamp(one, f, eye + way * away)
         if was is None:  # as strong there as it should be
             place = one.model.place or one.model.spot
             far = np.linalg.norm(one.model.from_world(self.world.light.s["at"], f) - (0.0, 0.0, f.dist * (1 - away / 0.6)))
