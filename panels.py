@@ -117,7 +117,7 @@ class Panels:
         self.url = None
         self.record = None
         self.plugins = None
-        self.layers = None
+        self.layers = self.light = None
         self.bar = None
         self.addr = None  # the link: the bottom bar's address box and the Link / live dialog's
 
@@ -175,7 +175,7 @@ class Panels:
             for w in (self.playlist, self.url, self.record):
                 if w is not None:
                     w.paint()
-            for w in (self.plugins, self.layers):
+            for w in (self.plugins, self.layers, self.light):
                 if w is not None:
                     w.follow_theme()
 
@@ -207,11 +207,11 @@ class Panels:
                 pass
 
     def modal(self, fn, top, *a, **kw):
-        """Run one of dialogs' functions for the window top; the 3D window keeps weaving from a timer meanwhile."""
+        """Run one of dialogs' functions for the window top (None: the 3D window); the 3D window keeps weaving from a timer meanwhile."""
         self.busy += 1
         user32.SetTimer(self.app.hwnd, 1, 15, None)
         try:
-            owner = int(top.wm_frame(), 16)
+            owner = int(top.wm_frame(), 16) if top is not None else self.app.hwnd
             with tkloop.locked(owner):
                 return fn(owner, *a, **kw)
         finally:
@@ -277,6 +277,35 @@ class Panels:
         else:
             self.layers.show()
 
+    def add_layer_files(self, top=None):
+        """Pick files and open each in a layer of its own."""
+        def stars(exts):
+            return ";".join("*" + e for e in sorted(exts))
+        app = self.app
+        if app.choosing:  # its window is already open
+            return
+        app.choosing = True
+        try:
+            paths = self.modal(dialogs.open_files, top, "Add files, each in a layer of its own", [
+                ("Pictures, videos and 3D models", stars(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT)),
+                ("Pictures", stars(media.IMAGE_EXT)), ("Videos", stars(media.VIDEO_EXT)), ("3D models", stars(media.MODEL_EXT)),
+                ("All files", "*.*")], os.path.dirname(app.path) if app.path else app.settings.get("last_dir"))
+        finally:
+            app.choosing = False
+        if paths:
+            app.open_layers(paths)
+
+    def toggle_light(self):
+        if self.light is None:
+            import light_ui
+            self._tk()
+            self.light = light_ui.LightWindow(self)
+            self.light.show()
+        elif self.light.visible():
+            self.light.hide()
+        else:
+            self.light.show()
+
     # ---- open URL --------------------------------------------------------------------
     def open_url_dialog(self, prefill=""):
         if self.url is None:
@@ -314,6 +343,8 @@ BAR_TIPS = {
     "unmute": ("Sound on", "Turn the viewer's sound on again.", "M"),
     "vol": ("Volume", "Drag it, or turn the mouse wheel over it. It sets only the viewer's sound, not Windows' volume.", ""),
     "open": ("Open link", "Open the link or file path in the box. With the box empty, pick a file instead.", "Enter"),
+    "layer": ("Add layer", "Open the link or file path in the box in a new layer, over what is on screen. With the box empty or as it was, "
+              "pick files instead: each gets a layer of its own.", "Shift+Enter"),
 }
 
 
@@ -335,7 +366,7 @@ class BottomBar:
         self.frame.columnconfigure(0, weight=1)
         # the video row: timeline, then the viewer's own volume (not Windows' volume)
         self.row = tk.Frame(self.frame)
-        self.row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.row.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         self.row.columnconfigure(1, weight=1)
         self.now_l = tk.Label(self.row, width=8, anchor="e")
         self.track = tk.Canvas(self.row, height=26, highlightthickness=0, cursor="hand2")
@@ -362,7 +393,7 @@ class BottomBar:
             pair = (tk.Label(self.row, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8),
                     tk.Label(self.frame, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8))
             pair[0].grid(row=0, column=4 + col, padx=(10 if col == 2 else 2, 0))
-            pair[1].grid(row=1, column=col, sticky="ns", padx=(8 if col == 2 else 2, 0))
+            pair[1].grid(row=1, column=1 + col, sticky="ns", padx=(8 if col == 2 else 2, 0))
             pair[1].grid_remove()
             for b in pair:
                 b.bind("<ButtonRelease-1>", lambda e: self.click(action))
@@ -377,7 +408,11 @@ class BottomBar:
         self.open_b = tk.Button(self.frame, text="Open link", relief="flat", padx=14, command=self.open,
                                 font=("Segoe UI", 10), cursor="hand2")
         self.open_b.grid(row=1, column=1, sticky="ns", padx=(8, 0))
+        self.layer_b = tk.Button(self.frame, text="Add layer", relief="flat", padx=14, command=self.add_layer,
+                                 font=("Segoe UI", 10), cursor="hand2")
+        self.layer_b.grid(row=1, column=2, sticky="ns", padx=(6, 0))
         self.entry.bind("<Return>", lambda e: self.open())
+        self.entry.bind("<Shift-Return>", lambda e: (self.add_layer(), "break")[1])
         self.entry.bind("<Escape>", lambda e: self.give_back())
         self.entry.bind("<Control-a>", lambda e: (self.entry.select_range(0, "end"), "break")[1])
         self.entry.bind("<FocusIn>", lambda e: self.entry.select_range(0, "end"))
@@ -397,6 +432,7 @@ class BottomBar:
         for w in self.volume_parts:
             w.bind("<MouseWheel>", self.vol_wheel)
         for widgets, key in ((self.zone_bs, lambda: "zone"), (self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "hide"), ((self.open_b,), lambda: "open"),
+                             ((self.layer_b,), lambda: "layer"),
                              (self.full_bs, lambda: "window" if self.app.fullscreen else "full"),
                              ((self.sound_b,), lambda: "unmute" if self.app.muted else "mute"),
                              ((self.vol, self.vol_l), lambda: "vol")):
@@ -534,6 +570,7 @@ class BottomBar:
         self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,
                              highlightthickness=1, highlightbackground=field, highlightcolor=btn)
         self.open_b.configure(bg=btn, fg=btn_text, activebackground=self.c_on, activeforeground=btn_text)
+        self.layer_b.configure(bg=field, fg=text, activebackground=self.c_track, activeforeground=text)
         self.draw()
 
     def draw(self):
@@ -615,6 +652,21 @@ class BottomBar:
             self.app.choose_file()
             return
         if self.app.open_address(text):
+            self.give_back()
+        else:
+            self.entry.focus_set()
+            self.top.bell()
+
+    def add_layer(self):
+        held, self.tip_held = self.tip_held, False
+        self.tip_off()
+        if held:
+            return
+        text = self.var.get().strip().strip('"')
+        if not text or text == self.app.address():
+            self.give_back()
+            self.app.choose_file("choose_layers")
+        elif not self.app.open_layers([text]):
             self.give_back()
         else:
             self.entry.focus_set()

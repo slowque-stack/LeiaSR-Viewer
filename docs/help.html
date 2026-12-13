@@ -168,11 +168,11 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <p>The line under the buttons shows the file, its layout and the current settings, the same as the title bar. <a href="#buttons">Every toolbar button</a> is explained further down.</p>
 <figure><img src="images/toolbar.png" alt="The toolbar with all its buttons in four rows, and the help bubble of the Save as button" loading="lazy"><figcaption>The toolbar with all buttons. The mouse rests on Save as, which shows its help bubble.</figcaption></figure>
 </section>
-<section id="bar" data-index="bottom bar; address box; timeline; Open link button; volume">
+<section id="bar" data-index="bottom bar; address box; timeline; Open link button; Add layer button; volume">
 <h3>The bar under the picture</h3>
 <p>This bar comes and goes with the toolbar. It has:</p>
 <ul>
-<li>The <strong>address box</strong>, with the path or link of what is on screen. Copy it from there, or type or paste another one and press <kbd>Enter</kbd> or <strong>Open link</strong>. With the box empty, <strong>Open link</strong> lets you pick a file. <kbd>Esc</kbd> or a click on the picture gives the keys back to the viewer.</li>
+<li>The <strong>address box</strong>, with the path or link of what is on screen. Copy it from there, or type or paste another one and press <kbd>Enter</kbd> or <strong>Open link</strong>. With the box empty, <strong>Open link</strong> lets you pick a file. <strong>Add layer</strong> (<kbd>Shift+Enter</kbd>) opens it in a new <a href="#layers">layer</a> instead, over what is on screen; with the box empty or unchanged, it lets you pick files for new layers. <kbd>Esc</kbd> or a click on the picture gives the keys back to the viewer.</li>
 <li>For videos, a <strong>timeline</strong>: drag it or click it to jump.</li>
 <li>For videos with sound, the <strong>speaker</strong>, which mutes, and the <strong>volume</strong>: drag it, or turn the wheel over it.</li>
 <li><i class="g" aria-hidden="true">&#xE7A8;</i><strong><a href="#zoom">Zoom zone</a></strong> (<kbd>Z</kbd>), <i class="g" aria-hidden="true">&#xE722;</i><strong>Snapshot</strong> (<kbd>F12</kbd>), <i class="g" aria-hidden="true">&#xE740;</i><strong>Full screen</strong> (<kbd>F11</kbd>) and <i class="g" aria-hidden="true">&#xED1A;</i><strong>Hide the controls</strong>.</li>
@@ -377,6 +377,8 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td>Stand inside it</td><td><kbd>I</kbd></td></tr>
 <tr><td>Set it upright</td><td><kbd>U</kbd></td></tr>
 <tr><td>Change or hide the <a href="#ground">ground</a></td><td><kbd>G</kbd>, or <strong>Ground</strong></td></tr>
+<tr><td>Move the <a href="#light">light</a></td><td>Hold <kbd>Ctrl</kbd> and drag</td></tr>
+<tr><td>Set the <a href="#light">light and shadows</a></td><td><kbd>L</kbd>, or <strong>Light</strong></td></tr>
 <tr><td>Stop it following your head</td><td><kbd>K</kbd></td></tr>
 <tr><td>Change the 3D</td><td><kbd>↑</kbd> <kbd>↓</kbd> for strength, <kbd>PgUp</kbd> <kbd>PgDn</kbd> for which depth lies on the screen</td></tr>
 </table></div>
@@ -404,6 +406,22 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </ul>
 <p>On the ground, you turn, move and zoom all models together, and they share their 3D settings. Drag a model's tab, or hold <kbd>Alt</kbd> and drag the model, to slide it over the ground. You can also lift it, turn it by itself and make it bigger or smaller, see <a href="#layermove">Moving, turning and sizing</a>, and <strong>Put back</strong> returns it to its place. A model hides what stands behind it, whichever layer is on top; only Gaussian splats and layers you can see through don't.</p>
 <p>The ground is in copies, recordings and saved pictures as you see it. Standing inside a model, you don't see it. The viewer remembers which way you picked.</p>
+</section>
+
+<section id="light" data-index="light on 3D models; shadows; sun; lighting; brightness of 3D models; warm or cool light">
+<h3>Light and shadows</h3>
+<p>One light shines on all 3D models on the <a href="#ground">ground</a>. It belongs to the ground: when you turn the scene, the light and the shadows turn along. Models throw shadows on the ground and on each other, so you can see how high a lifted one floats.</p>
+<p>Hold <kbd>Ctrl</kbd> and drag on the picture to move the light: left or right changes from which side it comes, up or down how high it stands. For the rest, press <kbd>L</kbd> or <strong>Light</strong> on the toolbar:</p>
+<ul>
+<li><strong>Direction</strong> and <strong>Height</strong>: the same as dragging. A low light makes long shadows; 90° is straight above.</li>
+<li><strong>Brightness</strong> and <strong>Warmth</strong>: how strong the light is, and whether it is cool like an overcast sky or warm like a low sun.</li>
+<li><strong>Soft shadows</strong>: 0 makes them sharp. They get softer the further they are from what throws them.</li>
+<li><strong>Light around</strong>: the even light from all sides. Less of it makes the shaded sides darker.</li>
+<li><strong>Shadows</strong>: untick it to have none, for example when a very large model gets slow.</li>
+<li><strong>Reset</strong>: the light as it was at first.</li>
+</ul>
+<p>The viewer remembers your light. It is in copies, recordings and saved pictures as you see it.</p>
+<p>Gaussian splats, photos, videos and models made from photos have their light in their colours already, so this light doesn't change them. Gaussian splats, glass and layers fainter than 50% throw no shadow. With <strong>No ground</strong>, or from inside a model, the light stays where it is when you turn the model, and there are no shadows.</p>
 </section>
 <section id="inside" data-index="inside a scene; walking through a scene; scenes; room">
 <h3>Inside a scene</h3>
@@ -508,7 +526,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <p>Up to 8 files or links can be open at the same time, each in a layer of its own. The layers lie over each other, and you choose how see-through each one is. Anything the viewer opens can be in a layer: photos, videos, panoramas, 3D models, links, cameras and streams. Each keeps its own 3D settings and zoom.</p>
 <ol>
 <li>Press <kbd>F7</kbd>, or <strong>Layers</strong> on the toolbar with all buttons shown.</li>
-<li>Press <strong>Add files…</strong> and pick one or more files, or type a web address and press <strong>Add address</strong>.</li>
+<li>Press <strong>Add files…</strong> and pick one or more files, or type a web address and press <strong>Add address</strong>. <strong>Add layer</strong> in the <a href="#bar">bar under the picture</a> does the same without this window.</li>
 <li>Pick a layer in the list and drag <strong>Opacity</strong>: at 100% it hides what is below it, at 50% you see both, at 0% it is gone. Around its picture a layer is always see-through.</li>
 </ol>
 <p>You can also hold <kbd>Ctrl</kbd> while you drop files on the window. To put something from the history, the clipboard or a scanner in a layer, press <strong>Empty layer</strong> first and then open it as usual.</p>
@@ -559,7 +577,37 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 <section id="layersave" data-index="saving layers">
 <h3>Saving layers</h3>
-<p><strong>Copy</strong> of the 3D picture, <strong>Record</strong>, and <strong>Save as</strong> for a picture take all layers as you see them. <strong>Save as</strong> for a video saves only that video: use <a href="#record">Record</a> for all layers. The viewer doesn't remember the layers when you close it.</p>
+<p><strong>Copy</strong> of the 3D picture, <strong>Record</strong>, and <strong>Save as</strong> for a picture take all layers as you see them. <strong>Save as</strong> for a video saves only that video: use <a href="#record">Record</a> for all layers. To go on with them another time, save the <a href="#scenes">scene</a>.</p>
+</section>
+</section>
+
+<section id="scenes" data-index="scene files; saving a scene; opening a scene; leiascene files; packed scene; Ctrl+S">
+<h2>Saving a scene</h2>
+<p>A scene is everything that is open: all layers with their places, turns, sizes and opacity, what is linked or locked, their 3D settings and zoom, the <a href="#ground">ground</a>, the <a href="#light">light</a>, and how you look at it. When you close the viewer, the layers are gone unless you saved the scene.</p>
+<ol>
+<li>Press <kbd>Ctrl+S</kbd>, or <strong>Save scene</strong> on the toolbar with all buttons shown or in the Layers window.</li>
+<li>Under <em>Save as type</em>, pick one of these:
+<ul>
+<li><strong>Scene for this viewer</strong>: a small file. Your pictures, videos and models stay where they are, and the scene knows where that is. If you move the scene, move its files along.</li>
+<li><strong>Scene with its files packed in</strong>: all files are copied into the scene, with the textures of 3D models. Use this to take it to another PC with the viewer or to keep it safe. It is as big as all its files together.</li>
+<li><strong>3D file for other programs (GLB)</strong>: see <a href="#glb">below</a>.</li>
+</ul></li>
+</ol>
+<p>Open a scene like any other file: with <kbd>O</kbd>, by dropping it on the window, or from the history. It takes the place of everything that is open, also of locked layers. Links and cameras in a scene are opened again. If a file is missing, the rest opens and the viewer tells you which it was.</p>
+<p class="note">Save again after you change something: the viewer doesn't do that by itself, and doesn't ask when you close it. A scene with a pasted or scanned picture always gets its files packed in, because the viewer keeps those only for a day.</p>
+<section id="glb" data-index="GLB, saving as; exporting to Blender; other 3D programs; glTF">
+<h3>For other programs: GLB</h3>
+<p>GLB is the 3D format that most other programs can open, such as Blender, 3D viewers and web pages. You can turn the scene there and walk around in it. This viewer opens the file too, as one 3D model.</p>
+<div class="wide"><table>
+<tr><th>In the file</th><th>Not in the file</th></tr>
+<tr><td>3D models, with their materials, where they stand</td><td>Gaussian splats</td></tr>
+<tr><td>Photos, as flat cards. Of a 3D photo, the left view</td><td>The 3D of photos</td></tr>
+<tr><td>Videos and cameras, as a photo of this moment</td><td>Moving pictures and sound</td></tr>
+<tr><td>The light, and a camera that sees the scene as you do now</td><td>Shadows, and the light from all around: the other program makes its own</td></tr>
+<tr><td></td><td>Panoramas, hidden layers, and models you stand in while others are on the ground</td></tr>
+</table></div>
+<p>The viewer says which layers it left out. Photos stand where they look right from where you are now; from another side you see that they are cards. With <strong>File places</strong> as the ground, the models keep the sizes they have in their files.</p>
+<p class="note">In Blender, the light is far too weak unless you set <strong>Lighting Mode</strong> to <strong>Unitless</strong> in the import window.</p>
 </section>
 </section>
 
@@ -739,6 +787,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>Ctrl+C</kbd> <kbd>Ctrl+V</kbd></td><td><a href="#copy">Copy and paste</a></td></tr>
 <tr><td><kbd>F12</kbd></td><td><a href="#snapshot">Snapshot</a> to the clipboard</td></tr>
 <tr><td><kbd>E</kbd></td><td><a href="#save">Save as</a></td></tr>
+<tr><td><kbd>Ctrl+S</kbd></td><td><a href="#scenes">Save the scene</a></td></tr>
 <tr><td><kbd>B</kbd></td><td><a href="#batch">Batch converter</a></td></tr>
 <tr><td><kbd>R</kbd></td><td><a href="#record">Record</a>, and stop</td></tr>
 <tr><td><kbd>F11</kbd>, double-click</td><td><a href="#fullscreen">Full screen</a> or window</td></tr>
@@ -765,7 +814,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>←</kbd> <kbd>→</kbd>, <kbd>0</kbd></td><td><a href="#convergence">Convergence</a> (<kbd>Shift</kbd>: ×5), and reset</td></tr>
 <tr><td><kbd>S</kbd></td><td><a href="#swap">Swap eyes</a></td></tr>
 <tr><td><kbd>3</kbd></td><td><a href="#flat">2D or 3D</a></td></tr>
-<tr><td><kbd>L</kbd></td><td><a href="#layout">Layout</a></td></tr>
+<tr><td><kbd>L</kbd></td><td><a href="#layout">Layout</a>; with a 3D model, its <a href="#light">light</a></td></tr>
 <tr><td><kbd>H</kbd></td><td><a href="#half">Half or full size</a></td></tr>
 <tr><td><kbd>F</kbd></td><td><a href="#fit">Fit</a></td></tr>
 <tr><td><kbd>D</kbd></td><td><a href="#models-ai">AI depth model</a></td></tr>
@@ -850,7 +899,9 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE707;</i>Inside, Outside</td><td>Stand inside the 3D model and look around, or see it from outside and turn it. Scenes made from a photo or a panorama open inside.</td><td>I</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE74A;</i>Up</td><td>Which of the model&#x27;s axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.</td><td>U</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE81D;</i>Ground, File places, No ground</td><td>The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: every model stands on it, the first at the origin; models are where their files have them, at their true sizes beside each other; no ground, each model by itself.</td><td>G</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE706;</i>Light</td><td>Open or close the Light window: from where the light over the ground comes, how bright and warm it is, and the shadows 3D models throw. You can also hold Ctrl and drag on the picture to move the light.</td><td>L, for 3D models</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE792;</i>Save as</td><td>Save this file in another 3D format: side-by-side, top-bottom, anaglyph, image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.</td><td>E</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE74E;</i>Save scene</td><td>Save all layers with their places, the light and your view in a scene file, and open that later as any other file. Pick GLB in the list of types to save the scene as a 3D file for other programs.</td><td>Ctrl+S</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7C8;</i>Record, Stop rec</td><td>Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a video file or to a live stream (RTMP, SRT, UDP). Press again to stop.</td><td>R</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8F1;</i>Batch</td><td>Convert many files or whole folders to another 3D format, in a separate window.</td><td>B</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE740;</i>Full screen, Window</td><td>Switch between full screen and a window. Double-tapping the picture does the same.</td><td>F11 or double-click</td></tr>

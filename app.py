@@ -17,6 +17,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -88,6 +89,8 @@ import toolbar  # noqa: E402
 import nav  # noqa: E402
 import waiting  # noqa: E402
 import picture  # noqa: E402
+import dialogs  # noqa: E402
+import scenefile  # noqa: E402
 import clipboard  # noqa: E402
 import download  # noqa: E402
 import panels  # noqa: E402
@@ -191,13 +194,13 @@ HELP_LINES = [
     ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas"),
     ("Zoom", "Z drag a rectangle around a zone,  + / \u2212,  Ctrl+wheel;  then drag, wheel,  Home whole picture"),
     ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
-                  "I inside / outside,  G ground"),
+                  "I inside / outside,  G ground,  L light"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
     ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
-    ("Save / record", "E save in another 3D format,  B batch convert,  R record"),
+    ("Save / record", "E save in another 3D format,  Ctrl+S save the scene,  B batch convert,  R record"),
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
@@ -244,6 +247,8 @@ TOOLBAR_TIPS = {
     "ground": ("Ground", "The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: "
                "every model stands on it, the first at the origin; models are where their files have them, at their true sizes "
                "beside each other; no ground, each model by itself.", "G"),
+    "light": ("Light", "Open or close the Light window: from where the light over the ground comes, how bright and warm it is, "
+              "and the shadows 3D models throw. You can also hold Ctrl and drag on the picture to move the light.", "L, for 3D models"),
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
@@ -303,6 +308,8 @@ TOOLBAR_TIPS = {
                 "subject: turn plugins on, set them up, and install more. Lit while they are used.", "J,  W with / without"),
     "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
              "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
+    "savescene": ("Save scene", "Save all layers with their places, the light and your view in a scene file, and open that later as "
+                  "any other file. Pick GLB in the list of types to save the scene as a 3D file for other programs.", "Ctrl+S"),
     "batch": ("Batch convert", "Convert many files or whole folders to another 3D format, in a separate "
               "window.", "B"),
     "full": ("Full screen", "Switch between full screen and a window. Double-tapping the picture does "
@@ -329,7 +336,7 @@ TOOLBAR_WHY_OFF = {
     "play": "For videos, slideshows, 3D models and panoramas.",
     "z-": "Open a file first.", "z+": "Open a file first.", "zone": "Open a file first.", "home": "Open a file first.",
     "nav": "Open a file first.", "inside": "For 3D models.",
-    "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "ground": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
+    "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "ground": "For 3D models.", "light": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
@@ -340,6 +347,7 @@ TOOLBAR_WHY_OFF = {
     "scene": "Apple SHARP was not found.",
     "c-": "For pictures and videos. Focus moves a 3D model.", "c+": "For pictures and videos. Focus moves a 3D model.",
     "c0": "Convergence is already 0.",
+    "savescene": "Open a file first.",
     "save": "Open a file first. For a camera or stream, use Record.", "copy": "Open a file first.",
     "record": "Open a picture, video, camera or stream first.",
     "paste": "The clipboard is empty. Copy a picture, a file or a file path first.",
@@ -425,6 +433,11 @@ def save_settings(s):
         pass
 
 
+def opens(path):
+    """Whether it is a file for the viewer: to look at, a play list or a scene."""
+    return bool(media.kind(path) or panels.is_playlist(path) or scenefile.is_scene(path))
+
+
 # ---- the app ----------------------------------------------------------------------------
 @layers.holds
 class App(core.Viewer):
@@ -434,7 +447,11 @@ class App(core.Viewer):
         self.layers = [layers.Layer()]  # from the bottom up (F7)
         self.cur = self.active = self.layers[0]  # the one being worked on, and the one the keys and buttons are for
         self.stack = layers.Stack()
-        self.world = world.World(settings.get("ground", "stand"))
+        self.world = world.World(settings.get("ground", "stand"), settings.get("light"))
+        self.scene_token = 0     # the scene file being read
+        self.scene_camera = None  # how all on the ground was seen in the scene that is being opened
+        self.scene_name = ""      # the scene file opened or saved last
+        self.scene_busy = None   # the thread that writes a scene
         self.ground_key = self.grabbed = None  # how the ground was drawn last; what is being moved over it
         self.mark = None  # how the active layer was at the last step, for linked and locked ones
         self.tokens = itertools.count(1)  # for load_token and dl_token: no two layers have the same
@@ -765,8 +782,10 @@ class App(core.Viewer):
              B("up", "\uE74A", lambda: "Up: " + (model_view.UP_NAMES[self.model.up] if has_model() and self.model else "Y"),
                lambda: key(ord("U")), has_model),
              B("ground", "\uE81D", lambda: world.NAMES[self.world.mode], lambda: key(ord("G")), has_model,
-               lambda: self.world.mode != "off")],
+               lambda: self.world.mode != "off"),
+             B("light", "\uE706", "Light", lambda: self.panels.toggle_light(), has_model)],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
+             B("savescene", "\uE74E", "Save scene", self.save_scene, lambda: bool(self.scene_layers())),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
                lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
                lambda: bool(self.recorder) or (has_view() and not self.card_args), lambda: self.recorder is not None),
@@ -948,7 +967,9 @@ class App(core.Viewer):
             self.show_note("inside: drag to look around, wheel to walk" if m.inside else "from outside: drag to turn it")
         elif vk in (core.VK_OEM_4, core.VK_OEM_6) and m.model.points:
             m.point_scale = min(8.0, max(0.125, m.point_scale * (1.25 if vk == core.VK_OEM_6 else 0.8)))
-        elif vk in (ord("L"), ord("H")):
+        elif vk == ord("L"):
+            self.panels.toggle_light()
+        elif vk == ord("H"):
             self.show_note("layouts are for pictures and videos, not 3D models")
         elif vk not in (ord("0"), core.VK_OEM_COMMA, core.VK_OEM_PERIOD, core.VK_OEM_4, core.VK_OEM_6):
             return False
@@ -1151,6 +1172,11 @@ class App(core.Viewer):
                     self.tabs.free = self.grab_layer()
                     user32.SetCapture(self.hwnd)
                     return False
+            if self.drag is None and msg == WM_LBUTTONDOWN and self.zone is None and self.active.grounded and \
+                    user32.GetKeyState(VK_CONTROL) < 0:
+                self.drag = ["light", x, y, False]
+                user32.SetCapture(self.hwnd)
+                return False
             if self.drag is None and (self.turnable() is not None or self.zoomable() is not None and
                                       (self.look.on() or self.zone is not None)):
                 move = msg != WM_LBUTTONDOWN or user32.GetKeyState(core.VK_SHIFT) < 0
@@ -1173,6 +1199,11 @@ class App(core.Viewer):
             if what == "lift":
                 self.lifted += (y0 - y) / self.client_size()[1]
                 self.lift_layer(self.lifted)
+                return True
+            if what == "light":  # it goes with the mouse, as if seen from above the ground
+                light, ch = self.world.light, self.client_size()[1]
+                light.set("side", light.s["side"] + (x - x0) / ch * 200.0)
+                light.set("height", light.s["height"] - (y - y0) / ch * 100.0)
                 return True
             if what == "wind":
                 ch = self.client_size()[1]
@@ -1302,7 +1333,7 @@ class App(core.Viewer):
             if len(self.layers) < layers.MAX and user32.GetKeyState(VK_CONTROL) < 0:
                 self.open_layers(paths)  # with Ctrl: on top of what is there
                 return 0
-            path = next((p for p in paths if media.kind(p) or panels.is_playlist(p)), None) or first_in_folders(paths)
+            path = next((p for p in paths if opens(p)), None) or first_in_folders(paths)
             if path:
                 self.open(path)
             elif paths:
@@ -1377,8 +1408,11 @@ class App(core.Viewer):
 
     def _key(self, vk):
         ctrl = user32.GetKeyState(VK_CONTROL) < 0
+        if ctrl and vk == ord("S"):
+            self.save_scene()
+            return
         sizes = self.mode == "model" or self.pano is not None and self.video is None
-        if not ctrl and (vk in (ord("L"), ord("H")) or self.mode == "model" and vk in (ord("U"), ord("I")) or
+        if not ctrl and (vk in (ord("L"), ord("H")) and self.mode != "model" or self.mode == "model" and vk in (ord("U"), ord("I")) or
                          sizes and vk in (core.VK_OEM_4, core.VK_OEM_6)) and self.refuse():
             return
         if self.mode == "model" and self._model_key(vk, ctrl):
@@ -1530,8 +1564,8 @@ class App(core.Viewer):
     def open_dialog(self):
         if self.choosing:  # its window is already open
             return
-        exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT))
-        flt = "Pictures, videos and 3D models\0%s\0Pictures\0%s\0Videos\0%s\0003D models\0%s\0Play lists\0*.m3u8;*.m3u\0All files\0*.*\0\0" % (
+        exts = ";".join("*" + e for e in sorted(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT | {scenefile.EXT}))
+        flt = "Pictures, videos, 3D models and scenes\0%s\0Scenes\0*.leiascene\0Pictures\0%s\0Videos\0%s\0003D models\0%s\0Play lists\0*.m3u8;*.m3u\0All files\0*.*\0\0" % (
             exts, ";".join("*" + e for e in sorted(media.IMAGE_EXT)),
             ";".join("*" + e for e in sorted(media.VIDEO_EXT)), ";".join("*" + e for e in sorted(media.MODEL_EXT)))
         buf = ctypes.create_unicode_buffer(32768)
@@ -1575,6 +1609,9 @@ class App(core.Viewer):
 
     def open(self, path, keep_list=False, front=True):
         path = os.path.abspath(path)
+        if scenefile.is_scene(path):
+            self.open_scene(path)
+            return
         if self.refuse(self.cur):
             if self.slideshow:
                 self.set_slideshow(False)
@@ -1585,12 +1622,15 @@ class App(core.Viewer):
         self.dl_token = next(self.tokens)  # a download still running is no longer wanted
         self.dl_busy = None
         self.live = None
-        self._remember(path, stepping=keep_list)
+        if self.cur.saved and self.cur.saved.get("path") not in (None, path):  # another file than the scene has here
+            self.cur.saved = None
+        if self.cur.saved is None:  # of a scene, only the scene itself is kept in the history
+            self._remember(path, stepping=keep_list)
+            self.settings["last_dir"] = os.path.dirname(path)
         if not keep_list or path not in self.files:
             self.files = media.folder_files(path)
             self.in_playlist = False
         self.path = path
-        self.settings["last_dir"] = os.path.dirname(path)
         self.reload(front)
         if self.panels:  # the play list marks the file on screen
             self.panels.refresh()
@@ -1878,7 +1918,7 @@ class App(core.Viewer):
                     r.push(self.screen_pair(), convert.default_opts())
             elif self.mode == "model" and self.model is not None and not self.card_args:
                 o, now = self.opts, time.perf_counter()
-                key = (self.model.key(), o["depth_strength"], o["depth_focus"], o["swap"], self._aspect(),
+                key = (self.model.key(), self.world.light.key(), o["depth_strength"], o["depth_focus"], o["swap"], self._aspect(),
                        self.model_r.version() if self.model_r else 0)
                 if key != self.rec_key and now - self.rec_at >= 1 / 31.0:
                     self.rec_key, self.rec_at = key, now
@@ -2195,9 +2235,9 @@ class App(core.Viewer):
             self.video.seek(t)
             self.dirty = True
 
-    def choose_file(self):
-        """Open link without a link: the Open dialog, from the main loop and not from inside Tk's."""
-        self.inbox.put({"cmd": "choose"})
+    def choose_file(self, cmd="choose"):
+        """Open link (or Add layer: "choose_layers") without a link: the Open dialog, from the main loop and not from inside Tk's."""
+        self.inbox.put({"cmd": cmd})
 
     def open_address(self, text):
         """Open what was typed or pasted in the address box: a link or a path. False if it is
@@ -2206,7 +2246,7 @@ class App(core.Viewer):
             self.open_live(text)
         elif download.is_url(text) or live.is_link_source(text):
             self.open_url(text)
-        elif os.path.isfile(text) and (media.kind(text) or panels.is_playlist(text)):
+        elif os.path.isfile(text) and opens(text):
             self.open(text)
         elif os.path.isdir(text) and first_in_folders([text]):
             self.open(first_in_folders([text]))
@@ -2447,7 +2487,7 @@ class App(core.Viewer):
                 return
             data = [os.path.expandvars(p) for p in data if p]
         paths = [p for p in data if os.path.exists(p)]
-        path = next((p for p in paths if os.path.isfile(p) and (media.kind(p) or panels.is_playlist(p))),
+        path = next((p for p in paths if os.path.isfile(p) and opens(p)),
                     None) or first_in_folders(paths)
         if path:
             self.open(path)
@@ -2635,6 +2675,10 @@ class App(core.Viewer):
     def open_layers(self, items):
         """Each file, folder, link or camera in a layer of its own. -> those that can't be opened."""
         bad = []
+        one = next((t for t in items if scenefile.is_scene(t) and os.path.isfile(t)), None)
+        if one:  # it has layers of its own, and takes the place of all
+            self.open_scene(one)
+            return bad
         for text in items:
             before = self.active
             new = self.add_layer()
@@ -2681,6 +2725,270 @@ class App(core.Viewer):
         self.seen = None
         self._title()
         self.panels.refresh()
+
+    # ---- scenes (Ctrl+S) ----------------------------------------------------------------
+    UNPACKED = os.path.join(DATA_DIR, "unpacked")  # what packed scenes hold
+
+    def open_scene(self, path):
+        """Everything in a scene file, in place of what is open."""
+        path = os.path.abspath(path)
+        self.scene_token = token = next(self.tokens)
+        self.show_note("opening %s\u2026" % os.path.basename(path), 0)
+
+        def work():
+            def progress(part, last=[0.0]):
+                if time.perf_counter() - last[0] > 0.2:
+                    last[0] = time.perf_counter()
+                    self.inbox.put({"cmd": "scene_note", "scene_token": token,
+                                    "text": "unpacking %s %d%%" % (os.path.basename(path), part * 100)})
+            try:
+                data, good, missing = scenefile.read(path, self.UNPACKED, progress)
+                self.inbox.put({"cmd": "scene", "scene_token": token, "path": path, "data": data, "good": good, "missing": missing})
+            except Exception as e:
+                if not isinstance(e, (OSError, scenefile.SceneError)):
+                    traceback.print_exc()
+                self.inbox.put({"cmd": "scene_error", "scene_token": token,
+                                "text": "Can't open %s:\n\n%s" % (os.path.basename(path), e)})
+        threading.Thread(target=work, daemon=True).start()
+
+    def put_scene(self, msg):
+        data, good, missing = msg["data"], msg["good"], msg["missing"]
+        name = os.path.basename(msg["path"])
+        if not good:
+            self.show_note("", 0.1)
+            message_box("Can't open %s:\n\n%s" % (name, "its files weren't found: " + ", ".join(missing) if missing else "it is empty"))
+            return
+        self.set_slideshow(False)
+        for y in self.layers:
+            y.locked = y.linked = False
+        while len(self.layers) > 1:
+            self.remove_layer(self.layers[-1])
+        if not self.active.blank():
+            self.remove_layer(self.active)
+        self.world.light = world.Light(data.get("light"))
+        self.world.mode = self.settings["ground"] = scenefile.ground(data)
+        self.world.forget()
+        self.scene_camera = data.get("camera") if isinstance(data.get("camera"), dict) else None
+        self.scene_name = msg["path"]
+        put = []
+        for d in good:
+            y = self.add_layer()
+            y.saved = d
+            scenefile.prepare(y, d)
+            if d.get("panorama") in pano.KINDS and d["panorama"] != "auto":
+                self.pano_kinds[self._pano_id(d.get("path") or d["link"])] = d["panorama"]
+            if not self.open_address(d.get("path") or d["link"]):
+                missing.append(d.get("link") or os.path.basename(d["path"]))
+                y.saved = None
+                if len(self.layers) > 1:
+                    self.remove_layer(y)
+                continue
+            put.append((y, d))
+        # models are placed by age, so each gets the one it had
+        ids = sorted(y.id for y, _ in put)
+        for i, (y, d) in zip(ids, sorted(put, key=lambda p: scenefile.number(p[1].get("age"), 0, 1e9, 0))):
+            y.id = i
+        for y, d in put:
+            y.linked, y.locked = d.get("linked") is True, d.get("locked") is True
+        picked = [y for y, d in put if d.get("picked") is True]
+        if picked:
+            self.select_layer(picked[0])
+        self.mark = self.grabbed = self.seen = None
+        self._remember(msg["path"])
+        self.settings["last_dir"] = os.path.dirname(msg["path"])
+        self.show_note("opened %s%s" % (name, ", without " + ", ".join(missing) if missing else ""), 12 if missing else 6)
+        self.panels.refresh()
+
+    def scene_layers(self):
+        return [y for y in self.layers if y.path or y.live or y.dl_busy]
+
+    def scene_data(self):
+        """(what a scene file holds, without the files; for each layer (its file, what its model uses) or its link; whether some
+        of them are only here for a short time)."""
+        ages, out, files, brief = sorted(y.id for y in self.layers), [], [], False
+        for y in self.scene_layers():
+            with self.on(y):
+                d = y.saved or scenefile.describe(y, self.pano_kinds.get(self._pano_id(), "auto"))  # not there yet: as it was
+                d = {k: v for k, v in d.items() if k not in ("path", "link", "file", "at", "packed")}
+                d.update({k: getattr(y, k) for k in ("linked", "locked", *scenefile.PLACE)}, turned=list(y.turned), age=ages.index(y.id), picked=y is self.active)
+            out.append(d)
+            link = y.live or (self.link_of.get(os.path.normcase(y.path)) if y.path else y.dl_url)
+            if y.path:
+                model = y.model.model if y.mode == "model" and y.model is not None else None
+                files.append((y.path, list(model.files) if model else [], link))
+                brief = brief or not link and os.path.normcase(y.path).startswith(tuple(os.path.normcase(p) + os.sep for p in (
+                    self.UNPACKED, os.path.join(tempfile.gettempdir(), APP_NAME))))
+            else:
+                files.append(link)
+        data = {"ground": self.world.mode, "light": dict(self.world.light.s), "layers": out}
+        one = next((y for y in [self.active] + self.layers if y.grounded and y.model is not None), None)
+        if self.scene_camera:  # still being opened
+            data["camera"] = self.scene_camera
+        elif one is not None:
+            data["camera"] = scenefile.camera(one.model)
+        return data, files, brief
+
+    def save_scene(self):
+        """Ctrl+S: all layers with their places, the light and the view, to open again; or a 3D file for other programs."""
+        if self.choosing:
+            return
+        if not self.scene_layers():
+            self.show_note("nothing to save yet: open a picture, video or 3D model first")
+            return
+        if self.scene_busy is not None and self.scene_busy.is_alive():
+            self.show_note("a scene is still being saved")
+            return
+        first = self.scene_name or self.scene_layers()[0].path or os.path.join(self.settings.get("last_dir") or "", "scene")
+        folder = self.settings.get("scene_dir") or os.path.dirname(first)
+        pick = [min(2, max(0, int(self.settings.get("scene_type", 0) or 0)))]
+        self.choosing = True
+        try:
+            out = self.panels.modal(dialogs.save_file, None, "Save the scene", [
+                ("Scene for this viewer (the files stay where they are)", "*" + scenefile.EXT),
+                ("Scene with its files packed in, for another PC", "*" + scenefile.EXT),
+                ("3D file for other programs (GLB)", "*.glb")], folder if os.path.isdir(folder) else None,
+                os.path.splitext(os.path.basename(first))[0], None, pick)
+        finally:
+            self.choosing = False
+        if not out:
+            return
+        stem, ext = os.path.splitext(out)
+        want = ".glb" if pick[0] == 2 else scenefile.EXT
+        path = out if ext.lower() == want else (stem if ext.lower() in (".glb", scenefile.EXT) else out) + want
+        if path != out and os.path.exists(path) and theme.message(
+                self.hwnd, "%s is there already. Replace it?" % os.path.basename(path), APP_NAME, 0x4 | 0x30 | 0x100) != 6:
+            return
+        self.settings.update(scene_dir=os.path.dirname(path), scene_type=pick[0])
+        self.write_scene(path, pick[0] == 1)
+
+    def write_scene(self, path, packed=False):
+        """path: a .leiascene, or a .glb for other programs."""
+        glb, name, after = path.lower().endswith(".glb"), os.path.basename(path), ""
+        if any(y.path and os.path.normcase(os.path.abspath(y.path)) == os.path.normcase(os.path.abspath(path)) for y in self.layers):
+            message_box("Choose another name: that file is part of the scene.")
+            return
+        try:
+            if glb:
+                items, light, camera, left = self.scene_solids()
+                if not items:
+                    message_box("There is nothing to put in a 3D file: it can hold 3D models and pictures, but not %s." % (
+                        " or ".join(sorted(set(left.values()))) or "this"))
+                    return
+                after = ", without " + ", ".join("%s (%s)" % i for i in left.items()) if left else ""
+            else:
+                data, files, brief = self.scene_data()
+                if brief and not packed:
+                    packed, after = True, ", with its files in it: some are only on this PC for a short time"
+                files = [f if isinstance(f, str) else f[2] if f[2] and not packed else f[:2] for f in files]
+        except Exception as e:
+            traceback.print_exc()
+            message_box("Could not save %s:\n\n%s" % (name, e))
+            return
+        self.show_note("saving %s\u2026" % name, 0)
+
+        def note(text, secs=0):
+            self.inbox.put({"cmd": "scene_note", "text": text, "secs": secs})
+
+        def progress(part, last=[0.0]):
+            if time.perf_counter() - last[0] > 0.2:
+                last[0] = time.perf_counter()
+                note("saving %s %d%%" % (name, part * 100))
+
+        def work():
+            try:
+                if glb:
+                    import glb_out
+                    glb_out.write(path, items, light, camera, progress, lambda: not self.running)
+                else:
+                    scenefile.write(path, data, files, packed, progress, lambda: not self.running)
+                note("saved %s%s" % (name, after), 12 if after else 6)
+            except Exception as e:
+                if self.running:
+                    traceback.print_exc()
+                    self.inbox.put({"cmd": "scene_error", "text": "Could not save %s:\n\n%s" % (name, e)})
+        if not glb:
+            self.scene_name = path
+            self._remember(os.path.abspath(path))
+        self.scene_busy = threading.Thread(target=work, daemon=True)
+        self.scene_busy.start()
+
+    def scene_solids(self):
+        """For glb_out.write: (what is in the scene, the light, the camera, {name: why it is left out})."""
+        import glb_out
+        left, shown = {}, [y for y in self.layers if y.visible and y.opacity > 0 and y.frames and not y.card_args]
+        for y in self.layers:
+            if y not in shown and not y.blank():
+                left[self.layer_title(y)] = "hidden layers" if not y.visible or y.opacity <= 0 else "what isn't loaded"
+        models = [y for y in shown if y.mode == "model" and y.model is not None]
+        for y in [y for y in models if y.model.model.splats is not None]:
+            left[self.layer_title(y)] = "Gaussian splats"
+        on = [y for y in self.layers if y.grounded]
+        if on:  # as they stand there
+            w = self.world
+            for y in models:
+                if y not in on and self.layer_title(y) not in left:
+                    left[self.layer_title(y)] = "models seen from inside"
+        else:
+            w, on = world.World("stand"), models
+        places = dict(zip(on, w.places(on))) if on else {}
+        unit = 1.0 / w.unit if w.mode == "file" and on else 1.0  # back to the size in the files
+        solid = [y for y in models if y in places and self.layer_title(y) not in left]
+        items = {y: glb_out.Solid(self.layer_title(y), y.model.model, places[y].up, places[y].size * unit, places[y].at * unit, y.opacity)
+                 for y in solid}
+        aspect, hw, hh = self._aspect(), *model_view.window(self._aspect(), {})
+        one = next((y for y in [self.active] + on if y.grounded), None)
+        body = world.Body([y.model.model for y in on], [places[y] for y in on]) if on else None
+        if one is not None:
+            f = one.model.frame(aspect, one.opts)
+            rot, scale, pivot = one.model.ground(f, self.world)[:3]
+            hw, hh, dist, shift = f.hw, f.hh, f.dist, f.shift
+        else:
+            rot, scale, pivot = np.eye(3), 1.0 / body.radius if body else 1.0, body.center if body else np.zeros(3)
+            dist, shift = model_view.EYE_DIST, 0.0
+
+        def there(q):
+            """From before the eyes to the world."""
+            return ((np.asarray(q, float) - (0.0, 0.0, shift)) @ rot / scale + pivot) * unit
+        eye = there((0.0, 0.0, dist))
+        mid = body.center * unit if body else there((0.0, 0.0, 0.0))
+        reach, away = body.radius * unit if body else 0.0, float(np.linalg.norm(eye - mid))
+        near, far = max(away - reach, 0.1 * dist / scale * unit), away + reach
+        lowest = min((self.layers.index(y) for y in solid), default=-1)
+        for y in shown:
+            if y in models:
+                continue
+            if y.pano is not None:
+                left[self.layer_title(y)] = "panoramas"
+                continue
+            with self.on(y):
+                try:
+                    frame, par, mode = self.frames[self.frame_i % len(self.frames)], tuple(self.opts["par"]), self.mode
+                    if self.look.on():
+                        frame = self.look.cut(frame, mode == "stereo")[0]
+                    opts = convert.default_opts(swap=self.opts["swap"], pad169=False)
+                    src = {"frames": [(np.array(frame[0]), np.array(frame[1]))], "mode": mode, "par": par}
+                except Exception:
+                    traceback.print_exc()
+                    left[self.layer_title(y)] = "what can't be drawn"
+                    continue
+            i = self.layers.index(y)
+            # as big from here as on the screen: behind the models if it lies under them, else before them
+            deep = far * (1.05 + 0.05 * (lowest - i)) if i < lowest else min(dist / scale * unit, 0.95 * near) * (1.0 - 0.02 * i)
+            deep *= scale / unit / dist  # in screen distances
+            if i > lowest:
+                deep *= 1.0 - 0.2 * y.z
+            (a, b), (c, d) = self.picture_part(y)
+            corners = []
+            for u, v in ((a, b), (c, b), (c, d), (a, d)):
+                px, py, t = y.point(u, v, aspect)
+                t *= deep
+                corners.append(there(((px - 0.5) * 2 * hw * t, (0.5 - py) * 2 * hh * t, dist - t * dist)))
+            items[y] = glb_out.Card(self.layer_title(y), corners, lambda src=src, opts=opts: convert.render("2d", src, opts, None)[0][1],
+                                    y.opacity)
+        light = self.world.light
+        sees = 4.0 * max(far, *(float(np.linalg.norm(c.corners - eye, axis=1).max()) for c in items.values() if isinstance(c, glb_out.Card)), away)
+        return ([items[y] for y in self.layers if y in items], (light.way(), light.color() * 0.72),
+                (eye, rot.T, 2.0 * math.atan(hh / dist), hw / hh, sees), left)
 
     # where the layers are in the window
     def in_layer(self, x, y):
@@ -2951,6 +3259,8 @@ class App(core.Viewer):
                 y.dirty = True
             y.grounded = there
         if not on:
+            if not any(y.saved for y in self.layers):
+                self.scene_camera = None
             w.forget()
             self.ground_key = None
             return
@@ -2961,12 +3271,15 @@ class App(core.Viewer):
         old = [y for y in by if y.model.body is w.body and w.body is not None]
         first = next((y for y in old if y.model.camera() != last), (old or by)[0])
         w.update(on, first)
+        if self.scene_camera and not any(y.saved for y in self.layers):
+            scenefile.set_camera(first.model, self.scene_camera)
+            self.scene_camera = None
         share = {k: first.opts[k] if self.active not in on else self.active.opts[k] for k in self.KEEP if k != "convergence"}
         for y in on:
             if y is not first:
                 y.model.follow(first.model)
             y.opts.update(share)
-        key = (first.model.camera(), w.placed, w.members, tuple(sorted(share.items())),
+        key = (first.model.camera(), w.light.key(), w.placed, w.members, tuple(sorted(share.items())),
                [(y.id, y.visible, y.opacity >= 1.0) for y in on])
         if key != self.ground_key:
             self.ground_key = key
@@ -2980,10 +3293,12 @@ class App(core.Viewer):
         if y in on:
             r.world = self.world if y is on[-1 if self._under_ground(y) else 0] else None
             r.before = [o.model for o in on[:on.index(y)] if o.opacity >= 1.0 and o.model.model.splats is None]
+            r.lit, r.casters = self.world, [o.model for o in on if o.opacity > 0.5]
         try:
             super().composite_model()
         finally:
-            r.world, r.before = None, []
+            r.world = r.lit = None
+            r.before, r.casters = [], []
 
     def _under_ground(self, y):
         """Whether the eyes are below it."""
@@ -2994,11 +3309,13 @@ class App(core.Viewer):
 
     def model_frame(self, *args, **kw):
         r = self.model_renderer()
-        r.world = self.world if self.cur.grounded else None
+        r.world = r.lit = self.world if self.cur.grounded else None
+        r.casters = [self.model] if self.cur.grounded else []
         try:
             return super().model_frame(*args, **kw)
         finally:
-            r.world = None
+            r.world = r.lit = None
+            r.casters = []
 
     def model_news(self):
         return self.news
@@ -3104,6 +3421,18 @@ class App(core.Viewer):
         cmd = msg.get("cmd")
         if cmd == "choose":
             self.open_dialog()
+        elif cmd == "choose_layers":
+            self.panels.add_layer_files()
+        elif cmd == "scene":
+            if msg["scene_token"] == self.scene_token:
+                self.put_scene(msg)
+        elif cmd == "scene_note":
+            if msg.get("scene_token", self.scene_token) == self.scene_token:
+                self.show_note(msg["text"], msg.get("secs", 0))
+        elif cmd == "scene_error":
+            if msg.get("scene_token", self.scene_token) == self.scene_token:
+                self.show_note("", 0.1)
+                message_box(msg["text"])
         elif cmd == "export":
             self.export_status = msg["text"]
             self._title()
@@ -3160,6 +3489,7 @@ class App(core.Viewer):
             self.status = msg["text"]
             self._title()
         elif cmd == "card":
+            self.cur.saved = None
             self.slide_ready, self.slide_elapsed = True, 0.0
             self.status = ""
             self.resolved = ("", False)
@@ -3188,7 +3518,12 @@ class App(core.Viewer):
                 self.look_id = self._pano_id()
                 self.look.reset()
             super().handle(msg)
-            if self.cur.sounds() and not self.cur.heard and any(y.sounds() for y in self.layers if y is not self.cur):
+            saved, self.cur.saved = self.cur.saved, None
+            if saved is not None:
+                scenefile.restore(self.cur, saved, self._aspect())
+                self.muted, self.cur.hushed = saved.get("muted") is True or saved.get("hushed") is True, saved.get("hushed") is True
+                self._apply_volume()
+            elif self.cur.sounds() and not self.cur.heard and any(y.sounds() for y in self.layers if y is not self.cur):
                 self.muted = self.cur.hushed = True  # one sound is enough
                 self._apply_volume()
             self.nav.poke()
@@ -3200,6 +3535,7 @@ class App(core.Viewer):
         disk = load_settings()
         if "batch" in disk:  # written by the batch converter meanwhile
             self.settings["batch"] = disk["batch"]
+        self.settings["light"] = dict(self.world.light.s)
         self.settings["opts"] = {k: self.opts[k] for k in self.KEEP}
         self.settings["fullscreen"] = self.fullscreen
         save_settings(self.settings)
@@ -3234,6 +3570,7 @@ class App(core.Viewer):
             self.show_help()
         if more:
             self.open_layers(more)
+        threading.Thread(target=scenefile.clean, args=(self.UNPACKED,), daemon=True).start()
         self.toolbar.show()  # shown at start so touch users find it; it hides itself
         print("[LeiaSR] %s %s ready on %dx%d monitor" % (APP_NAME, APP_VERSION, self.mon["w"], self.mon["h"]),
               flush=True)
@@ -3251,6 +3588,8 @@ class App(core.Viewer):
                 r = self.recorder or self.rec_done
                 self.stop_record()
                 r.thread.join(15.0)
+            if self.scene_busy is not None:
+                self.scene_busy.join(10.0)
             if self.export:  # stop it and let it delete its half-written file
                 self.export.cancel.set()
                 self.export_thread.join(5.0)
@@ -3416,7 +3755,7 @@ def main():
         return
     path = None
     if a.file:
-        path = (a.file[0] if media.kind(a.file[0]) or panels.is_playlist(a.file[0]) or live.is_source(a.file[0])
+        path = (a.file[0] if opens(a.file[0]) or live.is_source(a.file[0])
                 or download.is_url(a.file[0]) else first_in_folders(a.file[:1]))
     fullscreen = a.fullscreen or (not a.windowed and settings.get("fullscreen", False))
     try:

@@ -2,12 +2,9 @@
 
 import ctypes
 import ctypes.wintypes as wt
-import os
 import tkinter as tk
 
-import dialogs
 import layers
-import media
 import plugin_ui
 
 user32 = ctypes.windll.user32
@@ -43,6 +40,8 @@ TIPS = {  # title, text, key
     "new": ("Empty layer", "Add a layer with nothing in it, and pick it. What you open next goes there: with Open, Link, Paste, "
             "History or by dropping it on the 3D window.", ""),
     "remove": ("Remove", "Close the layer picked in the list. The file itself stays where it is.", "Delete in the list"),
+    "scene": ("Save scene", "Save all layers with their places, the light and your view, to open them again later; or as a 3D file (GLB) for other "
+              "programs.", "Ctrl+S in the 3D window"),
     "link": ("Add address", "Open a web or stream address in a layer of its own. A path, or camera: and the camera's name, works too.", "Enter"),
     "play": ("Play all", "Let all videos play on.", ""),
     "pause": ("Pause all", "Stop all videos where they are.", ""),
@@ -150,12 +149,10 @@ class LayersWindow:
         b = ui.frame(f)
         b.grid(row=6, column=0, sticky="w", pady=(gap, 0))
         for i, what in enumerate((("Add files…", self.add_files, "files"), ("Empty layer", self.app.add_layer, "new"),
-                                              ("Remove", self.remove, "remove"), None,
+                                              ("Remove", self.remove, "remove"), ("Save scene…", self.app.save_scene, "scene"),
                                               ("Move up", lambda: self.move(1), "up"), ("Move down", lambda: self.move(-1), "down"),
                                               ("Play all", lambda: self.app.play_layers(True), "play"),
                                               ("Pause all", lambda: self.app.play_layers(False), "pause"))):
-            if what is None:
-                continue
             (text, cmd, tip), (row, col) = what, divmod(i, 4)
             self.buttons[tip] = self.button(b, text, cmd, tip, width=11)
             self.buttons[tip].grid(row=row, column=col, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
@@ -390,15 +387,8 @@ class LayersWindow:
             self.refresh()
 
     def add_files(self):
-        def stars(exts):
-            return ";".join("*" + e for e in sorted(exts))
-        paths = self.panels.modal(dialogs.open_files, self.top, "Add files, each in a layer of its own", [
-            ("Pictures, videos and 3D models", stars(media.IMAGE_EXT | media.VIDEO_EXT | media.MODEL_EXT)),
-            ("Pictures", stars(media.IMAGE_EXT)), ("Videos", stars(media.VIDEO_EXT)), ("3D models", stars(media.MODEL_EXT)),
-            ("All files", "*.*")], os.path.dirname(self.app.path) if self.app.path else self.app.settings.get("last_dir"))
-        if paths:
-            self.app.open_layers(paths)
-            self.refresh()
+        self.panels.add_layer_files(self.top)
+        self.refresh()
 
     def add_link(self):
         text = self.link.get().strip().strip('"')

@@ -75,6 +75,7 @@ class Layer:
         self.heard = False   # its sound was asked for: not hushed any more
         self.fb = None       # its views: (framebuffer, texture)
         self.held = False    # there is something in them
+        self.saved = None    # from a scene: how it was looked at, for when its file is there (scenefile.restore)
         self.through = None  # whether they were drawn with nothing behind the picture
         for n, make in STATE.items():
             setattr(self, n, make())

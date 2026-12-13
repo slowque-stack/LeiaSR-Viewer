@@ -16,6 +16,7 @@ import json
 import os
 import re
 import struct
+import threading
 import urllib.parse
 
 import numpy as np
@@ -23,6 +24,9 @@ import numpy as np
 MAX_TEXTURE = 4096  # bigger textures are scaled down
 MAX_DRAWS = 400  # see-through parts kept apart, so they can be drawn far to near
 CREASE_LIMIT = 64  # ear clipping is slow: polygons with more corners than this are fanned
+
+
+_used = threading.local()  # .files: what the model being read in this thread names and has
 
 
 class ModelError(Exception):
@@ -79,6 +83,7 @@ class Model:
         self.path, self.up, self.kind = path, up, kind
         self.notes = list(notes)  # things in the file that aren't shown
         self.splats = splats
+        self.files = list(getattr(_used, "files", ()))  # what it needs besides its own file: textures and so on
         self.inside = inside  # it was made from a camera at 0 in the middle of it: start there
         if splats is None:
             self.parts = _finish(parts)
@@ -129,6 +134,7 @@ def load(path, status=lambda text: None):
           ".splat": _splat_file, ".ksplat": _splat_file, ".spz": _splat_file}.get(ext)
     if fn is None:
         raise ModelError("not a 3D model this viewer knows")
+    _used.files = []
     try:
         with np.errstate(all="ignore"):
             return fn(path, status)
@@ -176,6 +182,8 @@ def _finish(parts):
         if not ok.all():
             p.pos = np.where(ok[:, None], p.pos, p.pos[idx[0]] if len(idx) else 0.0)
         if len(idx):
+            if p.creased and p.nrm is not None:
+                _crease(p)
             good.append(p)
     blends = sum(p.mat.alpha == "blend" for p in good)
     groups, out = {}, []
@@ -273,6 +281,47 @@ def _unit(n):
     return n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-30)
 
 
+def _crease(p, sharp=0.766, most=3000000):
+    """Keep the sharp edges of a part whose normals were averaged: where its triangles meet at more than about 40 degrees,
+    each corner gets a vertex of its own, with the mean of only those that go on smoothly there. With too many of them
+    (a rough scan) it stays as it is, for the shader to sort out."""
+    t = p.idx.reshape(-1, 3)
+    pos = np.asarray(p.pos, np.float64)
+    big = np.nan_to_num(np.cross(pos[t[:, 1]] - pos[t[:, 0]], pos[t[:, 2]] - pos[t[:, 0]]))
+    face = _unit(big)
+    edge = np.zeros(len(pos), bool)
+    for c in range(3):
+        edge[t[np.abs((face * p.nrm[t[:, c]]).sum(1)) < 0.9, c]] = True
+    at = np.flatnonzero(edge[p.idx])  # the corners to split
+    if not len(at):
+        p.creased = False
+        return
+    if len(at) > most:
+        return
+    _, spot = np.unique(pos[p.idx[at]], axis=0, return_inverse=True)  # the same place can have several vertices
+    spot = spot.reshape(-1)
+    order = np.argsort(spot, kind="stable")
+    at, spot = at[order], spot[order]
+    tri = at // 3
+    total = big[tri].copy()
+    for step in range(1, min(int(np.bincount(spot).max()), 64)):  # each with the one that many further on in its group
+        a = np.flatnonzero(spot[step:] == spot[:-step])
+        b = a + step
+        d = (face[tri[a]] * face[tri[b]]).sum(1)
+        near = np.abs(d) > sharp
+        a, b, s = a[near], b[near], np.sign(d[near])[:, None]
+        total[a] += s * big[tri[b]]
+        total[b] += s * big[tri[a]]
+    old = p.idx[at]
+    p.idx[at] = len(pos) + np.arange(len(at))
+    p.nrm = np.concatenate([p.nrm, _unit(total).astype(np.float32)])
+    for k in ("pos", "uv", "col"):
+        v = getattr(p, k)
+        if v is not None:
+            setattr(p, k, np.concatenate([v, v[old]]))
+    p.creased = False
+
+
 def _ear_clip(p):
     """Triangles of one flat polygon that isn't convex: corner numbers, three by three."""
     q = np.roll(p, -1, 0)
@@ -345,6 +394,8 @@ def _inside(folder, name):
         p = os.path.realpath(os.path.join(root, t))
         try:
             if os.path.commonpath([root, p]) == root and os.path.isfile(p):
+                if hasattr(_used, "files"):
+                    _used.files.append(os.path.join(folder, os.path.relpath(p, root)))
                 return p
         except ValueError:  # another drive
             pass

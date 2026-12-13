@@ -34,8 +34,9 @@ comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
 comdlg32.GetSaveFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
 
 
-def _ask(call, owner, title, types, folder, name, flags, ext=None):
-    """types: [(label, "*.a;*.b")]. -> the buffer with what was picked, or None."""
+def _ask(call, owner, title, types, folder, name, flags, ext=None, first=None):
+    """types: [(label, "*.a;*.b")]. -> the buffer with what was picked, or None. first: [the type shown, from 0], changed to the
+    one picked."""
     buf = ctypes.create_unicode_buffer(name or "", 65536)
     ofn = OPENFILENAMEW()
     ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
@@ -46,8 +47,12 @@ def _ask(call, owner, title, types, folder, name, flags, ext=None):
     ofn.lpstrInitialDir = folder or None
     ofn.lpstrTitle = title
     ofn.lpstrDefExt = ext
+    ofn.nFilterIndex = first[0] + 1 if first else 0
     ofn.Flags = EXPLORER | PATH_MUST_EXIST | NO_CHANGE_DIR | HIDE_READ_ONLY | flags
-    return buf if call(ctypes.byref(ofn)) else None
+    ok = call(ctypes.byref(ofn))
+    if first:
+        first[0] = max(0, ofn.nFilterIndex - 1)
+    return buf if ok else None
 
 
 def open_file(owner, title, types, folder=None):
@@ -62,9 +67,9 @@ def open_files(owner, title, types, folder=None):
     return [parts[0].rstrip("\\") + "\\" + n for n in parts[1:]] if len(parts) > 1 else [p for p in parts if p]
 
 
-def save_file(owner, title, types, folder=None, name="", ext=None):
-    """ext, without its dot, is added to a name that has none."""
-    buf = _ask(comdlg32.GetSaveFileNameW, owner, title, types, folder, name, ASK_OVERWRITE, ext)
+def save_file(owner, title, types, folder=None, name="", ext=None, first=None):
+    """ext, without its dot, is added to a name that has none. first: see _ask."""
+    buf = _ask(comdlg32.GetSaveFileNameW, owner, title, types, folder, name, ASK_OVERWRITE, ext, first)
     return buf.value if buf else ""
 
 

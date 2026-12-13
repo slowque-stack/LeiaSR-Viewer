@@ -35,6 +35,47 @@ def angles(m):
     return math.degrees(math.atan2(m[0][2], m[2][2])), tilt, math.degrees(math.atan2(m[1][0], m[1][1]))
 
 
+class Light:
+    """The one light over the ground, like the sun: from which side (degrees around the vertical, 0: where you are at the start)
+    and how high it comes, how bright and how warm it is, how soft its shadows are, and the light from all around."""
+
+    LIMITS = {"side": (-180, 180), "height": (15, 90), "bright": (0, 200), "warm": (-100, 100), "soft": (0, 100), "around": (0, 200)}
+    START = {"side": -40, "height": 50, "bright": 100, "warm": 10, "soft": 30, "around": 100, "shadows": True}
+
+    def __init__(self, saved=None):
+        self.s = dict(self.START)
+        for k, v in (saved if isinstance(saved, dict) else {}).items():
+            if k in self.LIMITS and isinstance(v, (int, float)) and math.isfinite(v):
+                self.set(k, v)
+            elif k == "shadows":
+                self.s[k] = bool(v)
+
+    def set(self, k, v):
+        lo, hi = self.LIMITS[k]
+        self.s[k] = (v + 180.0) % 360.0 - 180.0 if k == "side" and not lo <= v <= hi else min(hi, max(lo, v))
+
+    def key(self):
+        return tuple(self.s.values())
+
+    def way(self):
+        """Towards the light, in the world."""
+        a, b = math.radians(self.s["side"]), math.radians(self.s["height"])
+        return np.array([math.sin(a) * math.cos(b), math.sin(b), math.cos(a) * math.cos(b)])
+
+    def fill(self):
+        """A weak one from the other side keeps what is in the shade in shape."""
+        a = math.radians(self.s["side"] + 130.0)
+        return np.array([math.sin(a), 0.25, math.cos(a)]) / math.hypot(1.0, 0.25)
+
+    def color(self):
+        w = self.s["warm"] / 100.0
+        return np.array([1.0 + 0.10 * w, 1.0 + 0.02 * w, 1.0 - 0.32 * w]) * self.s["bright"] / 100.0
+
+    def spread(self):
+        """How much wider a shadow's edge gets with the distance from what throws it."""
+        return 0.005 + 0.25 * self.s["soft"] / 100.0
+
+
 class Place:
     """Where one model is in the world."""
 
@@ -68,7 +109,8 @@ def nice(v):
 
 
 class World:
-    def __init__(self, mode):
+    def __init__(self, mode, light=None):
+        self.light = Light(light)
         self.mode = mode if mode in MODES else "stand"
         self.cell = 0.5      # from one line on the ground to the next
         self.unit = 1.0      # world units in one of the files' units, with "file"

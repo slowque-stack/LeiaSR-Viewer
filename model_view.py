@@ -566,6 +566,79 @@ void main() {
 }
 """
 
+# How much of the light over the ground gets to a place: its shadow map is seen from the light. The places looked at are
+# always the same ones, not random: the two eyes must see the same shadow.
+SHADOW = """
+uniform int shadows;           // 0: none
+uniform mat4 toLight;          // from the place (as the shader has it) to the shadow map, 0 to 1
+uniform sampler2DShadow tShade;
+uniform sampler2D tNear;       // the same map, as plain depth
+uniform float spread;          // a shadow's edge in the map for each unit of depth there
+uniform float texel;
+
+float lit(vec3 at, vec3 flat_) {  // flat_: the surface's own direction there
+    if (shadows == 0)
+        return 1.0;
+    vec3 q = (toLight * vec4(at, 1.0)).xyz;
+    if (any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
+        return 1.0;
+    vec3 s = normalize(mat3(toLight) * flat_);
+    s = s.z > 0.0 ? -s : s;
+    vec2 slope = clamp(s.xy / max(-s.z, 0.05), -8.0, 8.0);  // how much deeper the surface itself is beside the place
+    q.z = min(q.z, 1.0);
+    float wide = clamp(q.z * spread, 2.0 * texel, 0.05), sum = 0.0, n = 0.0;
+    for (int i = 0; i < 16; i++) {  // what is in the way, and how near
+        float a = float(i) * 2.39996323;
+        vec2 o = wide * sqrt((float(i) + 0.5) / 16.0) * vec2(cos(a), sin(a));
+        float z = texture(tNear, q.xy + o).r;
+        if (z < q.z + min(dot(o, slope), 0.0)) {
+            sum += z;
+            n += 1.0;
+        }
+    }
+    if (n < 0.5)
+        return 1.0;
+    wide = clamp((q.z - sum / n) * spread, 1.2 * texel, 0.05);
+    sum = 0.0;
+    for (int i = 0; i < 40; i++) {
+        float a = float(i) * 2.39996323;
+        vec2 o = wide * sqrt((float(i) + 0.5) / 40.0) * vec2(cos(a), sin(a));
+        sum += texture(tShade, vec3(q.xy + o, q.z + min(dot(o, slope), 0.0)));
+    }
+    return sum / 40.0;
+}
+"""
+SHADE_VERT = """
+#version 330
+layout(location = 0) in vec3 pos;
+layout(location = 2) in vec2 uv;
+layout(location = 3) in vec4 col;
+uniform mat4 toMap;
+uniform vec4 uvm;
+uniform vec2 uvo;
+uniform float pointPx;
+out vec2 T;
+out float A;
+void main() {
+    T = mat2(uvm.xy, uvm.zw) * uv + uvo;
+    A = col.a;
+    gl_Position = toMap * vec4(pos, 1.0);
+    gl_PointSize = pointPx;
+}
+"""
+SHADE_FRAG = """
+#version 330
+in vec2 T;
+in float A;
+uniform float alpha, cutoff;
+uniform bool hasBase;
+uniform sampler2D tBase;
+void main() {
+    if (alpha * A * (hasBase ? texture(tBase, T).a : 1.0) < cutoff)
+        discard;
+}
+"""
+
 FRAG = """
 #version 330
 in vec3 P;
@@ -582,7 +655,12 @@ uniform int shading;     // 0 unlit, 1 flat facets, 2 the model's normals, 3 ave
 uniform bool isPoint;
 uniform bool hasBase, hasNormal, hasMR, hasEmissive, hasAO;
 uniform sampler2D tBase, tNormal, tMR, tEmissive, tAO;
+uniform vec3 up, key, keyColor, fill, box;  // which way is up and where the lights are, seen from the eye
+uniform float around;    // the light from all around
+uniform vec3 eyeAt;
+uniform float offset;    // how far from a surface its shadow is looked for
 out vec4 frag;
+"""+SHADOW+"""
 
 vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 srgb(vec3 c) { c = clamp(c, 0.0, 1.0);
@@ -590,9 +668,9 @@ vec3 srgb(vec3 c) { c = clamp(c, 0.0, 1.0);
 
 // A studio: bright above, darker below, a soft light in front
 vec3 room(vec3 d, float rough) {
-    vec3 c = mix(vec3(0.20, 0.19, 0.18), vec3(0.62, 0.64, 0.68), smoothstep(-0.8, 0.9, d.y));
-    float box = smoothstep(0.55 - 0.5 * rough, 0.75 + 0.25 * rough, dot(d, normalize(vec3(-0.35, 0.6, 0.72))));
-    return c + box * mix(1.1, 0.25, rough);
+    vec3 c = mix(vec3(0.20, 0.19, 0.18), vec3(0.62, 0.64, 0.68), smoothstep(-0.8, 0.9, dot(d, up)));
+    float b = smoothstep(0.55 - 0.5 * rough, 0.75 + 0.25 * rough, dot(d, box));
+    return c + b * mix(1.1, 0.25, rough);
 }
 
 vec3 light(vec3 L, vec3 c, vec3 n, vec3 v, vec3 diff, vec3 f0, float a2) {
@@ -628,15 +706,17 @@ void main() {
         return;
     }
     vec3 v = normalize(-P);
-    vec3 n = N;
+    vec3 n = N, plane;
     if (isPoint) {
         n = normalize(n);
         n = dot(n, v) < 0.0 ? -n : n;
+        plane = n;
     } else {
         vec3 dx = dFdx(P), dy = dFdy(P);
         vec3 g = cross(dx, dy);  // the triangle's own normal, towards you
         g = dot(g, g) > 0.0 ? normalize(g) : v;
         g = dot(g, v) < 0.0 ? -g : g;
+        plane = g;
         float len = length(n);
         n = shading == 1 || len < 1e-4 ? g : n / len;
         n = dot(n, g) < 0.0 ? -n : n;  // files often have triangles the wrong way round: light both sides
@@ -666,10 +746,12 @@ void main() {
     vec3 diff = c.rgb * (1.0 - metal), f0 = mix(vec3(0.04), c.rgb, metal);
     float nv = max(dot(n, v), 0.0), a2 = rough * rough * rough * rough;
     vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
-    vec3 o = ao * (diff * mix(vec3(0.26, 0.25, 0.24), vec3(0.52, 0.54, 0.57), n.y * 0.5 + 0.5)
+    vec3 o = ao * around * (diff * mix(vec3(0.26, 0.25, 0.24), vec3(0.52, 0.54, 0.57), dot(n, up) * 0.5 + 0.5)
                    + fres * room(reflect(-v, n), rough));
-    o += light(normalize(vec3(-0.45, 0.65, 0.62)), vec3(0.62, 0.60, 0.57), n, v, diff, f0, a2);
-    o += light(normalize(vec3(0.75, 0.10, 0.65)), vec3(0.17, 0.18, 0.20), n, v, diff, f0, a2);
+    float nl = dot(n, key);
+    if (nl > 0.0)  // where the surface itself faces away, the light can't get, however round it is meant to look
+        o += light(key, keyColor, n, v, diff, f0, a2) * lit(P + eyeAt + plane * offset * (1.5 - abs(dot(plane, key))), plane);
+    o += light(fill, vec3(0.17, 0.18, 0.20) * around, n, v, diff, f0, a2);
     o += hasEmissive ? emissive * texture(tEmissive, T).rgb : emissive;
     if (alphaMode == 2)  // glass still shines
         alpha = clamp(alpha + (1.0 - alpha) * max(fres.r, max(fres.g, fres.b)), 0.0, 1.0);
@@ -725,7 +807,10 @@ uniform vec2 phase;   // from a crossing of lines to the middle
 uniform vec2 origin;  // from the origin to the middle
 uniform vec3 colX, colZ;
 uniform vec2 sgn;     // which way the axes point
+uniform vec3 middle;  // in the world
+uniform float dark;   // how dark a shadow is
 out vec4 frag;
+"""+SHADOW+"""
 void main() {
     vec2 wide = max(fwidth(L), 1e-9);
     vec2 g = (L + phase) / cell, w = wide / cell;
@@ -738,6 +823,8 @@ void main() {
     c = mix(c, vec4(colZ, 1.0), near.x * way.y);
     float d = length(o), dw = max(fwidth(d), 1e-9);
     c = mix(c, vec4(0.95, 0.96, 0.98, 1.0), 0.9 * (1.0 - clamp(abs(d - 0.06) / dw - 1.0, 0.0, 1.0)));
+    float s = dark * (1.0 - lit(middle + vec3(L.x, 0.0, L.y), vec3(0.0, 1.0, 0.0))), a = c.a + s * (1.0 - c.a);
+    c = vec4(c.rgb * c.a / max(a, 1e-4), a);
     c.a *= 1.0 - smoothstep(1.2, 2.5, length(L) / reach);
     c.a *= 1.0 - smoothstep(0.3 * front, 0.9 * front, P.z + eye.z);  // not out of the screen at you
     if (c.a < 0.003)
@@ -748,7 +835,11 @@ void main() {
 _AXIS_COLORS = np.array([[0.90, 0.36, 0.36], [0.48, 0.76, 0.36], [0.36, 0.58, 0.95]])  # X, Y, Z
 _UNIFORMS = ["rot", "scale", "pivot", "eye", "shift", "proj", "uvm", "uvo", "pointPx", "base", "metalRough", "emissive",
              "normalScale", "cutoff", "alphaMode", "shading", "isPoint", "hasBase", "hasNormal", "hasMR", "hasEmissive",
-             "hasAO", "tBase", "tNormal", "tMR", "tEmissive", "tAO"]
+             "hasAO", "tBase", "tNormal", "tMR", "tEmissive", "tAO", "up", "key", "keyColor", "fill", "box", "around", "eyeAt",
+             "offset"]
+_SHADOW = ["shadows", "toLight", "tShade", "tNear", "spread", "texel"]
+_STUDIO = dict(up=(0.0, 1.0, 0.0), key=_unit([-0.45, 0.65, 0.62]), keyColor=(0.62, 0.60, 0.57), fill=_unit([0.75, 0.10, 0.65]),
+               box=_unit([-0.35, 0.6, 0.72]), around=1.0)  # without a ground: lamps that stay where they are when the model turns
 _SLOTS = [("base", "hasBase", "tBase"), ("normal", "hasNormal", "tNormal"), ("mr", "hasMR", "tMR"),
           ("emissive", "hasEmissive", "tEmissive"), ("ao", "hasAO", "tAO")]
 
@@ -759,12 +850,15 @@ class ModelRenderer:
         from OpenGL import GL
         from leiasr_core import compile_program
         self.prog = compile_program(VERT, FRAG)
-        self.loc = {n: GL.glGetUniformLocation(self.prog, n) for n in _UNIFORMS}
+        self.loc = {n: GL.glGetUniformLocation(self.prog, n) for n in _UNIFORMS + _SHADOW}
         self.back = compile_program(BACK_VERT, BACK_FRAG)
         self.floor = compile_program(GROUND_VERT, GROUND_FRAG)
         self.floor_loc = {n: GL.glGetUniformLocation(self.floor, n) for n in
                           ("rot", "scale", "at", "reach", "shift", "eye", "proj", "cell", "front", "phase", "origin",
-                           "colX", "colZ", "sgn")}
+                           "colX", "colZ", "sgn", "middle", "dark", *_SHADOW)}
+        self.shade = compile_program(SHADE_VERT, SHADE_FRAG)
+        self.shade_loc = {n: GL.glGetUniformLocation(self.shade, n) for n in
+                          ("toMap", "uvm", "uvo", "pointPx", "alpha", "cutoff", "hasBase", "tBase")}
         self.vao = GL.glGenVertexArrays(1)
         self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
         self.samples = min(4, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
@@ -772,6 +866,10 @@ class ModelRenderer:
         self.splat_rs = []  # all of them: one for each model of splats that is open
         self.hole = False  # draw no background: what is around the model stays see-through
         self.world = None  # draw its ground (world.World)
+        self.lit = None    # the world whose light shines on the model
+        self.casters = []  # views of all that throws shadows there
+        self.shade_map = None  # (framebuffer, texture, samplers, size)
+        self.shade_key = self.to_map = None  # what the shadow map was drawn for; from the world to it, -1 to 1
         self.before = []  # views of other models on that ground, already drawn: what is behind those stays away
         self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
 
@@ -906,6 +1004,145 @@ class ModelRenderer:
             GL.glDeleteFramebuffers(len(fbos), fbos)
             GL.glDeleteTextures(texs)
 
+    def _light(self, L, view, scale, shift):
+        """The light over the ground for a model's shader."""
+        world = self.lit if view.place is not None else None
+        at = _STUDIO
+        if world is not None:
+            light, rot = world.light, view.rotation()
+            key = rot @ light.way()
+            at = dict(up=rot[:, 1], key=key, keyColor=light.color() * 0.72, fill=rot @ light.fill(), box=key,
+                      around=light.s["around"] / 100.0)
+        for k in ("up", "key", "keyColor", "fill", "box"):
+            GL.glUniform3f(L[k], *at[k])
+        GL.glUniform1f(L["around"], at["around"])
+        m = None
+        if world is not None:  # from where things are before the eye, back to the world
+            m = np.eye(4)
+            m[:3, :3] = rot.T / scale
+            m[:3, 3] = view.pivot + view.body.center - m[:3, :3] @ (0.0, 0.0, shift)
+        self._shadows(L, m)
+
+    def _shadows(self, L, m):
+        on = m is not None and self.to_map is not None
+        GL.glUniform1i(L["shadows"], on)
+        GL.glUniform1i(L["tShade"], 5)
+        GL.glUniform1i(L["tNear"], 6)
+        if not on:
+            return
+        _, tex, samplers, size = self.shade_map
+        m = np.array([[0.5, 0, 0, 0.5], [0, 0.5, 0, 0.5], [0, 0, 0.5, 0.5], [0, 0, 0, 1]]) @ self.to_map @ m
+        GL.glUniformMatrix4fv(L["toLight"], 1, True, m.astype(np.float32))
+        GL.glUniform1f(L["spread"], self.lit.light.spread())  # the map is as deep as it is wide
+        GL.glUniform1f(L["texel"], 1.0 / size)
+        for unit, s in zip((5, 6), samplers):
+            GL.glActiveTexture(GL.GL_TEXTURE0 + unit)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glBindSampler(unit, s)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+
+    def _shadows_off(self):
+        """The weaver and the other shaders find the texture units as they left them."""
+        if self.shade_map is not None:
+            for unit in (5, 6):
+                GL.glActiveTexture(GL.GL_TEXTURE0 + unit)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+                GL.glBindSampler(unit, 0)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+
+    def _make_map(self):
+        size = 2048 if b"Intel" in (GL.glGetString(GL.GL_RENDERER) or b"") else min(4096, self.max_tex)
+        fbo, tex, samplers = GL.glGenFramebuffers(1), GL.glGenTextures(1), list(GL.glGenSamplers(2))
+        self.shade_map = fbo, tex, samplers, size
+        GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_DEPTH_COMPONENT32F, size, size, 0, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, None)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        for s, how in zip(samplers, (GL.GL_LINEAR, GL.GL_NEAREST)):
+            for k, v in ((GL.GL_TEXTURE_MIN_FILTER, how), (GL.GL_TEXTURE_MAG_FILTER, how),
+                         (GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE), (GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)):
+                GL.glSamplerParameteri(s, k, v)
+        GL.glSamplerParameteri(samplers[0], GL.GL_TEXTURE_COMPARE_MODE, GL.GL_COMPARE_REF_TO_TEXTURE)
+        GL.glSamplerParameteri(samplers[0], GL.GL_TEXTURE_COMPARE_FUNC, GL.GL_LEQUAL)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_TEXTURE_2D, tex, 0)
+        GL.glDrawBuffer(GL.GL_NONE)
+        GL.glReadBuffer(GL.GL_NONE)
+        if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
+            raise RuntimeError("the graphics card can't make a shadow map")
+
+    def _draw_map(self, view):
+        """Everything that throws a shadow, as the light sees it. Only when one of them or the light has changed."""
+        world, casters = self.lit, [v for v in self.casters if v.model.splats is None and v.place is not None]
+        if world is None or view.place is None or not world.light.s["shadows"] or not casters or not bool(GL.glGenSamplers):
+            self.to_map = None
+            return
+        body, way = view.body, world.light.way()
+        key = [(id(v.model), v.place.key, v.point_scale) for v in casters], tuple(way), tuple(body.center), body.radius
+        if key == self.shade_key and self.shade_map is not None:
+            self.to_map = self.was_map
+            return
+        for v in casters:
+            self.upload(v.model)
+        right = _unit(np.cross((0.0, 1.0, 0.0) if abs(way[1]) < 0.99 else (0.0, 0.0, 1.0), way))
+        turn = np.stack([right, np.cross(way, right), -way]) / (body.radius * 1.02)
+        m = np.eye(4)
+        m[:3, :3], m[:3, 3] = turn, -turn @ body.center
+        if self.shade_map is None:
+            self._make_map()
+        fbo, _, _, size = self.shade_map
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+        GL.glViewport(0, 0, size, size)
+        for cap in (GL.GL_BLEND, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE, GL.GL_STENCIL_TEST):
+            GL.glDisable(cap)
+        GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glDepthFunc(GL.GL_LEQUAL)
+        GL.glDepthMask(True)
+        GL.glClearDepth(1.0)
+        GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
+        GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+        GL.glPolygonOffset(2.0, 2.0)
+        GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
+        L = self.shade_loc
+        GL.glUseProgram(self.shade)
+        GL.glUniform1i(L["tBase"], 0)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        if bool(GL.glBindSampler):
+            GL.glBindSampler(0, 0)
+        for v in casters:
+            own = np.eye(4)
+            own[:3, :3], own[:3, 3] = v.place.size * v.place.up, v.place.at
+            GL.glUniformMatrix4fv(L["toMap"], 1, True, (m @ own).astype(np.float32))
+            for p in v.model.parts:
+                a = p.mat
+                if a.alpha == "blend":  # glass
+                    continue
+                tex = p.draw_tex.get("base") if a.alpha == "mask" and p.uv is not None else None
+                GL.glUniform4f(L["uvm"], *a.uv[:4])
+                GL.glUniform2f(L["uvo"], *a.uv[4:])
+                GL.glUniform1f(L["alpha"], a.base[3])
+                GL.glUniform1f(L["cutoff"], a.cutoff if a.alpha == "mask" else -1.0)
+                GL.glUniform1i(L["hasBase"], tex is not None)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, tex or 0)
+                GL.glBindVertexArray(p.vao)
+                if p.col is None:
+                    GL.glVertexAttrib4f(3, 1.0, 1.0, 1.0, 1.0)
+                if p.points:
+                    wide = v.point_scale * 3.0 / math.sqrt(max(len(p.pos), 1)) * v.place.size * v.model.radius
+                    GL.glUniform1f(L["pointPx"], max(1.5, wide / (body.radius * 1.02) * size / 2))
+                    GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
+                else:
+                    GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        GL.glBindVertexArray(0)
+        GL.glUseProgram(0)
+        for cap in (GL.GL_POLYGON_OFFSET_FILL, GL.GL_PROGRAM_POINT_SIZE, GL.GL_DEPTH_TEST):
+            GL.glDisable(cap)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        self.shade_key, self.to_map, self.was_map = key, m, m
+
     def _ground(self, g, f, eye, proj):
         rot, scale, pivot, middle, reach, cell, up = g
         L = self.floor_loc
@@ -925,6 +1162,10 @@ class ModelRenderer:
         GL.glUniform3f(L["colX"], *_AXIS_COLORS[x])
         GL.glUniform3f(L["colZ"], *_AXIS_COLORS[z])
         GL.glUniform2f(L["sgn"], up[0][x], up[2][z])
+        GL.glUniform3f(L["middle"], middle[0], 0.0, middle[2])
+        bright = self.lit.light.s["bright"] / 100.0 if self.lit is not None else 0.0
+        GL.glUniform1f(L["dark"], 0.65 * min(1.0, bright) ** 0.7)
+        self._shadows(L, np.eye(4) if self.lit is not None else None)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
         GL.glDepthMask(False)
@@ -944,6 +1185,10 @@ class ModelRenderer:
         GL.glUniform3f(L["eye"], *eye)
         GL.glUniform1f(L["shift"], f.shift)
         GL.glUniformMatrix4fv(L["proj"], 1, True, proj.astype(np.float32))
+        GL.glUniform3f(L["eyeAt"], *eye)
+        world = scale / view.place.size if view.place is not None else scale
+        self._light(L, view, world, f.shift)
+        GL.glUniform1f(L["offset"], 3.0 * view.body.radius / self.shade_map[3] * world if self.to_map is not None else 0.0)
         for i, (_, _, name) in enumerate(_SLOTS):
             GL.glUniform1i(L[name], i)
             if bool(GL.glBindSampler):
@@ -987,6 +1232,7 @@ class ModelRenderer:
         """One eye's view into the plain framebuffer, which is returned with the near and far distance.
         f: view.frame()."""
         model = view.model
+        self._draw_map(view)
         fbos = self._target(w, h)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[0 if model.splats is None else 1])
         GL.glViewport(0, 0, w, h)
@@ -1028,6 +1274,7 @@ class ModelRenderer:
             self.splat_r.draw(f, eye, w, h)
             if not above:
                 self._ground(g, f, eye, proj)
+            self._shadows_off()
             return fbos[1], 0.0, 0.0
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glDepthFunc(GL.GL_LEQUAL)
@@ -1048,6 +1295,7 @@ class ModelRenderer:
         if ground:
             self._ground(view.ground(f, self.world), f, eye, proj)
         self._parts(view, f, eye, proj, h, clear)
+        self._shadows_off()
         for i in range(len(_SLOTS)):
             GL.glActiveTexture(GL.GL_TEXTURE0 + i)
             GL.glBindTexture(GL.GL_TEXTURE_2D, 0)

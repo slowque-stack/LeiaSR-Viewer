@@ -68,6 +68,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `N` / `P`, mouse wheel | Next / previous file in the folder, or in the play list while it plays (for 3D models, panoramas and zoomed-in pictures the wheel zooms) |
 | `F5` | Slideshow of the folder: start / stop. `+` / `-` change the seconds per picture; `Space` pauses. Videos play through once. `Esc` ends the slideshow |
 | `E` | Save the file on screen in another 3D format |
+| `Ctrl+S` | Save the scene: all layers, or a 3D file for other programs (see [Scenes](#scenes)) |
 | `B` | Batch convert: many files or folders at once |
 | `R` | Record what you see, in 3D, to a video file or a live stream; `R` again stops |
 | `Ctrl+C` | Copy: pick the file and its picture, or the picture in a 3D format (side by side, top-bottom, anaglyph, …) |
@@ -89,7 +90,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
-| Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I`, `G` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside, ground (see [3D models](#3d-models)) |
+| Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I`, `G`, `L` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside, ground, light (see [3D models](#3d-models)) |
 | `V`, `Y`, and drag, wheel, `Home`, `X`, `Z` | Panoramas: the next view, the source format, and look around, zoom, reset, navigation tools, zoom to a zone (see [Panoramas](#panoramas)) |
 | `F1` | The list of keys on the screen |
 | `Ctrl+F1` | The full help, in the web browser |
@@ -138,6 +139,8 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 | `Z`, or **Zoom zone** beside the model | Zoom to a zone: drag a rectangle around what should fill the window |
 | `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
 | `G`, or **Ground** | The ground all models share: standing on it, at their files' places, or none (below) |
+| `L`, or **Light** | The Light window: the light over the ground, and shadows (below) |
+| `Ctrl`+drag | Move that light |
 | `I`, or **Inside / Outside** | Stand inside the model and look around, or see it from outside |
 | `[` / `]` | Point clouds: smaller / bigger points |
 | `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
@@ -149,6 +152,8 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 - **No ground**: each model is by itself, with its own view.
 
 Models on the ground are turned, moved and zoomed together and share their 3D settings. Drag a model's tab, or `Alt`+drag the model, to slide it over the ground; each can also be lifted, turned and sized by itself, see [Layers](#layers). Models hide what stands behind them whichever layer is on top, except Gaussian splats and see-through layers. From inside a model there is no ground.
+
+**Light and shadows.** One light shines on everything on the ground, and stays with the ground when you turn the scene. Models throw soft shadows on the ground, on each other and on themselves, softer the further they fall. Hold `Ctrl` and drag to move the light: left or right for its direction, up or down for its height. **Light** (`L`) opens a window with Direction, Height, Brightness, Warmth, Soft shadows, Light around (the even light from all sides) and a tick box for the shadows; the viewer remembers them. Both eyes get the same shadows, so they sit at the right depth. Gaussian splats, unlit models, photos and videos have their light in their colours already and aren't changed by it. Splats, glass and layers fainter than 50% throw no shadow. Without a ground, or from inside a model, the light stays fixed to your view, without shadows.
 
 **Navigation tools.** At the right edge of the picture, for the mouse and for touch:
 
@@ -341,7 +346,7 @@ Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folde
 
 `F7`, or **Layers** on the toolbar (with all buttons shown), opens the list of what is open. Up to 8 files, links, cameras or streams can be open at once, each in a layer of its own with its own 3D settings, zoom and sound. They are loaded, processed and played at the same time, and lie over each other: **Opacity** goes from 100% (opaque) to 0% (invisible), and around its picture, or around a 3D model, a layer is always see-through.
 
-**Add files…** and **Add address** add layers; so does dropping files on the window with `Ctrl` held, or starting with `"LeiaSR Viewer.exe" --layers a.mp4 b.jpg https://…`. **Empty layer** makes one for whatever you open next. Keys, toolbar and mouse work on the layer picked in the list; `Tab` picks the next.
+**Add files…** and **Add address** add layers; so does **Add layer** (`Shift+Enter`) beside **Open link** in the bar under the picture, which opens what is in the address box in a new layer, or lets you pick files when the box is empty or unchanged, and so does dropping files on the window with `Ctrl` held, or starting with `"LeiaSR Viewer.exe" --layers a.mp4 b.jpg https://…`. **Empty layer** makes one for whatever you open next. Keys, toolbar and mouse work on the layer picked in the list; `Tab` picks the next.
 
 With two or more layers, each has a tab at the corner of its picture: drag it to move the layer anywhere in the window, hold one of the signs at its end and drag to turn it, change its depth or size it, tap it to pick the layer and double-tap it to put the layer back. A photo or video that isn't zoomed in can be dragged itself, and with `Alt` any layer.
 
@@ -356,7 +361,21 @@ The Layers window has sliders for **Size**, **Depth** or **Height**, **Turn**, *
 
 **Link** layers, and what you do to one happens to all linked ones: zoom, move, size, turn, reset, 3D settings, opacity, show, play, seek and order. Settings change by the same amount, so layers keep their differences. Opening, removing and sound stay for one layer. **Lock** keeps a layer from being changed, replaced or removed, also by a layer linked to it; it can still be shown, played and heard. A locked 3D model keeps its place on the ground, but turns in view with the ground and the others on it. In the list, `K` links or unlinks and `L` locks or unlocks.
 
-**Record**, **Copy** of the 3D picture, and **Save as** for a picture take all layers as you see them. **Save as** for a video saves only that layer's video. The layers are not remembered when the viewer closes.
+**Record**, **Copy** of the 3D picture, and **Save as** for a picture take all layers as you see them. **Save as** for a video saves only that layer's video. To keep the layers for another time, save the [scene](#scenes).
+
+## Scenes
+
+`Ctrl+S`, or **Save scene** on the toolbar or in the Layers window, saves everything that is open: all layers with their places, turns, sizes, opacity, links and locks, their 3D settings and zoom, the ground, the light and your view. Pick the kind under *Save as type*:
+
+| Type | What you get |
+|---|---|
+| Scene for this viewer (`.leiascene`) | A small JSON file with the places of the files, relative to the scene and absolute |
+| Scene with its files packed in (`.leiascene`) | The same as a ZIP with the files in it, textures too, for another PC |
+| 3D file for other programs (`.glb`) | Binary glTF 2.0, for Blender, 3D viewers and web pages |
+
+Open a scene like any file: `O`, drop it, the history, or `"LeiaSR Viewer.exe" scene.leiascene`. It takes the place of everything that is open. If a file is missing, the rest opens and the viewer says which one it was. Packed scenes are unpacked in `%APPDATA%\LeiaSR Viewer\unpacked`, where those not opened for two weeks are cleared. The viewer doesn't save a scene by itself.
+
+**GLB.** It has the 3D models with their materials where they stand, photos as flat cards (the left view of a 3D photo, the current frame of a video), the light, and a camera that sees the scene as you do. Gaussian splats, panoramas and hidden layers are left out, and the viewer names them. Other programs make their own shadows. In Blender, set *Lighting Mode* to *Unitless* when importing, or the light is far too weak.
 
 ## Plugins
 
