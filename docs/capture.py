@@ -81,11 +81,12 @@ def main():
     """Runs the captures with neutral view settings and puts the user's back afterwards."""
     path = os.path.join(os.environ["APPDATA"], "LeiaSR Viewer", "settings.json")
     saved = open(path, "rb").read() if os.path.exists(path) else None
-    if saved:
-        s = json.loads(saved)
-        s.setdefault("opts", {}).update(convergence=0, swap=False, fit="contain")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(s, f, indent=2)
+    s = json.loads(saved) if saved else {}
+    s.setdefault("opts", {}).update(convergence=0, swap=False, fit="contain")
+    s["toolbar_mini"] = False  # all buttons
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(s, f, indent=2)
     try:
         capture()
     finally:
@@ -97,6 +98,8 @@ def main():
         if saved:
             with open(path, "wb") as f:
                 f.write(saved)
+        elif os.path.exists(path):
+            os.remove(path)
 
 
 def capture():
@@ -154,7 +157,7 @@ def capture():
     time.sleep(1.5)
     b = wt.RECT()
     user32.GetWindowRect(user32.FindWindowW("LeiaSRViewerBubble", None), ctypes.byref(b))
-    ImageGrab.grab(bbox=(r.left + inset, r.top + inset, r.right - inset, b.bottom + 12),
+    ImageGrab.grab(bbox=(min(r.left + inset, b.left - 12), r.top + inset, r.right - inset, b.bottom + 12),
                    all_screens=True).save(os.path.join(IMAGES, "toolbar.png"), optimize=True)
     # the play list window, from its toolbar button
     x, y = button_center(hwnd, r, "playlist")
