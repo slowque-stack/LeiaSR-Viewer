@@ -166,13 +166,23 @@ class View:
         x, y = 0.5 + p[:, 0] * k / f.hw, 0.5 - p[:, 1] * k / f.hh
         return tuple(float(min(1.0, max(0.0, v))) for v in (x.min(), y.min(), x.max(), y.max()))
 
+    def _window_there(self, aspect, opts):
+        """How wide and high the window is where the model stands, in world units."""
+        rot, f = self.rotation(), self.frame(aspect, opts)
+        scale = f.scale / self.place.size
+        at = rot @ (self.place.at - self.body.center - self.pivot) * scale
+        unit = 2.0 * max(f.dist - at[2] - f.shift, 0.1 * f.dist) / f.dist / scale
+        return f.hw * unit, f.hh * unit
+
+    def lift(self, up, aspect, opts):
+        """How much higher over the ground the model gets with a drag up the screen, in windows."""
+        return up * self._window_there(aspect, opts)[1] / max(math.cos(math.radians(self.pitch)), 0.35)
+
     def slide(self, dx, dy, aspect, opts):
         """How far over the ground, x and z, the model goes with a drag across the screen, in windows (right and
         down)."""
-        rot, f = self.rotation(), self.frame(aspect, opts)
-        at = rot @ (self.place.at - self.body.center - self.pivot) * f.scale / self.place.size
-        unit = 2.0 * max(f.dist - at[2] - f.shift, 0.1 * f.dist) / f.dist / (f.scale / self.place.size)
-        dx, dy = self._unroll(dx * f.hw * unit, dy * f.hh * unit)
+        w, h = self._window_there(aspect, opts)
+        dx, dy = self._unroll(dx * w, dy * h)
         y, p = math.radians(self.yaw), math.sin(math.radians(self.pitch))
         dy /= math.copysign(max(abs(p), 0.35), p)  # flat on the ground, a step towards you looks short
         return math.cos(y) * dx - math.sin(y) * dy, math.sin(y) * dx + math.cos(y) * dy

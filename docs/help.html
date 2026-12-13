@@ -402,7 +402,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li><strong>File places</strong>: each model is where its file has it, and all have the same scale. Use this for parts of one building or machine that were saved as separate files. The note tells how far apart the lines are, in the files' units. A model whose file puts it far above or below 0 floats far from the ground.</li>
 <li><strong>No ground</strong>: each model is by itself, with its own view.</li>
 </ul>
-<p>On the ground, you turn, move and zoom all models together, and they share their 3D settings. Drag a model's tab, or hold <kbd>Alt</kbd> and drag the model, to slide it over the ground. Size makes it bigger or smaller on its feet, and <strong>Put back</strong> returns it to its place. A model hides what stands behind it, whichever layer is on top; only Gaussian splats and layers you can see through don't.</p>
+<p>On the ground, you turn, move and zoom all models together, and they share their 3D settings. Drag a model's tab, or hold <kbd>Alt</kbd> and drag the model, to slide it over the ground. You can also lift it, turn it by itself and make it bigger or smaller, see <a href="#layermove">Moving, turning and sizing</a>, and <strong>Put back</strong> returns it to its place. A model hides what stands behind it, whichever layer is on top; only Gaussian splats and layers you can see through don't.</p>
 <p>The ground is in copies, recordings and saved pictures as you see it. Standing inside a model, you don't see it. The viewer remembers which way you picked.</p>
 </section>
 <section id="inside" data-index="inside a scene; walking through a scene; scenes; room">
@@ -523,19 +523,33 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li><strong>Remove</strong>, or <kbd>Delete</kbd> in the list, closes the layer. The file stays where it is.</li>
 </ul>
 </section>
-<section id="layermove" data-index="moving a layer; layer tabs; size of a layer; picture in picture; layers side by side">
-<h3>Moving and sizing a layer</h3>
-<p>With two or more layers open, each has a tab with its name at the corner of its picture. The tabs come with the mouse or a touch and go away by themselves.</p>
+<section id="layermove" data-index="moving a layer; moving an object; Z axis; depth of a layer; height of a 3D model; rotating; turning a picture; layer tabs; size of a layer; picture in picture; layers side by side">
+<h3>Moving, turning and sizing a layer or model</h3>
+<p>With two or more layers open, each has a tab with its name at the corner of its picture. A 3D model on the <a href="#ground">ground</a> has one also when it is alone. The tabs come with the mouse or a touch and go away by themselves.</p>
 <ul>
 <li>Drag the tab to move its layer anywhere in the window. You can also drag a photo or video itself, unless you have zoomed in to it: then that shows another part of it. Holding <kbd>Alt</kbd> moves any layer, also a 3D model or a panorama. A 3D model slides over the <a href="#ground">ground</a> if there is one.</li>
-<li>Hold the arrows at the end of the tab and drag right to make the layer bigger, or left to make it smaller. The mouse wheel on the tab does the same, and so does <strong>Size</strong> in the Layers window.</li>
+<li>Hold one of the three signs at the end of the tab and drag:
+<ul>
+<li><strong>Turn</strong> (round arrow): left or right to turn it around, up or down to tilt it. It catches when it is straight. The mouse wheel on this sign lets it lean left or right.</li>
+<li><strong>Depth, height</strong> (up and down arrows): up brings a picture or video out of the screen, towards you, and down pushes it back. A 3D model on the ground goes up and down.</li>
+<li><strong>Size</strong> (the last one): right makes it bigger, left smaller. The mouse wheel on the tab does the same.</li>
+</ul></li>
 <li>Tap a tab to pick its layer. Double-tap it, or press <strong>Put back</strong> in the Layers window, to let the layer fill the window again.</li>
 </ul>
+<div class="wide"><table>
+<tr><th>On the picture itself, with <kbd>Alt</kbd> held</th><th>What it does</th></tr>
+<tr><td>Drag</td><td>Moves it, or slides a model over the ground</td></tr>
+<tr><td>Drag up or down with the right button, or turn the wheel</td><td>Depth, or a model's height</td></tr>
+<tr><td>Drag with the middle button</td><td>Turns and tilts it</td></tr>
+<tr><td>Turn the wheel with <kbd>Ctrl</kbd> held too</td><td>Size</td></tr>
+</table></div>
+<p>The Layers window has sliders for all of it: <strong>Size</strong>, <strong>Depth</strong> or <strong>Height</strong>, <strong>Turn</strong>, <strong>Tilt</strong> and <strong>Lean</strong>.</p>
+<p>A photo or video turns like a card. Leaning far, or seen from behind, it is shown flat, because its two views would no longer lie beside each other. Depth doesn't change which layer covers which: that is their order in the list. A panorama, or a model without the ground, has no card to turn: there, turning changes how you look at it.</p>
 <p>To see two files side by side, make both smaller and drag them apart. Outside the window a layer is cut off.</p>
 </section>
 <section id="layerlink" data-index="linking layers; unlinking layers; locking a layer; unlocking a layer; locked layer">
 <h3>Link and lock</h3>
-<p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, size, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
+<p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, lift, size, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
 <p><strong>Lock</strong> keeps a layer as it is. You can't zoom, move, size, turn, fade, reorder, replace or remove it, and a linked layer doesn't change it either. A locked 3D model keeps its place on the <a href="#ground">ground</a>, but you still see the ground and all on it turn when you turn another model there. You can still show or hide it, play it and hear it. Untick <strong>Lock</strong> to change it again.</p>
 <p>With the list picked, <kbd>K</kbd> links or unlinks the layer and <kbd>L</kbd> locks or unlocks it. The list and the title bar say which layers are linked or locked.</p>
 </section>

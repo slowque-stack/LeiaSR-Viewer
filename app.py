@@ -201,7 +201,7 @@ HELP_LINES = [
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
-    ("Layers", "F7 several files or links at once,  Tab the next one,  Ctrl+drop adds,  drag a layer's tab to move it"),
+    ("Layers", "F7 several files or links at once,  Tab the next one,  Ctrl+drop adds,  drag a layer's tab to move it,  Alt+wheel in / out"),
     ("Plugins", "J their window: upscaling, segmentation and other processing,  W with / without them"),
     ("Help / quit", "F1 these keys,  Ctrl+F1 the full help with search,  Esc quit"),
 ]
@@ -834,6 +834,9 @@ class App(core.Viewer):
         cw, ch = self.client_size()
         size = self.active.frame()[2]
         dx, dy = dx / size, dy / size
+        if self.active.card():
+            c, s = (f(math.radians(self.active.turned[2])) for f in (math.cos, math.sin))
+            dx, dy = c * dx - s * dy, s * dx + c * dy
 
         def move(v):
             if v is self.look:
@@ -1127,14 +1130,22 @@ class App(core.Viewer):
         or middle one, or Shift with the left, moves it. True when the message needs nothing more."""
         x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
-            if self.drag is None and self.zone is None and (len(self.layers) > 1 or self.active.moved()):
+            alt = user32.GetKeyState(0x12) < 0
+            if self.drag is None and self.zone is None and (len(self.layers) > 1 or self.active.moved() or alt):
                 cw, ch = self.client_size()
                 if not self.covers(self.active, x / cw, y / ch):  # beside the one picked: the one you touch
                     y_ = next((y_ for y_ in reversed(self.layers) if y_.visible and self.covers(y_, x / cw, y / ch)), None)
                     if y_ is not None:
                         self.select_layer(y_)
+                if alt and msg != WM_LBUTTONDOWN and not self.active.blank() and not self.active.card_args:
+                    self.drag = ["lift" if msg == WM_RBUTTONDOWN else "wind", x, y, False]
+                    self.wind = x, y
+                    self.lifted = 0.0
+                    self.grab_layer()
+                    user32.SetCapture(self.hwnd)
+                    return False
                 if msg == WM_LBUTTONDOWN and not self.active.blank() and not self.active.card_args and \
-                        (user32.GetKeyState(0x12) < 0 or self.turnable() is None and not self.look.on()) and \
+                        (alt or self.turnable() is None and not self.look.on()) and \
                         self.covers(self.active, x / cw, y / ch):  # Alt: also what is turned or panned without it
                     self.drag = ["layer", x, y, False]
                     self.tabs.free = self.grab_layer()
@@ -1159,6 +1170,14 @@ class App(core.Viewer):
             if not far and max(abs(x - x0), abs(y - y0)) < 5 * self.toolbar.scale():
                 return True  # it may still be a tap
             self.drag = [what, x, y, True]
+            if what == "lift":
+                self.lifted += (y0 - y) / self.client_size()[1]
+                self.lift_layer(self.lifted)
+                return True
+            if what == "wind":
+                ch = self.client_size()[1]
+                self.turn_layer((x - self.wind[0]) / ch, (y - self.wind[1]) / ch)
+                return True
             if what == "layer":
                 if self.refuse():
                     self.drag[1:3] = x, y
@@ -1334,6 +1353,13 @@ class App(core.Viewer):
                 self.tabs.tick(time.perf_counter())
         if msg == 0x020A:  # WM_MOUSEWHEEL
             delta = ctypes.c_short(wp >> 16 & 0xFFFF).value
+            if user32.GetKeyState(0x12) < 0:  # with Alt: along the third axis; with Ctrl too: the size
+                if not self.active.blank() and not self.active.card_args and wp & 0x0008:
+                    self.size_layer(1.1 ** (delta / 120.0))
+                elif not self.active.blank() and not self.active.card_args:
+                    self.grab_layer()
+                    self.lift_layer(0.04 * delta / 120.0)
+                return 0
             if self.turnable() is not None:
                 self.zoom_model(1.15 ** (delta / 120.0))
             elif self.zoomable() is not None and (self.look.on() or wp & 0x0008):  # with Ctrl; a pinch comes so too
@@ -2659,12 +2685,16 @@ class App(core.Viewer):
     # where the layers are in the window
     def in_layer(self, x, y):
         """A place in the window, 0 to 1, as a place in the picked layer's own frame."""
-        x0, y0, w, h = self.active.frame()
-        return (x - x0) / w, (y - y0) / h
+        return self.active.place_at(x, y, self._aspect())
 
     def picture_box(self, y):
         """Where a layer's picture is in the window: x, y, width, height, from 0 to 1. Of a model or panorama: all of its frame."""
-        x0, y0, w, h = y.frame()
+        spots = [y.point(u, v, self._aspect())[:2] for u, v in itertools.product(*zip(*self.picture_part(y)))]
+        (x0, x1), (y0, y1) = ((min(s), max(s)) for s in zip(*spots))
+        return x0, y0, x1 - x0, y1 - y0
+
+    def picture_part(self, y):
+        """The corners of a layer's picture in its own frame: (left, top), (right, bottom)."""
         a, b, c, d = 0.0, 0.0, 1.0, 1.0
         if y.grounded and y.model is not None:
             a, b, c, d = y.model.screen_box(self._aspect(), y.opts)
@@ -2673,16 +2703,18 @@ class App(core.Viewer):
             bx, by, bw, bh = v.base
             a, b = (max(0.0, 0.5 + (p - m) * v.z) for p, m in ((bx, v.x if v.on() else 0.5), (by, v.y if v.on() else 0.5)))
             c, d = (min(1.0, 0.5 + (p - m) * v.z) for p, m in ((bx + bw, v.x if v.on() else 0.5), (by + bh, v.y if v.on() else 0.5)))
-        return x0 + a * w, y0 + b * h, max(0.0, c - a) * w, max(0.0, d - b) * h
+        return (a, b), (max(a, c), max(b, d))
 
     def covers(self, y, px, py):
-        x0, y0, w, h = self.picture_box(y)
-        return x0 <= px < x0 + w and y0 <= py < y0 + h
+        u, v = y.place_at(px, py, self._aspect())
+        (x0, y0), (x1, y1) = self.picture_part(y)
+        return x0 <= u < x1 and y0 <= v < y1
 
     def grab_layer(self):
         """Where the picked layer is, as place_layer() takes it, at the start of a drag."""
         a = self.active
-        self.grabbed = a, (a.gx, a.gz)
+        self.grabbed = a, (a.gx, a.gz), a.gy if a.grounded else a.z, {y: world.turn(*y.turned) for y in self.together()}
+        self.wound = 0.0, 0.0
         return (0.0, 0.0) if a.grounded else (a.x, a.y)
 
     def place_layer(self, x, y):
@@ -2708,6 +2740,82 @@ class App(core.Viewer):
         a.y = 0.0 if abs(y) * ch < near else round(min(far, max(-far, y)), 5)
         self.sync()
 
+    def lift_layer(self, up):
+        """Along the third axis, by a drag up the screen since grab_layer(), in windows: a 3D model on the ground goes up or
+        down, anything else out of the screen, towards you, or into it."""
+        a = self.active
+        if self.refuse():
+            return
+        self.sync()
+        if self.grabbed is None or self.grabbed[0] is not a:
+            self.grab_layer()
+        if a.grounded:
+            self.set_lift(self.grabbed[2] + a.model.lift(up, self._aspect(), a.opts),
+                          a.model.lift(8 * self.toolbar.scale() / self.client_size()[1], self._aspect(), a.opts))
+        else:
+            self.set_lift(self.grabbed[2] + up * 2.5, 0.04)
+
+    def set_lift(self, v, near=0.0):
+        """How high the picked model is over the ground, or how far the picked layer is before the screen. It catches at 0
+        from as far as near."""
+        a = self.active
+        if self.refuse():
+            return
+        self.sync()
+        k = "gy" if a.grounded else "z"
+        lo, hi = layers.LIMITS[k]
+        setattr(a, k, 0.0 if abs(v) < near else round(float(min(hi, max(lo, v))), 5))
+        self.sync()
+
+    def own_view(self):
+        """The view that is turned in place of the picked layer, when that is a panorama, or a model without the ground."""
+        return None if self.active.grounded else self.turnable()
+
+    def layer_angles(self):
+        """How the picked layer is turned around the vertical, tilted and leaning, in degrees."""
+        v = self.own_view()
+        return self.active.turned if v is None else (v.yaw, v.pitch, v.roll)
+
+    def turn_layer(self, dx, dy):
+        """Turn the picked layer's picture or model, and those linked to it, by a drag since grab_layer(), in window heights
+        (right and down). It catches when it is square with the axes."""
+        a = self.active
+        if self.refuse():
+            return
+        if self.grabbed is None or self.grabbed[0] is not a:
+            self.grab_layer()
+        was, self.wound = self.wound, (dx, dy)
+        if self.own_view() is not None:
+            self.change_views(lambda v: v.turn((dx - was[0]) * 200.0, (dy - was[1]) * 200.0), turn=True)
+            return
+        self.sync()
+        side = world.turn(-a.model.yaw if a.grounded else 0.0, 0.0, 0.0)  # tilted as seen from here
+        by = side @ world.turn(0.0, dy * 200.0, 0.0) @ side.T @ world.turn(dx * 200.0, 0.0, 0.0)
+        for y, m in self.grabbed[3].items():
+            t = world.angles(by @ m)
+            if all(abs(v - round(v / 90.0) * 90.0) < 3.0 for v in t):
+                t = (round(v / 90.0) * 90.0 for v in t)
+            self._set_turned(y, t)
+        self.mark = None
+
+    @staticmethod
+    def _set_turned(y, t):
+        y.turned = tuple(round(float((v + 180.0) % 360.0 - 180.0), 2) + 0.0 for v in t)
+
+    def set_angle(self, which, value):
+        """which: 0 around the vertical, 1 tilted towards you, 2 leaning left. Those linked to the layer turn as far."""
+        if self.refuse():
+            return
+        by = value - self.layer_angles()[which]
+        if self.own_view() is not None:
+            self.change_views(lambda v: v.set_roll(v.roll + by) if which == 2 else v.turn(*((by, 0.0) if which == 0 else (0.0, by))),
+                              turn=True)
+            return
+        self.sync()
+        for y in self.together():
+            self._set_turned(y, [v + by * (i == which) for i, v in enumerate(y.turned)])
+        self.mark = self.grabbed = None
+
     def size_layer(self, factor):
         a = self.active
         if self.refuse():
@@ -2725,7 +2833,8 @@ class App(core.Viewer):
             return
         self.sync()
         for y in self.together():
-            y.x = y.y = y.gx = y.gz = y.grow = 0.0
+            y.turned = 0.0, 0.0, 0.0
+            y.x = y.y = y.z = y.gx = y.gy = y.gz = y.grow = 0.0
         self.mark = self.grabbed = None
 
     def move_layer(self, layer, up):
@@ -2815,7 +2924,7 @@ class App(core.Viewer):
             return False
         shown = [y for y in self.layers if y.visible]
         return len(shown) != 1 or shown[0] is not self.active or shown[0].opacity < 1.0 or \
-            shown[0].frame() != (0.0, 0.0, 1.0, 1.0)
+            shown[0].frame() != (0.0, 0.0, 1.0, 1.0) or shown[0].nearer() != 0.0 or shown[0].card()
 
     # the ground the 3D models stand on (G)
     def next_ground(self):
@@ -2936,10 +3045,10 @@ class App(core.Viewer):
                 self.dirty = False
             if y.held:
                 shown.append(y)
-        now = [(y.id, y.opacity, y.frame()) for y in shown]
+        now = [(y.id, y.opacity, y.frame(), y.nearer(), y.card() and y.turned) for y in shown]
         if new or now != self.stack.last:
             self.stack.last = now
-            self.stack.draw(shown, self.fbo, self.tex_w, self.tex_h)
+            self.stack.draw(shown, self.fbo, self.tex_w, self.tex_h, self.flat, self._aspect())
 
     # ---- messages ---------------------------------------------------------------------
     def show_card(self, title, subtitle="", lines=()):

@@ -17,14 +17,19 @@ import toolbar as tb
 
 user32, kernel32 = core.user32, core.kernel32
 
-HEIGHT, MOST, GRIP = 30.0, 220.0, 30.0  # at 100 % scaling: a tab, its longest, and the part that sizes
+HEIGHT, MOST, GRIP = 30.0, 280.0, 30.0  # at 100 % scaling: a tab, its longest, and each of the parts at its end
 DOUBLE = 0.4  # seconds between two taps
-LINK, LOCK, SIZE = "\uE71B", "\uE72E", "\uE740"
+LINK, LOCK, SIZE, LIFT, TURN = "\uE71B", "\uE72E", "\uE740", "\uE8CB", "\uE7AD"
+GRIPS = ("turn", TURN), ("lift", LIFT), ("size", SIZE)  # from left to right
 TIPS = {
     "move": ("Layer", "Drag the tab to move its layer anywhere on the picture, or a 3D model over the ground; linked layers come along. Tap to pick the layer, "
              "double-tap to put it back.", ""),
+    "lift": ("Depth, height", "Hold and drag up to bring the layer out of the screen, towards you, or down to push it back. A 3D "
+             "model on the ground goes up and down.", "Alt and the mouse wheel"),
+    "turn": ("Turn", "Hold and drag to the left or right to turn the picture or the model around, up or down to tilt it. Turn the "
+             "mouse wheel here to let it lean left or right.", "Alt and the middle mouse button on the picture"),
     "size": ("Size", "Hold and drag to the right to make the layer bigger, to the left to make it smaller.",
-             "mouse wheel on the tab"),
+             "mouse wheel on the tab, or Ctrl+Alt and the wheel on the picture"),
 }
 
 
@@ -42,7 +47,7 @@ class Tabs:
         self.pool = []  # one window for each layer there has been at once
         self.alpha = 0.0
         self.last_use = self.last_tick = 0.0
-        self.hover = None  # (tab, "move" or "size")
+        self.hover = None  # (tab, "move", "turn", "lift" or "size")
         self.held = None   # the same
         self.at = self.start = (0, 0)  # the mouse on the screen: last, and when the tab was pressed
         self.moved = False
@@ -76,7 +81,7 @@ class Tabs:
     def wanted(self):
         a = self.app
         return not a.bare and not a.active.card_args and not user32.IsIconic(a.hwnd) and a.zone is None and \
-            (len(a.layers) > 1 or a.active.moved())
+            (len(a.layers) > 1 or a.active.moved() or a.active.grounded)
 
     def tick(self, now):
         """Called every frame."""
@@ -193,12 +198,12 @@ class Tabs:
         d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
         pad, h, grip = int(9 * s), int(HEIGHT * s), int(GRIP * s)
         side = int(16 * s) * len(marks)
-        room = int(MOST * s) - 2 * pad - side - grip
+        room = int(MOST * s) - 2 * pad - side - len(GRIPS) * grip
         if d.textlength(name, font=text_f) > room:
             while name and d.textlength(name + "…", font=text_f) > room:
                 name = name[:-1]
             name += "…"
-        w = int(d.textlength(name, font=text_f)) + 2 * pad + side + grip
+        w = int(d.textlength(name, font=text_f)) + 2 * pad + side + len(GRIPS) * grip
         im = Image.new("RGBA", (w, h), (*btn, 0))
         d = ImageDraw.Draw(im)
         active = y is app.active
@@ -206,11 +211,13 @@ class Tabs:
         col = (255, 255, 255, 255) if active else (*(fg if y.visible else off), 255)
         d.text((pad, h / 2), name, font=text_f, fill=col, anchor="lm")
         for i, m in enumerate(marks):
-            d.text((w - grip - side + int(16 * s) * i + 8 * s, h / 2), m, font=icon_f, fill=col, anchor="mm")
+            d.text((w - len(GRIPS) * grip - side + int(16 * s) * i + 8 * s, h / 2), m, font=icon_f, fill=col, anchor="mm")
         back = on if active else btn_hi if part else btn
-        faint, near = (tuple(int(b + (c - b) * k) for b, c in zip(back, col)) for k in (0.35, 1.0 if part == "size" else 0.75))
-        d.line((w - grip, h * 0.25, w - grip, h * 0.75), fill=(*faint, 255), width=max(1, int(s)))
-        d.text((w - grip / 2, h / 2), SIZE, font=icon_f, fill=(*near, 255), anchor="mm")
+        for i, (what, sign) in enumerate(GRIPS):
+            left = w - (len(GRIPS) - i) * grip
+            faint, near = (tuple(int(b + (c - b) * k) for b, c in zip(back, col)) for k in (0.35, 1.0 if part == what else 0.75))
+            d.line((left, h * 0.25, left, h * 0.75), fill=(*faint, 255), width=max(1, int(s)))
+            d.text((left + grip / 2, h / 2), sign, font=icon_f, fill=(*near, 255), anchor="mm")
         t.rect = (*t.rect[:2], w, h)
         t.image = im.convert("RGBa").tobytes("raw", "BGRa")
 
@@ -228,7 +235,8 @@ class Tabs:
             self.bubble.hide()
 
     def _part(self, t, x):
-        return t, "size" if x >= t.rect[2] - GRIP * self.app.toolbar.scale() else "move"
+        i = math.ceil((t.rect[2] - x) / (GRIP * self.app.toolbar.scale()))  # 1: the last one
+        return t, GRIPS[-i][0] if 1 <= i <= len(GRIPS) else "move"
 
     def _down(self, t, x, at):
         self._hovering(self._part(t, x))
@@ -256,6 +264,12 @@ class Tabs:
             self.app.size_layer(2.0 ** (dx / (160.0 * s)))
             return
         cw, ch = self.app.client_size()
+        if part == "turn":
+            self.app.turn_layer((at[0] - self.start[0]) / ch, (at[1] - self.start[1]) / ch)
+            return
+        if part == "lift":
+            self.app.lift_layer((self.start[1] - at[1]) / ch)
+            return
         self.free = self.free[0] + dx / cw, self.free[1] + dy / ch
         self.app.place_layer(*self.free)
         x, y, w, h = t.rect
@@ -316,7 +330,17 @@ class Tabs:
         if msg == nav.WM_MOUSEWHEEL:
             self.last_use = time.perf_counter()
             self.app.select_layer(t.layer)
-            self.app.size_layer(1.1 ** (ctypes.c_short(wp >> 16 & 0xFFFF).value / 120.0))
+            turn = ctypes.c_short(wp >> 16 & 0xFFFF).value / 120.0
+            p = wt.POINT(x, y)
+            user32.ScreenToClient(hwnd, ctypes.byref(p))
+            if self._part(t, p.x)[1] == "turn":
+                self.app.set_angle(2, 5.0 * round(self.app.layer_angles()[2] / 5.0 - turn) if abs(turn) >= 1 else
+                                   self.app.layer_angles()[2] - 5.0 * turn)
+            elif user32.GetKeyState(0x12) < 0:  # Alt
+                self.app.grab_layer()
+                self.app.lift_layer(0.04 * turn)
+            else:
+                self.app.size_layer(1.1 ** turn)
             return 0
         if msg == core.WM_CLOSE:
             return 0

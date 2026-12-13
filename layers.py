@@ -13,15 +13,20 @@ those over each other, from the bottom up.
 import itertools
 import math
 
+import numpy as np
+
 import picture
 import world
 from leiasr_core import GL, VERT, compile_program, new_texture
 
 LIMITS = {"convergence": (-1e9, 1e9), "depth_strength": (0.0, 1e9), "depth_focus": (0.0, 1.0), "opacity": (0.0, 1.0),
           "x": (-1.4, 1.4), "y": (-1.4, 1.4), "grow": (math.log2(0.1), 1.0),
+          "z": (-1.0, 1.0), "gy": (-world.FAR, world.FAR),
           "gx": (-world.FAR, world.FAR), "gz": (-world.FAR, world.FAR)}
 SAME = "fit", "swap", "lookaround", "spin"  # linked layers get the same; the ones above change by the same amount
 
+EYES, APART = 1.5, 0.05  # how far the eyes are from turned pictures, and from each other, in windows
+DEPTH = 0.03  # between the two views of a layer moved all the way out of the screen, in windows
 MAX = 8  # each takes about 70 MB of graphics memory on a 4K screen, and more for what it shows
 
 # what belongs to a file: name -> how it starts. The others are the viewer's own.
@@ -58,7 +63,9 @@ class Layer:
         self.visible, self.opacity = True, 1.0
         self.x = self.y = 0.0  # how far its middle is from the window's, in windows, right and down
         self.grow = 0.0        # 0: as big as the window, 1: twice as big, -1: half
-        self.gx = self.gz = 0.0  # a 3D model on the ground (world.py) is moved over that instead, in its units
+        self.z = 0.0             # how far it is before the screen (up to 1) or behind it (down to -1)
+        self.gx = self.gy = self.gz = 0.0  # a 3D model on the ground (world.py) is moved over and above that instead, in its units
+        self.turned = 0.0, 0.0, 0.0  # turned around the vertical, tilted towards you, leaning left, in degrees
         self.grounded = False  # it is there
         self.linked = False  # what is done to one linked layer is done to all of them
         self.locked = False  # its look, its place and its file stay as they are
@@ -77,7 +84,7 @@ class Layer:
         return 2.0 ** self.grow
 
     def moved(self):
-        return bool(self.grow or (self.gx or self.gz if self.grounded else self.x or self.y))
+        return bool(self.grow or any(self.turned) or (self.gx or self.gy or self.gz if self.grounded else self.x or self.y or self.z))
 
     def frame(self):
         """Where it is drawn in the window: x, y, width, height, with the window as 1 x 1 and y down."""
@@ -85,6 +92,42 @@ class Layer:
             return 0.0, 0.0, 1.0, 1.0
         n = self.size
         return 0.5 + self.x - n / 2, 0.5 + self.y - n / 2, n, n
+
+    def card(self):
+        """Whether its picture is turned as a whole, like a card: models and panoramas are turned themselves."""
+        return not self.grounded and self.mode != "model" and self.pano is None and any(self.turned)
+
+    def point(self, u, v, aspect, eye=0.0):
+        """Where a place in the layer's frame (0 to 1, right and down) is in the window, and how far away it is, the screen
+        being at 1. eye: how far the eye is right of the middle, in windows."""
+        x0, y0, w, h = self.frame()
+        if not self.card():
+            return x0 + u * w, y0 + v * h, 1.0
+        x, y, z = world.turn(*self.turned) @ ((u - 0.5) * w, (0.5 - v) * h / aspect, 0.0)
+        x, y, far = x + x0 + w / 2 - 0.5, y - (y0 + h / 2 - 0.5) / aspect, max(0.05, 1.0 - z / EYES)
+        return 0.5 + eye + (x - eye) / far, 0.5 - y / far * aspect, far
+
+    def place_at(self, x, y, aspect):
+        """The other way round: the place in its frame at a place in the window."""
+        x0, y0, w, h = self.frame()
+        if not self.card():
+            return (x - x0) / w, (y - y0) / h
+        m = world.turn(*self.turned)
+        way = np.array([x - 0.5, (0.5 - y) / aspect, -EYES])
+        a = np.stack([m[:, 0], m[:, 1], -way], 1)
+        if abs(np.linalg.det(a)) < 1e-6:  # seen from its edge
+            return -1.0, -1.0
+        u, v, t = np.linalg.solve(a, (-(x0 + w / 2 - 0.5), (y0 + h / 2 - 0.5) / aspect, EYES))
+        return (0.5 + u / w, 0.5 - v * aspect / h) if t > 0 else (-1.0, -1.0)
+
+    def flattened(self):
+        """Leaning far, or seen from behind: its two views would lie over, not beside each other. Both eyes get one."""
+        m = world.turn(*self.turned)
+        return self.card() and (m[0][0] <= 0.0 or abs(m[1][0]) > 0.17)
+
+    def nearer(self):
+        """How far each eye's view is moved inwards, in windows: that brings all of it before the screen."""
+        return 0.0 if self.grounded else self.z * DEPTH / 2.0
 
     def get(self, k):
         return self.opts[k] if k in self.opts else getattr(self, k)
@@ -94,7 +137,7 @@ class Layer:
             self.opts[k] = v
         else:
             setattr(self, k, v)
-        if k not in ("x", "y", "grow", "gx", "gz", "opacity"):  # those are for the Stack only: its own picture stays as it is
+        if k not in ("x", "y", "z", "grow", "gx", "gy", "gz", "opacity"):  # those are for the Stack only: its own picture stays as it is
             self.dirty = True
 
     def change(self, k, by):
@@ -136,9 +179,14 @@ FRAG = """
 #version 130
 uniform sampler2D img;
 uniform float opacity;
+uniform float soft;  // 1: it is turned, and its edges need smoothing
 uniform vec2 eye;  // which part of the texture is this eye's: no neighbour's colours at the edge
 varying vec2 uv;
-void main() { gl_FragColor = texture2D(img, vec2(clamp(uv.x, eye.x, eye.y), uv.y)) * opacity; }  // the colours have the transparency in them already
+void main() {
+    vec2 e = min(vec2(uv.x - eye.x, uv.y), vec2(eye.y - uv.x, 1.0 - uv.y)) / max(fwidth(uv), vec2(1e-6));
+    float edge = mix(1.0, clamp(min(e.x, e.y) + 0.5, 0.0, 1.0), soft);
+    gl_FragColor = texture2D(img, vec2(clamp(uv.x, eye.x, eye.y), uv.y)) * opacity * edge;  // the colours have the transparency in them already
+}
 """
 
 
@@ -164,11 +212,11 @@ class Stack:
                 raise RuntimeError("there is not enough graphics memory for another layer")
         return layer.fb[0]
 
-    def draw(self, layers, fbo, w, h):
-        """The layers' views over each other into fbo, the first at the bottom."""
+    def draw(self, layers, fbo, w, h, flat=False, aspect=16 / 9):
+        """The layers' views over each other into fbo, the first at the bottom. flat: both eyes get the same."""
         if self.prog is None:
             self.prog = compile_program(VERT, FRAG)
-            self.loc = [GL.glGetUniformLocation(self.prog, n) for n in ("img", "opacity", "eye")]
+            self.loc = [GL.glGetUniformLocation(self.prog, n) for n in ("img", "opacity", "eye", "soft")]
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
         GL.glViewport(0, 0, w, h)
         half = w // 2
@@ -185,18 +233,23 @@ class Stack:
         for layer in layers:
             GL.glBindTexture(GL.GL_TEXTURE_2D, layer.fb[1])
             GL.glUniform1f(self.loc[1], layer.opacity)
-            x0, y0, fw, fh = layer.frame()
-            small = fw < 0.95
+            card, one = layer.card(), layer.flattened()
+            small = layer.size < 0.95 and not layer.grounded or card
+            GL.glUniform1f(self.loc[3], 1.0 if card else 0.0)
             if small:  # every pixel of it counts, or fine patterns flicker
                 GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR if small else GL.GL_LINEAR)
+            near = 0.0 if flat else layer.nearer()
             for i in (0, 1):  # the eyes' halves, each with the layer at the same place; what is outside is cut off
                 GL.glViewport(i * half, 0, half, h)
-                GL.glUniform2f(self.loc[2], i / 2 + 0.5 / w, (i + 1) / 2 - 0.5 / w)
+                n = 0 if one else i
+                GL.glUniform2f(self.loc[2], n / 2 + 0.5 / w, (n + 1) / 2 - 0.5 / w)
+                eye = 0.0 if flat else (i - 0.5) * APART
                 GL.glBegin(GL.GL_QUADS)
                 for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
-                    GL.glTexCoord2f((i + u) / 2, v)
-                    GL.glVertex2f((x0 + u * fw) * 2 - 1, (1 - y0 - fh + v * fh) * 2 - 1)
+                    x, y, far = layer.point(u, 1 - v, aspect, eye)
+                    GL.glTexCoord2f((n + u) / 2, v)
+                    GL.glVertex4f(((x + (-near if i else near)) * 2 - 1) * far, (1 - y * 2) * far, 0.0, far)
                 GL.glEnd()
         GL.glUseProgram(0)
         GL.glDisable(GL.GL_BLEND)

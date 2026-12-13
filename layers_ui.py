@@ -27,6 +27,13 @@ TIPS = {  # title, text, key
     "size": ("Size", "How big this layer is in the 3D window, or a 3D model on the ground. Drag its tab there, or the picture itself, "
              "to move it.",
              "mouse wheel on its tab"),
+    "lift": ("Depth, height", "How far this layer comes out of the screen, towards you (right), or lies behind it (left). For a 3D "
+             "model on the ground: how high it is above it, or below.", "Alt and the mouse wheel on the picture"),
+    "yaw": ("Turn", "Turn the picture or the 3D model around, to its left or right. A linked layer turns as far.",
+            "Alt and the middle mouse button on the picture"),
+    "tilt": ("Tilt", "Tilt the top of it towards you, or away.", "Alt and the middle mouse button on the picture"),
+    "lean": ("Lean", "Turn it to the left or right like the hands of a clock. A picture that leans far is shown flat, because its "
+             "two views would no longer lie beside each other.", "Mouse wheel on the turn arrows of its tab"),
     "back": ("Put back", "Let this layer, and those linked to it, fill the 3D window again, in the middle. A 3D model on the ground goes "
              "back to its place there.", "Double-click its tab"),
     "up": ("Move up", "Put the layer picked in the list over the one above it.", ""),
@@ -120,7 +127,28 @@ class LayersWindow:
         self.sizer = self.sizer_for = None
 
         b = ui.frame(f)
-        b.grid(row=4, column=0, sticky="w", pady=(gap, 0))
+        b.grid(row=4, column=0, sticky="ew", pady=(gap, 0))
+        self.lift_name = ui.label(b, "Depth", width=6, anchor="w")
+        self.lift_name.pack(side="left")
+        self.lift_text = ui.label(b, "0", width=5, anchor="e")
+        self.lift_text.pack(side="right")
+        self.lift_holder = ui.frame(b)
+        self.lift_holder.pack(side="left", fill="x", expand=True, padx=(gap, 0))
+        self.lifter = self.lifter_for = None
+
+        b = ui.frame(f)
+        b.grid(row=5, column=0, sticky="ew", pady=(gap, 0))
+        self.turners = []  # for each angle: [holder, text, slider, what it is made for]
+        for i, name in enumerate(("Turn", "Tilt", "Lean")):
+            b.columnconfigure(3 * i + 1, weight=1, uniform="turn")
+            ui.label(b, name).grid(row=0, column=3 * i, padx=(gap if i else 0, gap // 2))
+            box, text = ui.frame(b), ui.label(b, "0°", width=5, anchor="e")
+            box.grid(row=0, column=3 * i + 1, sticky="ew")
+            text.grid(row=0, column=3 * i + 2)
+            self.turners.append([box, text, None, None])
+
+        b = ui.frame(f)
+        b.grid(row=6, column=0, sticky="w", pady=(gap, 0))
         for i, what in enumerate((("Add files…", self.add_files, "files"), ("Empty layer", self.app.add_layer, "new"),
                                               ("Remove", self.remove, "remove"), None,
                                               ("Move up", lambda: self.move(1), "up"), ("Move down", lambda: self.move(-1), "down"),
@@ -133,7 +161,7 @@ class LayersWindow:
             self.buttons[tip].grid(row=row, column=col, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
 
         b = ui.frame(f)
-        b.grid(row=5, column=0, sticky="ew", pady=(int(4 * px), 0))
+        b.grid(row=7, column=0, sticky="ew", pady=(int(4 * px), 0))
         b.columnconfigure(1, weight=1)
         ui.label(b, "Address").grid(row=0, column=0, padx=(0, gap))
         e = ui.entry(b, self.link)
@@ -233,6 +261,27 @@ class LayersWindow:
             self.sizer = self.tips.add(self.ui.slider(self.size_holder, 10, 200, 5, y.size * 100, self.resize), "size")
             self.sizer.pack(fill="x")
             self.size_text.configure(text="%d%%" % round(y.size * 100))
+        now = self.lift_now(y)
+        if self.lifter_for != now:
+            if self.lifter is not None:
+                self.lifter.destroy()
+            self.lifter_for = now
+            most = 200 if y.grounded else 100
+            self.lifter = self.tips.add(self.ui.slider(self.lift_holder, -most, most, 5, min(most, max(-most, now[2])), self.lift), "lift")
+            self.lifter.pack(fill="x")
+            self.lift_name.configure(text="Height" if y.grounded else "Depth")
+            self.lift_text.configure(text="%+d" % now[2] if now[2] else "0")
+        for i, (v, t) in enumerate(zip(app.layer_angles(), self.turners)):
+            most = 90 if i == 1 else 180
+            if t[3] != (y.id, round(v)):
+                if t[2] is not None:
+                    t[2].destroy()
+                t[2] = self.tips.add(self.ui.slider(t[0], -most, most, 5, min(most, max(-most, round(v))), lambda v, i=i: self.wind(i, v)),
+                                     ("yaw", "tilt", "lean")[i])
+                t[2].configure(width=1)  # as wide as there is room
+                t[2].pack(fill="x", expand=True)
+                t[1].configure(text="%d°" % round(v))
+                t[3] = y.id, round(v)
         n = len(app.layers)
         full = "There are %d layers, which is the most. Remove one first." % layers.MAX if n >= layers.MAX and not y.blank() else ""
         lock = "This layer is locked." if y.locked and not y.blank() else ""
@@ -275,6 +324,30 @@ class LayersWindow:
         self.size_text.configure(text="%d%%" % round(y.size * 100))
         self.refresh()
         return v
+
+    @staticmethod
+    def lift_now(y):
+        return y.id, y.grounded, round((y.gy if y.grounded else y.z) * 100)
+
+    def lift(self, v):
+        y = self.app.active
+        if self.app.refuse():
+            return self.lift_now(y)[2]
+        self.app.set_lift(v / 100.0, 0.04)
+        self.lifter_for = now = self.lift_now(y)
+        self.lift_text.configure(text="%+d" % now[2] if now[2] else "0")
+        self.refresh()
+        return now[2]
+
+    def wind(self, i, v):
+        app = self.app
+        v = round(v / 45.0) * 45 if abs(v - round(v / 45.0) * 45) < 3 else int(round(v))
+        app.set_angle(i, v)
+        now = round(app.layer_angles()[i])
+        self.turners[i][3] = app.active.id, now
+        self.turners[i][1].configure(text="%d°" % now)
+        self.refresh()
+        return v if (v - now) % 360 == 0 else now
 
     def put_back(self):
         self.app.put_back()

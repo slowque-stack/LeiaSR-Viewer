@@ -148,7 +148,7 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 - **File places**: every model is where its file has it, all at one scale, with the files' 0 at the origin. Use it for parts of one scene saved as separate files.
 - **No ground**: each model is by itself, with its own view.
 
-Models on the ground are turned, moved and zoomed together and share their 3D settings. Drag a model's tab, or `Alt`+drag the model, to slide it over the ground. Models hide what stands behind them whichever layer is on top, except Gaussian splats and see-through layers. From inside a model there is no ground.
+Models on the ground are turned, moved and zoomed together and share their 3D settings. Drag a model's tab, or `Alt`+drag the model, to slide it over the ground; each can also be lifted, turned and sized by itself, see [Layers](#layers). Models hide what stands behind them whichever layer is on top, except Gaussian splats and see-through layers. From inside a model there is no ground.
 
 **Navigation tools.** At the right edge of the picture, for the mouse and for touch:
 
@@ -343,7 +343,16 @@ Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folde
 
 **Add files…** and **Add address** add layers; so does dropping files on the window with `Ctrl` held, or starting with `"LeiaSR Viewer.exe" --layers a.mp4 b.jpg https://…`. **Empty layer** makes one for whatever you open next. Keys, toolbar and mouse work on the layer picked in the list; `Tab` picks the next.
 
-With two or more layers, each has a tab at the corner of its picture: drag it to move the layer anywhere in the window, hold its arrows and drag (or turn the wheel on it) to size the layer, tap it to pick the layer and double-tap it to put the layer back. A photo or video that isn't zoomed in can be dragged itself, and with `Alt` any layer.
+With two or more layers, each has a tab at the corner of its picture: drag it to move the layer anywhere in the window, hold one of the signs at its end and drag to turn it, change its depth or size it, tap it to pick the layer and double-tap it to put the layer back. A photo or video that isn't zoomed in can be dragged itself, and with `Alt` any layer.
+
+| With `Alt` held, on the picture or model | |
+|---|---|
+| Drag | Move it; a 3D model slides over the ground |
+| Right-drag up or down, or the wheel | Z: a picture or video comes out of the screen or goes back into it, a 3D model on the ground goes up or down |
+| Middle-drag | Turn and tilt it |
+| `Ctrl` and the wheel | Size |
+
+The Layers window has sliders for **Size**, **Depth** or **Height**, **Turn**, **Tilt** and **Lean**. A photo or video turns like a card; leaning far, or seen from behind, it is shown flat, because its two views would no longer lie beside each other. Which layer covers which is still their order in the list.
 
 **Link** layers, and what you do to one happens to all linked ones: zoom, move, size, turn, reset, 3D settings, opacity, show, play, seek and order. Settings change by the same amount, so layers keep their differences. Opening, removing and sound stay for one layer. **Lock** keeps a layer from being changed, replaced or removed, also by a layer linked to it; it can still be shown, played and heard. A locked 3D model keeps its place on the ground, but turns in view with the ground and the others on it. In the list, `K` links or unlinks and `L` locks or unlocks.
 
