@@ -376,6 +376,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td>See all of it again</td><td><kbd>Home</kbd>, or <strong>Reset view</strong></td></tr>
 <tr><td>Stand inside it</td><td><kbd>I</kbd></td></tr>
 <tr><td>Set it upright</td><td><kbd>U</kbd></td></tr>
+<tr><td>Change or hide the <a href="#ground">ground</a></td><td><kbd>G</kbd>, or <strong>Ground</strong></td></tr>
 <tr><td>Stop it following your head</td><td><kbd>K</kbd></td></tr>
 <tr><td>Change the 3D</td><td><kbd>↑</kbd> <kbd>↓</kbd> for strength, <kbd>PgUp</kbd> <kbd>PgDn</kbd> for which depth lies on the screen</td></tr>
 </table></div>
@@ -392,6 +393,17 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </ul>
 <p>They fade away after 5 seconds without use and come back when you move the mouse or touch the picture. With the toolbar pinned they stay.</p>
 <figure><img src="images/navigation_ball.png" alt="A 3D model with the navigation ball, its ring and the buttons Move, Zoom, Zoom zone and Reset at the right" loading="lazy"><figcaption>The navigation tools. The model looks double here because the screenshot holds both eyes' views.</figcaption></figure>
+</section>
+<section id="ground" data-index="ground; origin; ground plane; several 3D models; models beside each other; true sizes; model positions from the files">
+<h3>The ground and the origin</h3>
+<p>All 3D models share one ground and one origin. The ground shows as faint lines. The origin is the small ring where the two coloured lines cross; they have the colours of the ball's axes. <kbd>G</kbd>, or <strong>Ground</strong> on the toolbar, steps through three ways:</p>
+<ul>
+<li><strong>Ground</strong>: every model stands on the ground, made the same size. The first one stands at the origin, and those in other <a href="#layers">layers</a> beside it.</li>
+<li><strong>File places</strong>: each model is where its file has it, and all have the same scale. Use this for parts of one building or machine that were saved as separate files. The note tells how far apart the lines are, in the files' units. A model whose file puts it far above or below 0 floats far from the ground.</li>
+<li><strong>No ground</strong>: each model is by itself, with its own view.</li>
+</ul>
+<p>On the ground, you turn, move and zoom all models together, and they share their 3D settings. Drag a model's tab, or hold <kbd>Alt</kbd> and drag the model, to slide it over the ground. Size makes it bigger or smaller on its feet, and <strong>Put back</strong> returns it to its place. A model hides what stands behind it, whichever layer is on top; only Gaussian splats and layers you can see through don't.</p>
+<p>The ground is in copies, recordings and saved pictures as you see it. Standing inside a model, you don't see it. The viewer remembers which way you picked.</p>
 </section>
 <section id="inside" data-index="inside a scene; walking through a scene; scenes; room">
 <h3>Inside a scene</h3>
@@ -511,10 +523,20 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li><strong>Remove</strong>, or <kbd>Delete</kbd> in the list, closes the layer. The file stays where it is.</li>
 </ul>
 </section>
+<section id="layermove" data-index="moving a layer; layer tabs; size of a layer; picture in picture; layers side by side">
+<h3>Moving and sizing a layer</h3>
+<p>With two or more layers open, each has a tab with its name at the corner of its picture. The tabs come with the mouse or a touch and go away by themselves.</p>
+<ul>
+<li>Drag the tab to move its layer anywhere in the window. You can also drag a photo or video itself, unless you have zoomed in to it: then that shows another part of it. Holding <kbd>Alt</kbd> moves any layer, also a 3D model or a panorama. A 3D model slides over the <a href="#ground">ground</a> if there is one.</li>
+<li>Hold the arrows at the end of the tab and drag right to make the layer bigger, or left to make it smaller. The mouse wheel on the tab does the same, and so does <strong>Size</strong> in the Layers window.</li>
+<li>Tap a tab to pick its layer. Double-tap it, or press <strong>Put back</strong> in the Layers window, to let the layer fill the window again.</li>
+</ul>
+<p>To see two files side by side, make both smaller and drag them apart. Outside the window a layer is cut off.</p>
+</section>
 <section id="layerlink" data-index="linking layers; unlinking layers; locking a layer; unlocking a layer; locked layer">
 <h3>Link and lock</h3>
-<p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
-<p><strong>Lock</strong> keeps a layer as it is. You can't zoom, turn, fade, reorder, replace or remove it, and a linked layer doesn't change it either. You can still show or hide it, play it and hear it. Untick <strong>Lock</strong> to change it again.</p>
+<p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, size, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
+<p><strong>Lock</strong> keeps a layer as it is. You can't zoom, move, size, turn, fade, reorder, replace or remove it, and a linked layer doesn't change it either. A locked 3D model keeps its place on the <a href="#ground">ground</a>, but you still see the ground and all on it turn when you turn another model there. You can still show or hide it, play it and hear it. Untick <strong>Lock</strong> to change it again.</p>
 <p>With the list picked, <kbd>K</kbd> links or unlinks the layer and <kbd>L</kbd> locks or unlocks it. The list and the title bar say which layers are linked or locked.</p>
 </section>
 <section id="layerheavy" data-index="layers are slow">
@@ -813,6 +835,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE7B3;</i>View</td><td>How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for the next one.</td><td>V</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE707;</i>Inside, Outside</td><td>Stand inside the 3D model and look around, or see it from outside and turn it. Scenes made from a photo or a panorama open inside.</td><td>I</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE74A;</i>Up</td><td>Which of the model&#x27;s axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.</td><td>U</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE81D;</i>Ground, File places, No ground</td><td>The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: every model stands on it, the first at the origin; models are where their files have them, at their true sizes beside each other; no ground, each model by itself.</td><td>G</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE792;</i>Save as</td><td>Save this file in another 3D format: side-by-side, top-bottom, anaglyph, image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.</td><td>E</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7C8;</i>Record, Stop rec</td><td>Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a video file or to a live stream (RTMP, SRT, UDP). Press again to stop.</td><td>R</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8F1;</i>Batch</td><td>Convert many files or whole folders to another 3D format, in a separate window.</td><td>B</td></tr>

@@ -17,6 +17,7 @@ import dialogs
 import download
 import media
 import theme
+import tkloop
 import toolbar
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -103,10 +104,14 @@ def _toggle_tip():
     return True
 
 
+WEAVE_TIMER = 3  # on the 3D window, which draws at any timer
+
+
 class Panels:
     def __init__(self, app, name, icon=None):
         self.app, self.name, self.icon = app, name, icon
         self.root = None
+        self.pumping = False
         self.busy = 0  # a modal file dialog is open: Tk is already running its own loop
         self.playlist = None
         self.url = None
@@ -144,6 +149,7 @@ class Panels:
             # Tcl looks whether there is a message and then waits for it. If it is gone by then (a repaint that another
             # program's screenshot has answered), update() stands still until the next one: let there always be a next one.
             self.alive = user32.SetTimer(None, 0, 50, None)
+            tkloop.start(self.root)
             self.root.withdraw()
             if self.icon and os.path.isfile(self.icon):
                 try:
@@ -174,11 +180,29 @@ class Panels:
                     w.follow_theme()
 
     def pump(self):
-        if self.root is not None and not self.busy:
-            if self.colors.theme != self.app.theme:
-                self.follow_theme()
+        """What the mouse, the keyboard and Windows have for all windows, the viewer's own too. False: there are no
+        tkinter windows yet, so that the caller has to look itself."""
+        if self.root is None:
+            return False
+        if self.colors.theme != self.app.theme:
+            self.follow_theme()
+        # Dragging a window, or its menu, keeps Windows here until it is over: draw from a timer then.
+        user32.SetTimer(self.app.hwnd, WEAVE_TIMER, 15, None)
+        self.pumping = True
+        try:
+            self.root.update()
+        except tk.TclError:
+            pass
+        finally:
+            self.pumping = False
+            user32.KillTimer(self.app.hwnd, WEAVE_TIMER)
+        return True
+
+    def breathe(self):
+        """Drawing meanwhile: let tkinter's windows show what changed."""
+        if self.pumping and not self.busy and self.root is not None:
             try:
-                self.root.update()
+                self.root.update_idletasks()
             except tk.TclError:
                 pass
 
@@ -187,7 +211,9 @@ class Panels:
         self.busy += 1
         user32.SetTimer(self.app.hwnd, 1, 15, None)
         try:
-            return fn(int(top.wm_frame(), 16), *a, **kw)
+            owner = int(top.wm_frame(), 16)
+            with tkloop.locked(owner):
+                return fn(owner, *a, **kw)
         finally:
             user32.KillTimer(self.app.hwnd, 1)
             self.busy -= 1
@@ -195,6 +221,7 @@ class Panels:
     def close(self):
         if self.root is not None:
             user32.KillTimer(None, self.alive)
+            tkloop.stop()
             try:
                 self.root.destroy()
             except tk.TclError:

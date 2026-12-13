@@ -7,7 +7,7 @@ A standalone Windows 11 app that shows photos, videos, panoramas and 3D models i
 - **Ordinary 2D photos and videos** get an AI depth map from Depth Anything V2 on the GPU, through DirectML: the fast Small model, or the more detailed Large model (`D`), which the app downloads the first time you pick it. Any DirectX 12 GPU works, and you don't need to install CUDA. Videos are converted live while they play.
 - **3D models** (GLB, glTF, OBJ, STL and PLY, with point clouds, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ) stand in the screen as real 3D objects: turn them with the mouse or a finger, and move your head to look around them. Or stand inside a scene and walk through it.
 - **Panoramas**, 360° and VR180 pictures and videos, in 2D or stereo: look around in them in 3D, or see them as a little planet, a tunnel or a flat map. Equirectangular, cubemap, EAC, pyramid, barrel, cylindrical and rectilinear sources all work (see [Panoramas](#panoramas)).
-- **Layers**: several files or links open and playing at once, over each other, each as see-through as you like (see [Layers](#layers)).
+- **Layers**: several files or links open and playing at once, over each other, each as big, as see-through and where you like (see [Layers](#layers)).
 - **Plugins** process what you see, in 2D and 3D: upscaling, sharpening, cutting out the subject, or anything you add (see [Plugins](#plugins)).
 - **Copy and paste**: copy the file and its picture, or the two 3D views side by side, and paste pictures, files or file paths in to view them.
 - **Slideshows** of a folder, and **saving or batch converting** pictures and videos from any of these formats to another: side-by-side, top-bottom, crossed, anaglyph, image | depth, MPO, JPS, L/R files or 2D.
@@ -89,7 +89,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
-| Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside (see [3D models](#3d-models)) |
+| Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I`, `G` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside, ground (see [3D models](#3d-models)) |
 | `V`, `Y`, and drag, wheel, `Home`, `X`, `Z` | Panoramas: the next view, the source format, and look around, zoom, reset, navigation tools, zoom to a zone (see [Panoramas](#panoramas)) |
 | `F1` | The list of keys on the screen |
 | `Ctrl+F1` | The full help, in the web browser |
@@ -137,9 +137,18 @@ Open a `.glb`, `.gltf`, `.obj`, `.stl`, `.ply`, `.splat`, `.ksplat` or `.spz` fi
 | `X`, or **Navigation** on the toolbar | Show / hide the navigation tools beside the model (below) |
 | `Z`, or **Zoom zone** beside the model | Zoom to a zone: drag a rectangle around what should fill the window |
 | `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
+| `G`, or **Ground** | The ground all models share: standing on it, at their files' places, or none (below) |
 | `I`, or **Inside / Outside** | Stand inside the model and look around, or see it from outside |
 | `[` / `]` | Point clouds: smaller / bigger points |
 | `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
+
+**Ground and origin.** All 3D models share one ground plane and one origin, drawn as faint lines with the two axes through the origin in colour. `G` steps through three ways, and the viewer remembers the one you picked:
+
+- **Ground**: every model stands on the ground, made the same size, the first at the origin and those in other layers beside it.
+- **File places**: every model is where its file has it, all at one scale, with the files' 0 at the origin. Use it for parts of one scene saved as separate files.
+- **No ground**: each model is by itself, with its own view.
+
+Models on the ground are turned, moved and zoomed together and share their 3D settings. Drag a model's tab, or `Alt`+drag the model, to slide it over the ground. Models hide what stands behind them whichever layer is on top, except Gaussian splats and see-through layers. From inside a model there is no ground.
 
 **Navigation tools.** At the right edge of the picture, for the mouse and for touch:
 
@@ -334,7 +343,9 @@ Without a window: `"LeiaSR Viewer.exe" --convert FORMAT [options] files or folde
 
 **Add files…** and **Add address** add layers; so does dropping files on the window with `Ctrl` held, or starting with `"LeiaSR Viewer.exe" --layers a.mp4 b.jpg https://…`. **Empty layer** makes one for whatever you open next. Keys, toolbar and mouse work on the layer picked in the list; `Tab` picks the next.
 
-**Link** layers, and what you do to one happens to all linked ones: zoom, move, turn, reset, 3D settings, opacity, show, play, seek and order. Settings change by the same amount, so layers keep their differences. Opening, removing and sound stay for one layer. **Lock** keeps a layer from being changed, replaced or removed, also by a layer linked to it; it can still be shown, played and heard. In the list, `K` links or unlinks and `L` locks or unlocks.
+With two or more layers, each has a tab at the corner of its picture: drag it to move the layer anywhere in the window, hold its arrows and drag (or turn the wheel on it) to size the layer, tap it to pick the layer and double-tap it to put the layer back. A photo or video that isn't zoomed in can be dragged itself, and with `Alt` any layer.
+
+**Link** layers, and what you do to one happens to all linked ones: zoom, move, size, turn, reset, 3D settings, opacity, show, play, seek and order. Settings change by the same amount, so layers keep their differences. Opening, removing and sound stay for one layer. **Lock** keeps a layer from being changed, replaced or removed, also by a layer linked to it; it can still be shown, played and heard. A locked 3D model keeps its place on the ground, but turns in view with the ground and the others on it. In the list, `K` links or unlinks and `L` locks or unlocks.
 
 **Record**, **Copy** of the 3D picture, and **Save as** for a picture take all layers as you see them. **Save as** for a video saves only that layer's video. The layers are not remembered when the viewer closes.
 

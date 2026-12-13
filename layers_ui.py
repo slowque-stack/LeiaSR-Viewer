@@ -20,9 +20,15 @@ TIPS = {  # title, text, key
                "play, go to another time, and the order. Settings change by the same amount, so layers keep their differences. "
                "Opening, removing and sound stay for one layer.", "K in the list"),
     "locked": ("Lock", "Keep this layer as it is: it can't be zoomed, moved, turned, faded, reordered, replaced or removed, nor "
-               "by a layer linked to it. You can still show, play and hear it.", "L in the list"),
+               "by a layer linked to it. You can still show, play and hear it. A 3D model keeps its place on the ground, but is "
+               "seen from another side when you turn the others there.", "L in the list"),
     "opacity": ("Opacity", "How much of this layer you see: 100% hides what is below it, less lets that shine through, 0% is "
                 "invisible. Around its picture a layer is always see-through.", "Left and Right, when the slider is picked"),
+    "size": ("Size", "How big this layer is in the 3D window, or a 3D model on the ground. Drag its tab there, or the picture itself, "
+             "to move it.",
+             "mouse wheel on its tab"),
+    "back": ("Put back", "Let this layer, and those linked to it, fill the 3D window again, in the middle. A 3D model on the ground goes "
+             "back to its place there.", "Double-click its tab"),
     "up": ("Move up", "Put the layer picked in the list over the one above it.", ""),
     "down": ("Move down", "Put the layer picked in the list under the one below it.", ""),
     "files": ("Add files", "Open pictures, videos or 3D models, each in a layer of its own over the one picked. You can also "
@@ -103,8 +109,18 @@ class LayersWindow:
         self.slider = self.slider_for = None
 
         b = ui.frame(f)
-        b.grid(row=3, column=0, sticky="w", pady=(gap, 0))
-        self.buttons = {}
+        b.grid(row=3, column=0, sticky="ew", pady=(gap, 0))
+        ui.label(b, "Size").pack(side="left")
+        self.buttons = {"back": self.button(b, "Put back", self.put_back, "back", width=11)}
+        self.buttons["back"].pack(side="right")
+        self.size_text = ui.label(b, "100%", width=5, anchor="e")
+        self.size_text.pack(side="right", padx=(0, gap))
+        self.size_holder = ui.frame(b)
+        self.size_holder.pack(side="left", fill="x", expand=True, padx=(gap, 0))
+        self.sizer = self.sizer_for = None
+
+        b = ui.frame(f)
+        b.grid(row=4, column=0, sticky="w", pady=(gap, 0))
         for i, what in enumerate((("Add files…", self.add_files, "files"), ("Empty layer", self.app.add_layer, "new"),
                                               ("Remove", self.remove, "remove"), None,
                                               ("Move up", lambda: self.move(1), "up"), ("Move down", lambda: self.move(-1), "down"),
@@ -117,7 +133,7 @@ class LayersWindow:
             self.buttons[tip].grid(row=row, column=col, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
 
         b = ui.frame(f)
-        b.grid(row=4, column=0, sticky="ew", pady=(int(4 * px), 0))
+        b.grid(row=5, column=0, sticky="ew", pady=(int(4 * px), 0))
         b.columnconfigure(1, weight=1)
         ui.label(b, "Address").grid(row=0, column=0, padx=(0, gap))
         e = ui.entry(b, self.link)
@@ -210,6 +226,13 @@ class LayersWindow:
             self.slider = self.tips.add(self.ui.slider(self.holder, 0, 100, 5, y.opacity * 100, self.fade), "opacity")
             self.slider.pack(fill="x")
             self.percent.configure(text="%d%%" % round(y.opacity * 100))
+        if self.sizer_for != (y.id, round(y.size * 100)):
+            if self.sizer is not None:
+                self.sizer.destroy()
+            self.sizer_for = y.id, round(y.size * 100)
+            self.sizer = self.tips.add(self.ui.slider(self.size_holder, 10, 200, 5, y.size * 100, self.resize), "size")
+            self.sizer.pack(fill="x")
+            self.size_text.configure(text="%d%%" % round(y.size * 100))
         n = len(app.layers)
         full = "There are %d layers, which is the most. Remove one first." % layers.MAX if n >= layers.MAX and not y.blank() else ""
         lock = "This layer is locked." if y.locked and not y.blank() else ""
@@ -217,6 +240,7 @@ class LayersWindow:
         for key, why in (("up", lock or ("" if app.can_move(y, 1) else "A linked layer is on top already." if many else "It is on top already.")),
                          ("down", lock or ("" if app.can_move(y, -1) else "A linked layer is at the bottom already." if many
                                            else "It is at the bottom already.")),
+                         ("back", (lock or "It is at its place already.") if lock or not any(y.moved() for y in app.together()) else ""),
                          ("files", full), ("link", full),
                          ("new", full or ("The layer picked is empty: open something in it." if y.blank() else "")),
                          ("remove", lock or ("There is nothing open." if n == 1 and y.blank() else ""))):
@@ -241,6 +265,20 @@ class LayersWindow:
         self.percent.configure(text="%d%%" % v)
         self.refresh()
         return v
+
+    def resize(self, v):
+        y, v = self.app.active, int(round(v))
+        if self.app.refuse():
+            return y.size * 100
+        self.app.size_layer(v / 100.0 / y.size)
+        self.sizer_for = y.id, round(y.size * 100)
+        self.size_text.configure(text="%d%%" % round(y.size * 100))
+        self.refresh()
+        return v
+
+    def put_back(self):
+        self.app.put_back()
+        self.refresh()
 
     def eye_changed(self):
         self.app.active.visible = self.eye.get()

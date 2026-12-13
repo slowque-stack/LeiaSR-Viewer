@@ -14,6 +14,7 @@ import os
 import time
 
 import leiasr_core as core
+import tkloop
 
 user32, gdi32, kernel32 = core.user32, core.gdi32, core.kernel32
 dwmapi = ctypes.WinDLL("dwmapi")
@@ -130,7 +131,7 @@ class Bubble:
         self.shown_for = None
 
     def create(self, parent_hwnd, name="LeiaSRViewerBubble"):
-        self._wndproc = core.WNDPROC(self._proc)
+        self._wndproc = core.WNDPROC(tkloop.wrap(self._proc))
         hinst = kernel32.GetModuleHandleW(None)
         wc = core.WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(core.WNDCLASSEXW)
@@ -273,7 +274,7 @@ class Toolbar:
 
     # ---- window --------------------------------------------------------------------
     def create(self):
-        self._wndproc = core.WNDPROC(self._proc)
+        self._wndproc = core.WNDPROC(tkloop.wrap(self._proc))
         hinst = kernel32.GetModuleHandleW(None)
         wc = core.WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(core.WNDCLASSEXW)

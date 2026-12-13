@@ -39,6 +39,8 @@ import av
 import numpy as np
 import cv2
 
+import tkloop
+
 # Some ComfyUI node packs set PYOPENGL_PLATFORM=egl for offscreen rendering; this window needs WGL.
 os.environ.pop("PYOPENGL_PLATFORM", None)
 import OpenGL  # noqa: E402
@@ -794,7 +796,7 @@ class Viewer:
         self.mon = m
         w, h = m["w"] * 2 // 3, m["h"] * 2 // 3
         self.win_rect = (m["x"] + (m["w"] - w) // 2, m["y"] + (m["h"] - h) // 2, w, h)
-        self._wndproc = WNDPROC(self._proc)
+        self._wndproc = WNDPROC(tkloop.wrap(self._proc))
         hinst = kernel32.GetModuleHandleW(None)
         wc = WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)

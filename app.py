@@ -13,6 +13,7 @@ import ctypes
 import ctypes.wintypes as wt
 import itertools
 import json
+import math
 import os
 import re
 import sys
@@ -92,6 +93,8 @@ import download  # noqa: E402
 import panels  # noqa: E402
 import layers  # noqa: E402
 import theme  # noqa: E402
+import tabs  # noqa: E402
+import tkloop  # noqa: E402
 import live  # noqa: E402
 import record  # noqa: E402
 import weblink  # noqa: E402
@@ -101,6 +104,7 @@ import depthpro  # noqa: E402
 import model3d  # noqa: E402
 import model_view  # noqa: E402
 import pano  # noqa: E402
+import world  # noqa: E402
 import plugin_host  # noqa: E402
 
 
@@ -187,7 +191,7 @@ HELP_LINES = [
     ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas"),
     ("Zoom", "Z drag a rectangle around a zone,  + / \u2212,  Ctrl+wheel;  then drag, wheel,  Home whole picture"),
     ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
-                  "I inside / outside"),
+                  "I inside / outside,  G ground"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
@@ -197,7 +201,7 @@ HELP_LINES = [
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
-    ("Layers", "F7 several files or links over each other,  Tab the next one,  Ctrl+drop adds"),
+    ("Layers", "F7 several files or links at once,  Tab the next one,  Ctrl+drop adds,  drag a layer's tab to move it"),
     ("Plugins", "J their window: upscaling, segmentation and other processing,  W with / without them"),
     ("Help / quit", "F1 these keys,  Ctrl+F1 the full help with search,  Esc quit"),
 ]
@@ -237,6 +241,9 @@ TOOLBAR_TIPS = {
                "made from a photo or a panorama open inside.", "I"),
     "up": ("Up axis", "Which of the model's axes points up. 3D printing files (STL) mostly use Z, others Y. Tap to "
            "step through Y, Z, −Y and −Z when a model lies on its side or stands on its head.", "U"),
+    "ground": ("Ground", "The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: "
+               "every model stands on it, the first at the origin; models are where their files have them, at their true sizes "
+               "beside each other; no ground, each model by itself.", "G"),
     "back": ("Back 10 seconds", "Jump 10 seconds back in the video. Hold to keep jumping.", "["),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video. Hold to keep jumping.", "]"),
     "mute": ("Sound", "Turn the video's sound off or on.", "M"),
@@ -322,7 +329,7 @@ TOOLBAR_WHY_OFF = {
     "play": "For videos, slideshows, 3D models and panoramas.",
     "z-": "Open a file first.", "z+": "Open a file first.", "zone": "Open a file first.", "home": "Open a file first.",
     "nav": "Open a file first.", "inside": "For 3D models.",
-    "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
+    "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "ground": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
@@ -427,6 +434,8 @@ class App(core.Viewer):
         self.layers = [layers.Layer()]  # from the bottom up (F7)
         self.cur = self.active = self.layers[0]  # the one being worked on, and the one the keys and buttons are for
         self.stack = layers.Stack()
+        self.world = world.World(settings.get("ground", "stand"))
+        self.ground_key = self.grabbed = None  # how the ground was drawn last; what is being moved over it
         self.mark = None  # how the active layer was at the last step, for linked and locked ones
         self.tokens = itertools.count(1)  # for load_token and dl_token: no two layers have the same
         self.seen = None  # what the picture was last put together for: the window, 2D or 3D, the layers
@@ -623,6 +632,8 @@ class App(core.Viewer):
         self.toolbar.create()
         self.nav = nav.Navigator(self, bool(self.settings.get("navigator", True)))
         self.nav.create()
+        self.tabs = tabs.Tabs(self)
+        self.tabs.create()
         self.glass = waiting.Hourglass(self)
         self.glass.create()
         self.panels = panels.Panels(self, APP_NAME, resource("app.ico"))
@@ -735,7 +746,7 @@ class App(core.Viewer):
              B("model", "\uE81E", lambda: "%s %d%%" % (depth_models.MODELS[self.model_dl[0]]["name"], self.model_dl[2]) if self.model_dl
                else "AI " + self.model_short(), self.toggle_depth_model,
                toggled=lambda: self.model_key != depth_models.DEFAULT),
-             B("scene", "\uE890", "3D scene", lambda: key(ord("G")), lambda: self.sharp_cfg is not None,
+             B("scene", "\uE890", "3D scene", self.toggle_scene, lambda: self.sharp_cfg is not None,
                toggled=lambda: self.scene_on),
              B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
                lambda: self.flat),
@@ -752,7 +763,9 @@ class App(core.Viewer):
              B("inside", "\uE707", lambda: "Inside" if has_model() and self.model and self.model.inside else "Outside",
                lambda: key(ord("I")), has_model, lambda: bool(has_model() and self.model and self.model.inside)),
              B("up", "\uE74A", lambda: "Up: " + (model_view.UP_NAMES[self.model.up] if has_model() and self.model else "Y"),
-               lambda: key(ord("U")), has_model)],
+               lambda: key(ord("U")), has_model),
+             B("ground", "\uE81D", lambda: world.NAMES[self.world.mode], lambda: key(ord("G")), has_model,
+               lambda: self.world.mode != "off")],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
                lambda: "Stop rec" if self.recorder else "Record", self.toggle_record,
@@ -819,6 +832,8 @@ class App(core.Viewer):
     def pan_model(self, dx, dy):
         """Move the model by pixels on the screen, right and down."""
         cw, ch = self.client_size()
+        size = self.active.frame()[2]
+        dx, dy = dx / size, dy / size
 
         def move(v):
             if v is self.look:
@@ -832,6 +847,7 @@ class App(core.Viewer):
 
     def reset_model(self):
         self._set_zone(None)
+        self.ground_step()  # what stands there now is what is to be seen
         self.change_views(lambda v: v.glide(v.away if v is self.look else lambda: v.reset(self._aspect())))
 
     def hide_controls(self):
@@ -876,7 +892,9 @@ class App(core.Viewer):
         cw, ch = self.client_size()
         v = self.zoomable()
         if zone and v is not None and min(abs(zone[2] - zone[0]), abs(zone[3] - zone[1])) >= 8:
-            part = [min(1.0, max(0.0, v / size)) for v, size in zip(zone, (cw, ch, cw, ch))]
+            part = [min(1.0, max(0.0, v)) for i in (0, 2) for v in self.in_layer(zone[i] / cw, zone[i + 1] / ch)]
+            if min(abs(part[2] - part[0]), abs(part[3] - part[1])) < 0.005:
+                return  # beside the layer
             self.change_views(lambda v: v.glide(lambda: v.zoom_to(*part, cw / ch, self.opts)))
 
     def draw_over(self, w, h):
@@ -919,7 +937,10 @@ class App(core.Viewer):
             self.zoom_model(1.1 if vk in (VK_OEM_PLUS, VK_ADD) else 1 / 1.1)
         elif vk == ord("U"):
             m.next_up(self._aspect())
+        elif vk == ord("G") and not ctrl:
+            self.next_ground()
         elif vk == ord("I"):
+            self.world.leave(m)
             m.set_inside(not m.inside, self._aspect())
             self.show_note("inside: drag to look around, wheel to walk" if m.inside else "from outside: drag to turn it")
         elif vk in (core.VK_OEM_4, core.VK_OEM_6) and m.model.points:
@@ -1106,6 +1127,19 @@ class App(core.Viewer):
         or middle one, or Shift with the left, moves it. True when the message needs nothing more."""
         x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
+            if self.drag is None and self.zone is None and (len(self.layers) > 1 or self.active.moved()):
+                cw, ch = self.client_size()
+                if not self.covers(self.active, x / cw, y / ch):  # beside the one picked: the one you touch
+                    y_ = next((y_ for y_ in reversed(self.layers) if y_.visible and self.covers(y_, x / cw, y / ch)), None)
+                    if y_ is not None:
+                        self.select_layer(y_)
+                if msg == WM_LBUTTONDOWN and not self.active.blank() and not self.active.card_args and \
+                        (user32.GetKeyState(0x12) < 0 or self.turnable() is None and not self.look.on()) and \
+                        self.covers(self.active, x / cw, y / ch):  # Alt: also what is turned or panned without it
+                    self.drag = ["layer", x, y, False]
+                    self.tabs.free = self.grab_layer()
+                    user32.SetCapture(self.hwnd)
+                    return False
             if self.drag is None and (self.turnable() is not None or self.zoomable() is not None and
                                       (self.look.on() or self.zone is not None)):
                 move = msg != WM_LBUTTONDOWN or user32.GetKeyState(core.VK_SHIFT) < 0
@@ -1125,6 +1159,14 @@ class App(core.Viewer):
             if not far and max(abs(x - x0), abs(y - y0)) < 5 * self.toolbar.scale():
                 return True  # it may still be a tap
             self.drag = [what, x, y, True]
+            if what == "layer":
+                if self.refuse():
+                    self.drag[1:3] = x, y
+                    return True
+                cw, ch = self.client_size()
+                self.tabs.free = self.tabs.free[0] + (x - x0) / cw, self.tabs.free[1] + (y - y0) / ch
+                self.place_layer(*self.tabs.free)
+                return True
             v = self.zoomable()
             if v is None:
                 return True
@@ -1136,7 +1178,8 @@ class App(core.Viewer):
             if v is self.look:
                 self.pan_model(x - x0, y - y0)
             elif what == "turn":
-                self.change_views(lambda v: v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, at=((x - cw / 2) / ch, (y - ch / 2) / ch))
+                ax, ay = self.in_layer(x / cw, y / ch)
+                self.change_views(lambda v: v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, at=((ax - 0.5) * cw / ch, ay - 0.5))
                                   if v is self.pano else v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, self.opts), turn=True)
             else:
                 self.pan_model(x - x0, y - y0)
@@ -1288,6 +1331,7 @@ class App(core.Viewer):
             else:
                 self.toolbar.refresh()
                 self.nav.refresh()
+                self.tabs.tick(time.perf_counter())
         if msg == 0x020A:  # WM_MOUSEWHEEL
             delta = ctypes.c_short(wp >> 16 & 0xFFFF).value
             if self.turnable() is not None:
@@ -1296,7 +1340,7 @@ class App(core.Viewer):
                 p = wt.POINT(ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value)
                 user32.ScreenToClient(self.hwnd, ctypes.byref(p))
                 cw, ch = self.client_size()
-                self.zoom_model(1.15 ** (delta / 120.0), (p.x / cw, p.y / ch))
+                self.zoom_model(1.15 ** (delta / 120.0), self.in_layer(p.x / cw, p.y / ch))
                 self.wheel_free = time.perf_counter() + 0.7
             elif time.perf_counter() < self.wheel_free:
                 self.wheel_free = time.perf_counter() + 0.7  # still the same turn of the wheel that zoomed out
@@ -1479,7 +1523,8 @@ class App(core.Viewer):
         user32.SetTimer(self.hwnd, 1, 15, None)
         self.choosing = True
         try:
-            ok = comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
+            with tkloop.locked(self.hwnd):
+                ok = comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
         finally:
             self.choosing = False
             user32.KillTimer(self.hwnd, 1)
@@ -1904,7 +1949,8 @@ class App(core.Viewer):
         ofn.Flags = 0x00080000 | 0x00000800 | 0x00000008 | 0x00000002  # EXPLORER|PATHMUSTEXIST|NOCHANGEDIR|OVERWRITEPROMPT
         user32.SetTimer(self.hwnd, 1, 15, None)  # keep weaving while the dialog runs
         try:
-            ok = comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
+            with tkloop.locked(self.hwnd):
+                ok = comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
         finally:
             user32.KillTimer(self.hwnd, 1)
         if not ok or not buf.value:
@@ -2462,7 +2508,7 @@ class App(core.Viewer):
             self.export_status = ""
             self._title()
         if self.panels:
-            self.panels.pump()
+            self.panels.breathe()
         if self.note_clear and now > self.note_clear:
             self.note_clear = 0.0
             self.note = ""
@@ -2472,6 +2518,7 @@ class App(core.Viewer):
             self._move(dt)
         if self.nav:
             self.nav.tick(now)
+            self.tabs.tick(now)
         super().step()
         self._record_step()
 
@@ -2609,6 +2656,78 @@ class App(core.Viewer):
         self._title()
         self.panels.refresh()
 
+    # where the layers are in the window
+    def in_layer(self, x, y):
+        """A place in the window, 0 to 1, as a place in the picked layer's own frame."""
+        x0, y0, w, h = self.active.frame()
+        return (x - x0) / w, (y - y0) / h
+
+    def picture_box(self, y):
+        """Where a layer's picture is in the window: x, y, width, height, from 0 to 1. Of a model or panorama: all of its frame."""
+        x0, y0, w, h = y.frame()
+        a, b, c, d = 0.0, 0.0, 1.0, 1.0
+        if y.grounded and y.model is not None:
+            a, b, c, d = y.model.screen_box(self._aspect(), y.opts)
+        if y.mode != "model" and y.pano is None and y.frames and not y.card_args:
+            v = y.look
+            bx, by, bw, bh = v.base
+            a, b = (max(0.0, 0.5 + (p - m) * v.z) for p, m in ((bx, v.x if v.on() else 0.5), (by, v.y if v.on() else 0.5)))
+            c, d = (min(1.0, 0.5 + (p - m) * v.z) for p, m in ((bx + bw, v.x if v.on() else 0.5), (by + bh, v.y if v.on() else 0.5)))
+        return x0 + a * w, y0 + b * h, max(0.0, c - a) * w, max(0.0, d - b) * h
+
+    def covers(self, y, px, py):
+        x0, y0, w, h = self.picture_box(y)
+        return x0 <= px < x0 + w and y0 <= py < y0 + h
+
+    def grab_layer(self):
+        """Where the picked layer is, as place_layer() takes it, at the start of a drag."""
+        a = self.active
+        self.grabbed = a, (a.gx, a.gz)
+        return (0.0, 0.0) if a.grounded else (a.x, a.y)
+
+    def place_layer(self, x, y):
+        """The middle of the picked layer there, with the linked ones along. A little of it stays in the window, and it
+        catches at the window's middle."""
+        a = self.active
+        if self.refuse():
+            return
+        self.sync()
+        cw, ch = self.client_size()
+        if a.grounded:  # over the ground, from where it was grabbed
+            if self.grabbed is None or self.grabbed[0] is not a:
+                self.grab_layer()
+            unit = a.model.slide(8 * self.toolbar.scale() / cw, 0.0, cw / ch, a.opts)
+            near = math.hypot(*unit)
+            at = [g + d for g, d in zip(self.grabbed[1], a.model.slide(x, y, cw / ch, a.opts))]
+            home = math.hypot(*at) < near
+            a.gx, a.gz = (0.0 if home else round(float(min(world.FAR, max(-world.FAR, v))), 5) for v in at)
+            self.sync()
+            return
+        near, far = 8 * self.toolbar.scale(), 0.45 + a.size / 2
+        a.x = 0.0 if abs(x) * cw < near else round(min(far, max(-far, x)), 5)
+        a.y = 0.0 if abs(y) * ch < near else round(min(far, max(-far, y)), 5)
+        self.sync()
+
+    def size_layer(self, factor):
+        a = self.active
+        if self.refuse():
+            return
+        self.sync()
+        lo, hi = layers.LIMITS["grow"]
+        a.grow = round(min(hi, max(lo, a.grow + math.log2(factor))), 4)
+        if abs(a.grow) < 0.01:
+            a.grow = 0.0
+        self.sync()
+
+    def put_back(self):
+        """The picked layer, and those linked to it, over the whole window again."""
+        if self.refuse():
+            return
+        self.sync()
+        for y in self.together():
+            y.x = y.y = y.gx = y.gz = y.grow = 0.0
+        self.mark = self.grabbed = None
+
     def move_layer(self, layer, up):
         """One place up (1) or down (-1), with the ones linked to it."""
         if self.refuse(layer) or not self.can_move(layer, up):
@@ -2695,7 +2814,82 @@ class App(core.Viewer):
         if self.active.card_args:
             return False
         shown = [y for y in self.layers if y.visible]
-        return len(shown) != 1 or shown[0] is not self.active or shown[0].opacity < 1.0
+        return len(shown) != 1 or shown[0] is not self.active or shown[0].opacity < 1.0 or \
+            shown[0].frame() != (0.0, 0.0, 1.0, 1.0)
+
+    # the ground the 3D models stand on (G)
+    def next_ground(self):
+        self.world.mode = world.MODES[(world.MODES.index(self.world.mode) + 1) % len(world.MODES)]
+        self.settings["ground"] = self.world.mode
+        self.ground_step()
+        self.show_note({"stand": "the models stand on the ground, around the origin",
+                        "file": "the models are where their files have them; the lines are %g apart" % (
+                            self.world.cell / self.world.unit),
+                        "off": "no ground: each model by itself"}[self.world.mode], 6)
+        self.dirty = True
+
+    def ground_step(self):
+        """All models seen from outside stand on one ground and are seen alike: what was done to one of them, the picked
+        one first, shows in the others."""
+        w, on = self.world, []
+        for y in self.layers:
+            there = w.mode != "off" and y.mode == "model" and y.model is not None and bool(y.frames) and \
+                not y.card_args and not y.model.inside
+            if there:
+                on.append(y)
+            elif y.grounded and y.model is not None:
+                w.leave(y.model)
+                y.dirty = True
+            y.grounded = there
+        if not on:
+            w.forget()
+            self.ground_key = None
+            return
+        last = self.ground_key and self.ground_key[0]
+        by = [self.active] if self.active in on else []
+        # not one that has just come: its view would replace that of the others
+        by += [y for y in on if y not in by]
+        old = [y for y in by if y.model.body is w.body and w.body is not None]
+        first = next((y for y in old if y.model.camera() != last), (old or by)[0])
+        w.update(on, first)
+        share = {k: first.opts[k] if self.active not in on else self.active.opts[k] for k in self.KEEP if k != "convergence"}
+        for y in on:
+            if y is not first:
+                y.model.follow(first.model)
+            y.opts.update(share)
+        key = (first.model.camera(), w.placed, w.members, tuple(sorted(share.items())),
+               [(y.id, y.visible, y.opacity >= 1.0) for y in on])
+        if key != self.ground_key:
+            self.ground_key = key
+            for y in on:
+                y.dirty = True
+
+    def composite_model(self):
+        """The ground is drawn once, with the model farthest back, and models hide what is behind them in others."""
+        r, y = self.model_renderer(), self.cur
+        on = [o for o in self.layers if o.grounded and o.visible]
+        if y in on:
+            r.world = self.world if y is on[-1 if self._under_ground(y) else 0] else None
+            r.before = [o.model for o in on[:on.index(y)] if o.opacity >= 1.0 and o.model.model.splats is None]
+        try:
+            super().composite_model()
+        finally:
+            r.world, r.before = None, []
+
+    def _under_ground(self, y):
+        """Whether the eyes are below it."""
+        v = y.model
+        f = v.frame(self._aspect(), y.opts)
+        rot, scale, pivot = v.ground(f, self.world)[:3]
+        return (rot.T @ (0.0, 0.0, f.dist - f.shift) / scale + pivot)[1] < 0.0
+
+    def model_frame(self, *args, **kw):
+        r = self.model_renderer()
+        r.world = self.world if self.cur.grounded else None
+        try:
+            return super().model_frame(*args, **kw)
+        finally:
+            r.world = None
 
     def model_news(self):
         return self.news
@@ -2711,6 +2905,7 @@ class App(core.Viewer):
             finally:
                 if not y.visible:
                     self.playing = playing
+        self.ground_step()
 
     def draw_picture(self):
         stacked = self.stacked()
@@ -2741,7 +2936,7 @@ class App(core.Viewer):
                 self.dirty = False
             if y.held:
                 shown.append(y)
-        now = [(y.id, y.opacity) for y in shown]
+        now = [(y.id, y.opacity, y.frame()) for y in shown]
         if new or now != self.stack.last:
             self.stack.last = now
             self.stack.draw(shown, self.fbo, self.tex_w, self.tex_h)
@@ -2936,9 +3131,10 @@ class App(core.Viewer):
         msg = wt.MSG()
         try:
             while self.running:
-                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, core.PM_REMOVE):
-                    user32.TranslateMessage(ctypes.byref(msg))
-                    user32.DispatchMessageW(ctypes.byref(msg))
+                if not self.panels.pump():
+                    while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, core.PM_REMOVE):
+                        user32.TranslateMessage(ctypes.byref(msg))
+                        user32.DispatchMessageW(ctypes.byref(msg))
                 self.step()
         finally:
             self.save_state()

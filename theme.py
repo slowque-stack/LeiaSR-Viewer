@@ -10,6 +10,8 @@ import os
 import tkinter as tk
 from tkinter import ttk
 
+import tkloop
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32")
 kernel32 = ctypes.WinDLL("kernel32")
@@ -103,7 +105,8 @@ def _rgb(color):
 def message(owner, text, title, flags):
     """MessageBoxW in the theme. Windows' own is always light, so while one is made, its window is caught and painted."""
     if now() != "dark":
-        return user32.MessageBoxW(owner, text, title, flags)
+        with tkloop.locked(owner):
+            return user32.MessageBoxW(owner, text, title, flags)
     c = Colors("dark")
     body, foot = gdi32.CreateSolidBrush(_rgb(c.bg)), gdi32.CreateSolidBrush(_rgb(c.btn))
     old, hook = {}, [None]
@@ -149,7 +152,8 @@ def message(owner, text, title, flags):
         return user32.CallNextHookEx(hook[0], code, wp, lp)
     hook[0] = user32.SetWindowsHookExW(5, made, None, kernel32.GetCurrentThreadId())  # WH_CBT, this thread only
     try:
-        return user32.MessageBoxW(owner, text, title, flags)
+        with tkloop.locked(owner):
+            return user32.MessageBoxW(owner, text, title, flags)
     finally:
         if hook[0]:
             user32.UnhookWindowsHookEx(hook[0])

@@ -15,7 +15,7 @@ PAGE = os.path.join(ROOT, "docs", "help.html")
 sys.path.insert(0, ROOT)
 # buttons whose name changes with what is on screen
 NAMES = {"interval": "5 s", "play": "Play, Pause, Turn", "mute": "Sound", "format": "Auto size", "fit": "Contain", "model": "AI Small",
-         "flat": "3D, 2D", "proj": "View", "inside": "Inside, Outside", "up": "Up", "mini": "All buttons, Fewer", "pin": "Pin",
+         "flat": "3D, 2D", "proj": "View", "inside": "Inside, Outside", "up": "Up", "ground": "Ground, File places, No ground", "mini": "All buttons, Fewer", "pin": "Pin",
          "full": "Full screen, Window", "record": "Record, Stop rec"}
 ICONS = {"mute": "", "play": "", "record": "", "full": "", "mini": "", "pin": ""}
 

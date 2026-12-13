@@ -16,6 +16,7 @@ import time
 import numpy as np
 
 import leiasr_core as core
+import tkloop
 import toolbar as tb
 
 user32, gdi32, kernel32 = core.user32, core.gdi32, core.kernel32
@@ -134,7 +135,7 @@ class Navigator:
         self.flat_tips = {k: tb.Tip(t) for k, t in FLAT_TIPS.items()}
 
     def create(self):
-        self._wndproc = core.WNDPROC(self._proc)
+        self._wndproc = core.WNDPROC(tkloop.wrap(self._proc))
         hinst = kernel32.GetModuleHandleW(None)
         wc = core.WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(core.WNDCLASSEXW)
@@ -217,7 +218,7 @@ class Navigator:
             return
         cw, ch = self.app.client_size()
         self.s = s = max(0.4, min(self.app.toolbar.scale(), ch / (1.6 * HEIGHT), cw / (4.0 * WIDTH)))
-        rot = None if self.flat() else v.rotation()
+        rot = None if self.flat() else v.axes()
         zone = self.app.zone is not None
         sig = (s, self.app.theme, rot is not None and rot.round(3).tobytes(), round(v.roll, 1), self.hover, self.held, zone, getattr(v, "proj", None))
         o = wt.POINT(0, 0)
@@ -365,7 +366,7 @@ class Navigator:
             return None
         if r > (RING_IN + BALL) / 2:
             return "ring"
-        for _, i, sign, dx, dy in reversed(self._dots(self.view().rotation()) if self.view() else []):  # nearest first
+        for _, i, sign, dx, dy in reversed(self._dots(self.view().axes()) if self.view() else []):  # nearest first
             if math.hypot(x - dx * BALL, y - dy * BALL) <= 12:
                 return i, sign
         return "ball"
