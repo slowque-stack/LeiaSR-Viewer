@@ -108,6 +108,7 @@ import model3d  # noqa: E402
 import model_view  # noqa: E402
 import pano  # noqa: E402
 import world  # noqa: E402
+import undo  # noqa: E402
 import plugin_host  # noqa: E402
 
 
@@ -201,6 +202,7 @@ HELP_LINES = [
     ("Slideshow", "F5 start / stop,  + / \u2212 seconds per picture,  Space pause"),
     ("Play list", "Ctrl+L show / hide,  Insert adds the file on screen"),
     ("Save / record", "E save in another 3D format,  Ctrl+S save the scene,  B batch convert,  R record"),
+    ("Undo / redo", "Ctrl+Z undo,  Ctrl+Y redo a change to a layer, the ground or the light"),
     ("Copy / paste", "Ctrl+C copy (pick the file or a 3D format),  Ctrl+V paste"),
     ("Snapshot", "F12  the frame on screen to the clipboard"),
     ("Toolbar", "Tap or click the picture, or T;  the crossed-out eye in the bottom bar hides all controls"),
@@ -266,6 +268,9 @@ TOOLBAR_TIPS = {
                 "Clear history at the end of the list empties it.", "Ctrl+H"),
     "ontop": ("Always on top", "Keep the viewer above other windows, even when you work in another "
               "program. Tap again to turn it off. Kept for next time.", "A"),
+    "undo": ("Undo", "Take back the last change to a layer, the ground or the light: moving, turning, sizing, linking, locking, "
+             "their order, and adding or removing a layer. Turning or zooming the view doesn't count.", "Ctrl+Z"),
+    "redo": ("Redo", "Do again what you took back.", "Ctrl+Y or Ctrl+Shift+Z"),
     "copy": ("Copy", "Pick what to copy: this file and its picture (for a video, the frame on screen), "
              "or the picture in a 3D format such as side by side, made as you see it now. Paste the file "
              "in File Explorer or a chat, or the picture in a photo editor or document.", "Ctrl+C"),
@@ -327,8 +332,8 @@ TOOLBAR_TIPS = {
     "quit": ("Quit", "Close LeiaSR Viewer. Your settings are kept.", "Esc"),
 }
 # The short toolbar: the buttons used most while watching, by key, in groups
-TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat"],
-                ["copy", "paste", "save"], ["help", "mini"]]
+TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light"],
+                ["undo", "redo"], ["copy", "paste", "save"], ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
@@ -337,7 +342,7 @@ TOOLBAR_WHY_OFF = {
     "z-": "Open a file first.", "z+": "Open a file first.", "zone": "Open a file first.", "home": "Open a file first.",
     "nav": "Open a file first.", "inside": "For 3D models.",
     "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "ground": "For 3D models.", "light": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
-    "mute": "For videos with sound.",
+    "mute": "For videos with sound.", "undo": "There is nothing to take back.", "redo": "Nothing was taken back.",
     "layout": "For pictures and videos.", "format": "For pictures and videos.", "swap": "Open a file first.",
     "fit": "Open a file first.",
     "d-": "Only for views made from depth; stereo files keep their own views.",
@@ -455,7 +460,9 @@ class App(core.Viewer):
         self.lone = world.World("stand")  # gives models that aren't on the ground a place, for the lamp
         self.lamp_until = 0.0    # the lamp is shown until then
         self.no_lamp = False     # it isn't in a picture that is saved
+        self.hung, self.drawn_hung = [], set()  # the pictures in the world, as they were drawn last
         self.ground_key = self.grabbed = None  # how the ground was drawn last; what is being moved over it
+        self.undos = undo.History(self)
         self.mark = None  # how the active layer was at the last step, for linked and locked ones
         self.tokens = itertools.count(1)  # for load_token and dl_token: no two layers have the same
         self.seen = None  # what the picture was last put together for: the window, 2D or 3D, the layers
@@ -742,7 +749,9 @@ class App(core.Viewer):
                toggled=lambda: self.in_playlist),
              B("layers", "\uE7C4", "Layers", lambda: self.panels.toggle_layers(), toggled=lambda: len(self.layers) > 1)],
             [B("copy", "\uE8C8", "Copy", lambda: self.copy_menu(self._button_anchor("copy")), lambda: has_view() and not self.card_args),
-             B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content)],
+             B("paste", "\uE77F", "Paste", self.paste, clipboard.has_content),
+             B("undo", "\uE7A7", "Undo", self.undo, lambda: self.undos.can()),
+             B("redo", "\uE7A6", "Redo", lambda: self.undo(False), lambda: self.undos.can(False))],
             [B("play", lambda: "\uE769" if (self.spin if turns() else self.playing) else "\uE768",
                lambda: ("Stop" if self.spin else "Turn") if turns() else "Pause" if self.playing else "Play",
                lambda: key(core.VK_SPACE), lambda: self.video is not None or self.slideshow or can_turn()),
@@ -786,7 +795,8 @@ class App(core.Viewer):
                lambda: key(ord("U")), has_model),
              B("ground", "\uE81D", lambda: world.NAMES[self.world.mode], lambda: key(ord("G")), has_model,
                lambda: self.world.mode != "off"),
-             B("light", "\uE706", "Light", lambda: self.panels.toggle_light(), has_model)],
+             B("light", "\uE706", "Light", lambda: self.panels.toggle_light(),
+               lambda: self.panels.light_open() or any(y.mode == "model" for y in self.layers), lambda: self.panels.light_open())],
             [B("save", "\uE792", "Save as", self.export_dialog, has_file, lambda: self.export is not None),
              B("savescene", "\uE74E", "Save scene", self.save_scene, lambda: bool(self.scene_layers())),
              B("record", lambda: "\uE71A" if self.recorder else "\uE7C8",
@@ -1444,6 +1454,9 @@ class App(core.Viewer):
         ctrl = user32.GetKeyState(VK_CONTROL) < 0
         if ctrl and vk == ord("S"):
             self.save_scene()
+            return
+        if ctrl and vk in (ord("Z"), ord("Y")):
+            self.undo(vk == ord("Z") and user32.GetKeyState(core.VK_SHIFT) >= 0)
             return
         sizes = self.mode == "model" or self.pano is not None and self.video is None
         if not ctrl and (vk in (ord("L"), ord("H")) and self.mode != "model" or self.mode == "model" and vk in (ord("U"), ord("I")) or
@@ -2742,6 +2755,7 @@ class App(core.Viewer):
                 self.make_textures()
             self.layers.append(new)
             self.select_layer(new)
+        self.undos.leaving(layer)
         with self.on(layer):
             self.set_scene(None)
             core.Viewer.set_model(self, None)
@@ -2828,10 +2842,35 @@ class App(core.Viewer):
         if picked:
             self.select_layer(picked[0])
         self.mark = self.grabbed = self.seen = None
+        self.undos.clear()
         self._remember(msg["path"])
         self.settings["last_dir"] = os.path.dirname(msg["path"])
         self.show_note("opened %s%s" % (name, ", without " + ", ".join(missing) if missing else ""), 12 if missing else 6)
         self.panels.refresh()
+
+    def layer_spec(self, y):
+        """What brings a layer back after it was removed."""
+        with self.on(y):
+            d = dict(y.saved or scenefile.describe(y, self.pano_kinds.get(self._pano_id(), "auto")))
+        d.update({k: getattr(y, k) for k in ("linked", "locked", *scenefile.PLACE)}, turned=list(y.turned))
+        for k in ("path", "link"):
+            d.pop(k, None)
+        d.update({"path": y.path} if y.path else {"link": y.live or y.dl_url})
+        return d
+
+    def bring_back(self, id_, d):
+        y = self.add_layer()
+        if y is None:
+            return
+        y.saved, what = dict(d), d.get("path") or d["link"]
+        scenefile.prepare(y, d)
+        if self.open_address(what):
+            y.id, y.linked, y.locked = id_, d["linked"], d["locked"]
+            return
+        y.saved = None
+        if len(self.layers) > 1:
+            self.remove_layer(y)
+        self.show_note("can't open %s any more" % os.path.basename(what), 8)
 
     def scene_layers(self):
         return [y for y in self.layers if y.path or y.live or y.dl_busy]
@@ -3014,6 +3053,9 @@ class App(core.Viewer):
             (a, b), (c, d) = self.picture_part(y)
             corners = []
             for u, v in ((a, b), (c, b), (c, d), (a, d)):
+                if y.plane is not None and one is not None:
+                    corners.append(there(y.plane.at(u, v)))
+                    continue
                 px, py, t = y.point(u, v, aspect)
                 t *= deep
                 corners.append(there(((px - 0.5) * 2 * hw * t, (0.5 - py) * 2 * hh * t, dist - t * dist)))
@@ -3133,10 +3175,12 @@ class App(core.Viewer):
             self.change_views(lambda v: v.turn((dx - was[0]) * 200.0, (dy - was[1]) * 200.0), turn=True)
             return
         self.sync()
-        side = world.turn(-a.model.yaw if a.grounded else 0.0, 0.0, 0.0)  # tilted as seen from here
+        view = a.model if a.grounded else a.tie["to"].model if a.tie is not None else None
+        side = world.turn(-view.yaw if view is not None else 0.0, 0.0, 0.0)  # tilted as seen from here
         by = side @ world.turn(0.0, dy * 200.0, 0.0) @ side.T @ world.turn(dx * 200.0, 0.0, 0.0)
         for y, m in self.grabbed[3].items():
-            t = world.angles(by @ m)
+            stand = world.turn(y.tie["yaw"] if y.tie is not None else 0.0, 0.0, 0.0)
+            t = world.angles(stand.T @ by @ stand @ m)
             if all(abs(v - round(v / 90.0) * 90.0) < 3.0 for v in t):
                 t = (round(v / 90.0) * 90.0 for v in t)
             self._set_turned(y, t)
@@ -3179,6 +3223,7 @@ class App(core.Viewer):
         for y in self.together():
             y.turned = 0.0, 0.0, 0.0
             y.x = y.y = y.z = y.gx = y.gy = y.gz = y.grow = 0.0
+            y.tie = None
         self.mark = self.grabbed = None
 
     def move_layer(self, layer, up):
@@ -3189,6 +3234,17 @@ class App(core.Viewer):
             i = self.layers.index(y)
             self.layers.insert(i + up, self.layers.pop(i))
         self._title()
+
+    def step_layer(self, layer, up):
+        """The same from its tab, with a word about it."""
+        if self.refuse(layer):
+            return
+        if not self.can_move(layer, up):
+            many = len(self.together(layer)) > 1
+            self.show_note(("a linked layer" if many else "it") + (" is on top already" if up > 0 else " is at the bottom already"), 3)
+            return
+        self.move_layer(layer, up)
+        self.show_note("%s is layer %d of %d now" % (self.layer_title(layer), self.layers.index(layer) + 1, len(self.layers)), 3)
 
     def can_move(self, layer, up):
         at = [self.layers.index(y) for y in self.together(layer)]
@@ -3228,7 +3284,10 @@ class App(core.Viewer):
         is zoomed in to. turn: only for what can be turned."""
         if self.refuse():
             return
+        a = self.active
         for y in self.together():
+            if a.grounded and y.tie is not None or a.tie is not None and y.grounded and not turn:
+                continue  # the picture goes with the view by itself; and zooming in to a picture is for that alone
             with self.on(y):
                 v = self.turnable() if turn else self.zoomable()
                 if v is not None:
@@ -3256,11 +3315,14 @@ class App(core.Viewer):
                 keep = []
             others = [o for o in self.layers if y.linked and o.linked and o is not y]
             for o in others:
+                mixed = y.grounded and o.tie is not None  # tie_step() moves it along
                 for k in keep if not o.locked else ():
                     if k in layers.SAME:
                         o.put(k, now[k])
-                    else:
+                    elif not (mixed and k in scenefile.PLACE and k != "opacity" or y.tie is not None and o.grounded and k in "xyz"):
                         o.change(k, now[k] - was[k])
+                if y.tie is not None and o.grounded and not o.locked and any(k in keep for k in "xyz"):
+                    self._move_with(o, *(now[k] - was[k] for k in "xyz"))
                 for k in ("visible", "playing"):  # a locked layer can be shown and played
                     if now[k] != was[k]:
                         setattr(o, k, now[k])
@@ -3269,6 +3331,88 @@ class App(core.Viewer):
                     to = v.sought
                     o.video.seek(0.0 if to == 0.0 else o.video.position() + to - was["video"][2])
         self.mark = y, now
+
+    def _move_with(self, o, dx, dy, dz):
+        """A picture was moved by so much of the window, and towards you: the model linked to it, over the ground."""
+        v = o.model
+        x, z = v.slide(dx, dy, self._aspect(), o.opts) if dx or dy else (0.0, 0.0)
+        yaw, way = math.radians(v.yaw), -1.0 if v.pitch < 0.0 else 1.0
+        o.change("gx", x - math.sin(yaw) * way * dz)
+        o.change("gz", z + math.cos(yaw) * way * dz)
+
+    def tie_step(self):
+        """A picture or video linked to a 3D model on the ground is in the world too, standing there like a board: it goes where the
+        model goes, and is seen as from where you look. A locked one only moves in view, as a locked model does."""
+        coming = any(y.saved for y in self.layers)  # of a scene
+        to = None if coming else min((y for y in self.layers if y.linked and y.grounded and y.model.place is not None),
+                                     key=lambda y: (y.locked, y.id), default=None)
+        for y in self.layers:
+            if to is None or not y.linked or not y.flat():
+                y.tie = y.plane = None
+                y.hung = y.hung if coming else None
+                continue
+            m, t, place = to.model, y.tie, to.model.place
+            f = m.frame(self._aspect(), to.opts)
+            foot = np.array([place.at[0], to.gy, place.at[2]])  # it doesn't move when the model grows
+            unit = f.scale / place.size  # view units in one of the world's
+            put = y.x, y.y, y.grow, y.z
+
+            def away(p):
+                return f.dist - m.from_world(p, f)[2]
+
+            def big(far):
+                return math.log2(unit * f.dist / max(far, 1e-9) / f.hh)
+            if t is not None and t.pop("new", False):  # from the history
+                t.update(to=to, model=m.model, at=foot, size=place.size, put=put)
+            if t is None and y.hung:
+                t = {"to": to, "model": m.model, "at": foot, "size": place.size, "put": put, "yaw": y.hung[0], "by": y.hung[1:4],
+                     "grow": y.hung[4]}
+            y.hung = None
+            if t is None or t["to"] is not to or t["model"] is not m.model or t["put"][:3] != put[:3]:  # moved by hand, as far away as it is
+                same = t is not None and t["to"] is to and t["model"] is m.model
+                if same:
+                    far = away(foot + t["by"])
+                else:  # so that it covers what it covered: just before the models, or behind them if it lies under this one
+                    i, way = self.layers.index(y), 1.0 if self.layers.index(to) > self.layers.index(y) else -1.0
+                    far = way * max(way * away(o.model.place.at) + 1.05 * o.model.model.radius * o.model.place.size * unit
+                                    for j, o in enumerate(self.layers)
+                                    if o.grounded and o.visible and (j > i) == (way > 0) or o is to)
+                far = max(far, 0.3 * f.dist)
+                p = m.to_world(np.array([2 * y.x * f.hw, -2 * y.y * f.hh, -f.dist]) * far / f.dist + (0.0, 0.0, f.dist), f)
+                t = {"to": to, "model": m.model, "by": tuple(round(float(c), 6) for c in p - foot),
+                     "yaw": t["yaw"] if t is not None else round(-m.yaw, 3), "grow": round(y.grow - big(far) - math.log2(place.size), 6)}
+            elif t["put"][3] != y.z:  # towards you, over the ground
+                a, by = math.radians(m.yaw), (y.z - t["put"][3]) * (-1.0 if m.pitch < 0.0 else 1.0)
+                t["by"] = tuple(round(float(c), 6) for c in np.add(t["by"], (-math.sin(a) * by, 0.0, math.cos(a) * by)))
+            elif y.locked and (t["size"] != place.size or np.any(t["at"] != foot)):  # it stays at its place
+                t["by"] = tuple(round(float(c), 6) for c in np.add(t["by"], t["at"]) - foot)
+                t["grow"] = round(t["grow"] + math.log2(t["size"] / place.size), 6)
+            t["at"], t["size"] = foot, place.size
+            y.tie, p = t, foot + t["by"]
+            q, far = m.from_world(p, f), away(p)
+            turned = f.rot @ place.up.T @ world.turn(t["yaw"], 0.0, 0.0) @ world.turn(*y.turned)
+            tall = 2.0 * 2.0 ** t["grow"] * place.size * unit
+            y.plane = layers.Plane(q, turned[:, 0] * tall * f.hw / f.hh, turned[:, 1] * tall, f.hw, f.hh, f.dist)
+            if far > 0.05 * f.dist:  # else behind you
+                now = {"x": q[0] * f.dist / far / f.hw / 2, "y": -q[1] * f.dist / far / f.hh / 2,
+                       "grow": t["grow"] + big(far) + math.log2(place.size)}
+                for k, v in now.items():
+                    lo, hi = layers.LIMITS[k]
+                    v = round(float(min(hi, max(lo, v))), 5)
+                    if abs(v - getattr(y, k)) > 2e-5:
+                        setattr(y, k, v)
+                        if self.mark is not None and self.mark[0] is y:  # not a change to pass on
+                            self.mark[1][k] = v
+            t["put"] = y.x, y.y, y.grow, y.z
+
+    def undo(self, back=True):
+        """Ctrl+Z, and Ctrl+Y to do it again."""
+        self.sync()
+        self.drag = None
+        name = self.undos.go(back)
+        self.show_note(("undone: " if back else "done again: ") + name if name else "nothing to undo" if back else "nothing to do again", 4)
+        self._title()
+        self.panels.refresh()
 
     def play_layers(self, on):
         for y in self.each():
@@ -3281,7 +3425,7 @@ class App(core.Viewer):
             return False
         shown = [y for y in self.layers if y.visible]
         return len(shown) != 1 or shown[0] is not self.active or shown[0].opacity < 1.0 or \
-            shown[0].frame() != (0.0, 0.0, 1.0, 1.0) or shown[0].nearer() != 0.0 or shown[0].card()
+            shown[0].frame() != (0.0, 0.0, 1.0, 1.0) or shown[0].nearer() != 0.0 or shown[0].card() or shown[0].plane is not None
 
     # the ground the 3D models stand on (G)
     def next_ground(self):
@@ -3447,6 +3591,7 @@ class App(core.Viewer):
         if y in on:
             r.world = self.world if y is on[-1 if self._under_ground(y) else 0] else None
             r.before = [o.model for o in on[:on.index(y)] if o.opacity >= 1.0 and o.model.model.splats is None]
+            r.sheets = self._sheets_under(y)
             r.casters = [o.model for o in on if o.opacity > 0.5]
             r.mark_lamp = self.lamp_shown() and y is next((o for o in reversed(on) if o.model.model.splats is None), None)
         else:
@@ -3458,7 +3603,37 @@ class App(core.Viewer):
         finally:
             r.world = r.lit = None
             r.mark_lamp = False
-            r.before, r.casters = [], []
+            r.before, r.casters, r.sheets = [], [], []
+
+    def _corners(self, y):
+        """Of a picture in the world: in its own frame, around it."""
+        (a, b), (c, d) = self.picture_part(y)
+        return (a, b), (c, b), (c, d), (a, d)
+
+    def _sheets_under(self, y):
+        return [[o.plane.at(*c) for c in self._corners(o)] for o in self.layers[:self.layers.index(y)]
+                if o.plane is not None and o.visible and o.opacity >= 1.0]
+
+    def draw_hung(self, y, through):
+        """A picture in the world, as seen from where the models are. through: there is something under it."""
+        r, to = self.model_renderer(), y.tie["to"]
+        under = self.layers[:self.layers.index(y)]
+        fbo = self.stack.target(y, self.tex_w, self.tex_h, "seen")
+        eyes = [(0.0, 0.0, to.model.dist())] * 2 if self.flat else to.model.eyes(to.scene_eyes, self._aspect(), to.opts)
+        GL = core.GL
+        GL.glBindTexture(GL.GL_TEXTURE_2D, y.fb[1])
+        GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
+        GL.glTexParameterf(GL.GL_TEXTURE_2D, 0x84FE, 8.0)  # GL_TEXTURE_MAX_ANISOTROPY: sharp also when seen from the side
+        GL.glGetError()
+        r.before = [o.model for o in under if o.grounded and o.visible and o.opacity >= 1.0 and o.model.model.splats is None]
+        r.sheets, r.hole = self._sheets_under(y), through
+        part = self._corners(y)
+        try:
+            r.draw_sheet(to.model, [y.plane.at(*c) for c in part], part, y.fb[1], y.plane.flattened(), eyes, fbo, self.eye_w, self.eye_h,
+                         self.model_scale, self._aspect(), to.opts)
+        finally:
+            r.before, r.sheets, r.hole = [], [], False
 
     def _under_ground(self, y):
         """Whether the eyes are below it."""
@@ -3491,6 +3666,8 @@ class App(core.Viewer):
                 if not y.visible:
                     self.playing = playing
         self.ground_step()
+        self.tie_step()
+        self.undos.poll(now)
 
     def draw_picture(self):
         stacked = self.stacked()
@@ -3505,23 +3682,35 @@ class App(core.Viewer):
         if not stacked:
             super().draw_picture()
             return
-        shown, new = [], False
+        shown, new, moved = [], False, set()
+        hung = [(y.id, i, y.opacity >= 1.0, y.plane.key, self.picture_part(y)) for i, y in enumerate(self.layers)
+                if y.plane is not None and y.visible]
+        if hung != self.hung:  # they hide other parts of the models now
+            self.hung = hung
+            for y in self.layers:
+                y.dirty = y.dirty or y.grounded
         for y in self.each():
             if not y.visible:
                 continue
-            through = bool(shown)  # over another: nothing around its picture
+            through = bool(shown) or y.plane is not None  # over another: nothing around its picture
             if self.frames and (self.dirty or through != y.through):
                 fbo = self.fbo
                 try:
                     self.fbo, self.hole = self.stack.target(y, self.tex_w, self.tex_h), through
                     self.composite()
                     y.held, y.through, new = True, through, True
+                    moved.add(y)
                 finally:
                     self.fbo, self.hole = fbo, False
                 self.dirty = False
             if y.held:
                 shown.append(y)
-        now = [(y.id, y.opacity, y.frame(), y.nearer(), y.card() and y.turned) for y in shown]
+        for i, y in enumerate(shown):
+            if y.plane is not None and (y.seen is None or y in moved or any(o.grounded for o in moved) or y.id not in self.drawn_hung):
+                self.draw_hung(y, i > 0)
+                new = True
+        self.drawn_hung = {y.id for y in shown if y.plane is not None}
+        now = [(y.id, y.opacity, y.frame(), y.nearer(), y.card() and y.turned, y.plane and y.plane.key) for y in shown]
         if new or now != self.stack.last:
             self.stack.last = now
             self.stack.draw(shown, self.fbo, self.tex_w, self.tex_h, self.flat, self._aspect())

@@ -83,6 +83,8 @@ def describe(y, pano_kind="auto"):
     d.update(turned=list(y.turned), visible=y.visible, linked=y.linked, locked=y.locked, layout=y.layout_choice,
              format=y.format_choice, playing=y.playing, muted=y.muted and not y.hushed, hushed=y.hushed, spin=y.spin,
              opts={k: y.opts[k] for k in OPTS if k in y.opts})
+    if y.tie is not None:
+        d["world"] = [y.tie["yaw"], *y.tie["by"], y.tie["grow"]]
     if pano_kind != "auto":
         d["panorama"] = pano_kind
     if y.mode == "model" and y.model is not None:
@@ -105,6 +107,7 @@ def prepare(y, d):
     for k in PLACE:
         setattr(y, k, number(d.get(k), *layers.LIMITS[k], getattr(y, k)))
     y.turned = numbers(d.get("turned"), 3, -180.0, 180.0) or y.turned
+    y.hung = numbers(d.get("world"), 5, -1e4, 1e4)
     y.visible = d.get("visible") is not False
     y.layout_choice = d.get("layout") if d.get("layout") in media.LAYOUTS else "auto"
     y.format_choice = d.get("format") if d.get("format") in ("auto", "half", "full") else "auto"

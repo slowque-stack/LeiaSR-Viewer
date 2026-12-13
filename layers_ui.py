@@ -60,6 +60,8 @@ class LayersWindow:
         top.protocol("WM_DELETE_WINDOW", self.hide)
         top.minsize(int(560 * px), int(420 * px))
         top.bind("<Escape>", lambda e: self.hide())
+        for keys, back in (("Control-z", True), ("Control-y", False), ("Control-Z", False)):
+            top.bind("<%s>" % keys, lambda e, back=back: self.app.undo(back))
         top.bind("<F7>", lambda e: self.hide())
         self.eye, self.sound, self.linked, self.locked = (tk.BooleanVar(top) for _ in range(4))
         self.link = tk.StringVar(top)

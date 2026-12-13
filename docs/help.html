@@ -560,6 +560,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <ul>
 <li>Drag the tab to move its layer anywhere in the window. You can also drag a photo or video itself, unless you have zoomed in to it: then that shows another part of it. Holding <kbd>Alt</kbd> moves any layer, also a 3D model or a panorama. A 3D model slides over the <a href="#ground">ground</a> if there is one.</li>
 <li>Tap one of the three signs at the start of the tab: the eye hides the layer or shows it again, the chain <a href="#layerlink">links</a> it to other layers, and the padlock <a href="#layerlink">locks</a> it. What is off is faint. The tab of a hidden layer stays, so you can bring the layer back.</li>
+<li>The number after them says where the layer lies: 1 is at the bottom. Tap the arrow on its right to put the layer over the next one, or the arrow on its left to put it under the one below.</li>
 <li>Hold one of the three signs at the end of the tab and drag:
 <ul>
 <li><strong>Turn</strong> (round arrow): left or right to turn it around, up or down to tilt it. It catches when it is straight. The mouse wheel on this sign lets it lean left or right.</li>
@@ -576,14 +577,20 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td>Turn the wheel with <kbd>Ctrl</kbd> held too</td><td>Size</td></tr>
 </table></div>
 <p>The Layers window has sliders for all of it: <strong>Size</strong>, <strong>Depth</strong> or <strong>Height</strong>, <strong>Turn</strong>, <strong>Tilt</strong> and <strong>Lean</strong>.</p>
-<p>A photo or video turns like a card. Leaning far, or seen from behind, it is shown flat, because its two views would no longer lie beside each other. Depth doesn't change which layer covers which: that is their order in the list. A panorama, or a model without the ground, has no card to turn: there, turning changes how you look at it.</p>
+<p>A photo or video turns like a card. Leaning far, or seen from behind, it is shown flat, because its two views would no longer lie beside each other. Depth doesn't change which layer covers which: that is their order in the list, unless the picture is <a href="#layerlink">linked to a 3D model</a>. A panorama, or a model without the ground, has no card to turn: there, turning changes how you look at it.</p>
 <p>To see two files side by side, make both smaller and drag them apart. Outside the window a layer is cut off.</p>
 </section>
 <section id="layerlink" data-index="linking layers; unlinking layers; locking a layer; unlocking a layer; locked layer">
 <h3>Link and lock</h3>
 <p><strong>Link</strong> two or more layers, and what you do to one of them happens to all: zoom, move, lift, size, turn and reset, the 3D settings, opacity, show and hide, play and pause, going to another time, and the order. Settings change by the same amount, so a layer that was fainter or deeper than another stays so. Opening a file, removing and sound are still for one layer. Untick <strong>Link</strong> to set a layer free again.</p>
+<p><strong>A picture or video linked to a 3D model</strong> on the <a href="#ground">ground</a> stands in the same world, upright like a board. It turns with the scene, gets smaller towards the back, goes behind the models or before them, and shows its back, mirrored, from the other side. Move, size or turn one of them, and the other comes along. At first it stands just before the models, or behind them if its layer is under theirs: for a background, put it at the bottom. <strong>Depth</strong> brings it nearer or further away over the ground. Zooming in to the picture itself leaves the model alone. Lock the picture as well, and it keeps its place in the scene, also when you move the model.</p>
 <p><strong>Lock</strong> keeps a layer as it is. You can't zoom, move, size, turn, fade, reorder, replace or remove it, and a linked layer doesn't change it either. A locked 3D model keeps its place on the <a href="#ground">ground</a>, but you still see the ground and all on it turn when you turn another model there. You can still show or hide it, play it and hear it. Untick <strong>Lock</strong> to change it again.</p>
 <p>The chain and the padlock on the layer's <a href="#layermove">tab</a> do the same. With the list picked, <kbd>K</kbd> links or unlinks the layer and <kbd>L</kbd> locks or unlocks it. The list and the title bar say which layers are linked or locked.</p>
+</section>
+<section id="undo" data-index="undo; redo; taking back a change; Ctrl+Z; Ctrl+Y">
+<h3>Undo and redo</h3>
+<p>Press <kbd>Ctrl+Z</kbd>, or <strong>Undo</strong> on the toolbar, to take back the last change, and <kbd>Ctrl+Y</kbd> or <strong>Redo</strong> to do it again. That works for the last 100 changes: moving, turning, sizing, fading, hiding, linking and locking layers, their order and 3D settings, adding or removing a layer, the <a href="#ground">ground</a> and the <a href="#light">light</a>. A removed layer is opened again from its file or link.</p>
+<p>Not taken back are how you look at things, such as turning the view or zooming, and opening another file in a layer. Opening a scene starts afresh.</p>
 </section>
 <section id="layerheavy" data-index="layers are slow">
 <h3>When it gets slow</h3>
@@ -798,6 +805,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>Insert</kbd></td><td>Add the file on screen to the play list</td></tr>
 <tr><td><kbd>N</kbd> <kbd>P</kbd>, wheel</td><td><a href="#browse">Next or previous file</a></td></tr>
 <tr><td><kbd>F5</kbd></td><td><a href="#slideshow">Slideshow</a>; <kbd>+</kbd> <kbd>-</kbd> change the time</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd> <kbd>Ctrl+Y</kbd></td><td><a href="#undo">Undo and redo</a></td></tr>
 <tr><td><kbd>Ctrl+C</kbd> <kbd>Ctrl+V</kbd></td><td><a href="#copy">Copy and paste</a></td></tr>
 <tr><td><kbd>F12</kbd></td><td><a href="#snapshot">Snapshot</a> to the clipboard</td></tr>
 <tr><td><kbd>E</kbd></td><td><a href="#save">Save as</a></td></tr>
@@ -885,6 +893,8 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE7C4;</i>Layers</td><td>Show several files or links at once, over each other, each as see-through as you like. Opens the window to add, order and fade them. Lit while there is more than one.</td><td>F7,  Tab picks the next one</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8C8;</i>Copy</td><td>Pick what to copy: this file and its picture (for a video, the frame on screen), or the picture in a 3D format such as side by side, made as you see it now. Paste the file in File Explorer or a chat, or the picture in a photo editor or document.</td><td>Ctrl+C</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE77F;</i>Paste</td><td>Open what you copied: a picture from another program, a picture or video file, a folder, or a file path.</td><td>Ctrl+V</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7A7;</i>Undo</td><td>Take back the last change to a layer, the ground or the light: moving, turning, sizing, linking, locking, their order, and adding or removing a layer. Turning or zooming the view doesn&#x27;t count.</td><td>Ctrl+Z</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7A6;</i>Redo</td><td>Do again what you took back.</td><td>Ctrl+Y or Ctrl+Shift+Z</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE768;</i>Play, Pause, Turn</td><td>Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.</td><td>Space</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xEB9E;</i>−10 s</td><td>Jump 10 seconds back in the video. Hold to keep jumping.</td><td>[</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xEB9D;</i>+10 s</td><td>Jump 10 seconds ahead in the video. Hold to keep jumping.</td><td>]</td></tr>

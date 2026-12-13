@@ -51,6 +51,8 @@ class LightWindow:
         top.protocol("WM_DELETE_WINDOW", self.hide)
         top.minsize(int(420 * px), int(300 * px))
         top.bind("<Escape>", lambda e: self.hide())
+        for keys, back in (("Control-z", True), ("Control-y", False), ("Control-Z", False)):
+            top.bind("<%s>" % keys, lambda e, back=back: self.app.undo(back))
         self.shadows, self.lamp = tk.BooleanVar(top), tk.BooleanVar(top)
         self.tips = plugin_ui.Tips(self, TIPS, "LeiaSRViewerLightBubble")
         self.build()

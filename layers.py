@@ -55,6 +55,36 @@ def holds(cls):
     return cls
 
 
+class Plane:
+    """Where a picture that is in the world is, in view units, as the models are seen. middle, across, up: its frame. hw, hh: half of
+    the screen, dist: from that to the eyes."""
+
+    def __init__(self, middle, across, up, hw, hh, dist):
+        self.middle, self.across, self.up, self.hw, self.hh, self.dist = middle, across, up, hw, hh, dist
+        self.key = tuple(np.round((*middle, *across, *up, hw, hh), 5))
+
+    def at(self, u, v):
+        return self.middle + (u - 0.5) * self.across + (0.5 - v) * self.up
+
+    def point(self, u, v):
+        q = self.at(u, v)
+        far = max(0.05, 1.0 - q[2] / self.dist)
+        return 0.5 + q[0] / far / self.hw / 2, 0.5 - q[1] / far / self.hh / 2, far
+
+    def place_at(self, x, y):
+        way = np.array([(2 * x - 1) * self.hw, (1 - 2 * y) * self.hh, -self.dist])
+        a = np.stack([self.across, self.up, -way], 1)
+        if abs(np.linalg.det(a)) < 1e-9 * np.linalg.norm(self.across) * np.linalg.norm(self.up):  # seen from its edge
+            return -1.0, -1.0
+        u, v, t = np.linalg.solve(a, np.array([0.0, 0.0, self.dist]) - self.middle)
+        return (0.5 + u, 0.5 - v) if t > 0 else (-1.0, -1.0)
+
+    def flattened(self):
+        """As Layer.flattened()."""
+        x, y, _ = self.across / np.linalg.norm(self.across)
+        return x <= 0.0 or abs(y) > 0.17
+
+
 class Layer:
     ids = itertools.count(1)
 
@@ -68,12 +98,16 @@ class Layer:
         self.turned = 0.0, 0.0, 0.0  # turned around the vertical, tilted towards you, leaning left, in degrees
         self.grounded = False  # it is there
         self.linked = False  # what is done to one linked layer is done to all of them
+        self.tie = None      # a linked picture among 3D models: where it is in their world, see App.tie_step
+        self.plane = None    # and where that is from here: Plane
+        self.hung = None     # from a scene: what tie was
         self.locked = False  # its look, its place and its file stay as they are
         self.wish = {}       # where a setting would be without its limits, see App.sync
         self.error = ""      # why its file can't be shown
         self.hushed = False  # muted because another layer has sound, not by anyone
         self.heard = False   # its sound was asked for: not hushed any more
         self.fb = None       # its views: (framebuffer, texture)
+        self.seen = None     # of one in the world: the same, as seen from here
         self.held = False    # there is something in them
         self.saved = None    # from a scene: how it was looked at, for when its file is there (scenefile.restore)
         self.through = None  # whether they were drawn with nothing behind the picture
@@ -96,11 +130,13 @@ class Layer:
 
     def card(self):
         """Whether its picture is turned as a whole, like a card: models and panoramas are turned themselves."""
-        return not self.grounded and self.mode != "model" and self.pano is None and any(self.turned)
+        return self.plane is None and not self.grounded and self.mode != "model" and self.pano is None and any(self.turned)
 
     def point(self, u, v, aspect, eye=0.0):
         """Where a place in the layer's frame (0 to 1, right and down) is in the window, and how far away it is, the screen
         being at 1. eye: how far the eye is right of the middle, in windows."""
+        if self.plane is not None:
+            return self.plane.point(u, v)
         x0, y0, w, h = self.frame()
         if not self.card():
             return x0 + u * w, y0 + v * h, 1.0
@@ -110,6 +146,8 @@ class Layer:
 
     def place_at(self, x, y, aspect):
         """The other way round: the place in its frame at a place in the window."""
+        if self.plane is not None:
+            return self.plane.place_at(x, y)
         x0, y0, w, h = self.frame()
         if not self.card():
             return (x - x0) / w, (y - y0) / h
@@ -151,6 +189,10 @@ class Layer:
         self.wish[k] = wish = round(wish + by, 4)
         self.put(k, min(hi, max(lo, wish)))
 
+    def flat(self):
+        """A picture or video that isn't looked around in."""
+        return self.mode != "model" and self.pano is None and bool(self.frames) and not self.card_args
+
     def blank(self):
         return not self.path and not self.live and not self.dl_busy
 
@@ -159,10 +201,11 @@ class Layer:
 
     def free(self):
         """Its part of the graphics memory."""
-        if self.fb:
-            GL.glDeleteFramebuffers(1, [self.fb[0]])
-            GL.glDeleteTextures([self.fb[1]])
-        self.fb, self.held = None, False
+        for fb in (self.fb, self.seen):
+            if fb:
+                GL.glDeleteFramebuffers(1, [fb[0]])
+                GL.glDeleteTextures([fb[1]])
+        self.fb, self.seen, self.held = None, None, False
 
     def close(self):
         if self.video is not None:
@@ -198,8 +241,8 @@ class Stack:
         self.count = 0    # goes up with each new picture
 
     @staticmethod
-    def target(layer, w, h):
-        if layer.fb is None:
+    def target(layer, w, h, name="fb"):
+        if getattr(layer, name) is None:
             tex = new_texture(False)
             GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, w, h, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, None)
             fbo = GL.glGenFramebuffers(1)
@@ -207,11 +250,11 @@ class Stack:
             GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, tex, 0)
             ok = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) == GL.GL_FRAMEBUFFER_COMPLETE
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
-            layer.fb = (fbo, tex)
+            setattr(layer, name, (fbo, tex))
             if not ok:
                 layer.free()
                 raise RuntimeError("there is not enough graphics memory for another layer")
-        return layer.fb[0]
+        return getattr(layer, name)[0]
 
     def draw(self, layers, fbo, w, h, flat=False, aspect=16 / 9):
         """The layers' views over each other into fbo, the first at the bottom. flat: both eyes get the same."""
@@ -232,15 +275,16 @@ class Stack:
         GL.glUniform1i(self.loc[0], 0)
         GL.glActiveTexture(GL.GL_TEXTURE0)
         for layer in layers:
-            GL.glBindTexture(GL.GL_TEXTURE_2D, layer.fb[1])
+            hung = layer.plane is not None  # drawn as seen from here already
+            GL.glBindTexture(GL.GL_TEXTURE_2D, (layer.seen if hung else layer.fb)[1])
             GL.glUniform1f(self.loc[1], layer.opacity)
             card, one = layer.card(), layer.flattened()
-            small = layer.size < 0.95 and not layer.grounded or card
+            small = layer.size < 0.95 and not layer.grounded and not hung or card
             GL.glUniform1f(self.loc[3], 1.0 if card else 0.0)
             if small:  # every pixel of it counts, or fine patterns flicker
                 GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR if small else GL.GL_LINEAR)
-            near = 0.0 if flat else layer.nearer()
+            near = 0.0 if flat or hung else layer.nearer()
             for i in (0, 1):  # the eyes' halves, each with the layer at the same place; what is outside is cut off
                 GL.glViewport(i * half, 0, half, h)
                 n = 0 if one else i
@@ -248,7 +292,7 @@ class Stack:
                 eye = 0.0 if flat else (i - 0.5) * APART
                 GL.glBegin(GL.GL_QUADS)
                 for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
-                    x, y, far = layer.point(u, 1 - v, aspect, eye)
+                    x, y, far = (u, 1 - v, 1.0) if hung else layer.point(u, 1 - v, aspect, eye)
                     GL.glTexCoord2f((n + u) / 2, v)
                     GL.glVertex4f(((x + (-near if i else near)) * 2 - 1) * far, (1 - y * 2) * far, 0.0, far)
                 GL.glEnd()

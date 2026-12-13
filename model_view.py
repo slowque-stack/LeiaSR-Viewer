@@ -721,6 +721,21 @@ void main() {
     //DEPTH
 }
 """
+# A flat picture at a place in the world
+PAPER_VERT = """
+#version 130
+varying vec2 uv;
+void main() { uv = gl_MultiTexCoord0.xy; gl_Position = gl_Vertex; }
+"""
+
+PAPER_FRAG = """
+#version 130
+uniform sampler2D img;
+uniform vec2 eye;  // which part of the texture is this eye's
+varying vec2 uv;
+void main() { gl_FragColor = texture2D(img, vec2(clamp(uv.x, eye.x, eye.y), uv.y)); }
+"""
+
 # The lamp where it is, to take hold of: a small disc as big at any distance
 LAMP_VERT = """
 #version 330
@@ -993,6 +1008,8 @@ class ModelRenderer:
         self.shade_loc, self.all_loc = ({n: GL.glGetUniformLocation(p, n) for n in _MAP} for p in (self.shade, self.shade_all))
         self.lamp = compile_program(LAMP_VERT, LAMP_FRAG)
         self.lamp_loc = {n: GL.glGetUniformLocation(self.lamp, n) for n in ("proj", "at", "size", "color", "alpha")}
+        self.paper = compile_program(PAPER_VERT, PAPER_FRAG)
+        self.paper_loc = {n: GL.glGetUniformLocation(self.paper, n) for n in ("img", "eye")}
         self.vao = GL.glGenVertexArrays(1)
         self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE))
         self.samples = min(4, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
@@ -1001,6 +1018,7 @@ class ModelRenderer:
         self.hole = False  # draw no background: what is around the model stays see-through
         self.world = None  # draw its ground (world.World)
         self.lit = None    # the world whose light shines on the model
+        self.sheets = []   # the corners of pictures that lie under this layer, as before
         self.casters = []  # views of all that throws shadows there
         self.maps = {}         # the shadow maps of the sun (False) and the lamp (True): (framebuffer, texture, samplers, size)
         self.drawn = {}        # for each of them: (what it was drawn for, from the world to it: -1 to 1)
@@ -1448,13 +1466,8 @@ class ModelRenderer:
             else:
                 GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
 
-    def draw_eye(self, view, f, eye, w, h):
-        """One eye's view into the plain framebuffer, which is returned with the near and far distance.
-        f: view.frame()."""
-        model = view.model
-        self._draw_map(view)
-        fbos = self._target(w, h)
-        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[0 if model.splats is None else 1])
+    def _start(self, fbo, w, h):
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
         GL.glViewport(0, 0, w, h)
         for cap in (GL.GL_BLEND, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE, GL.GL_STENCIL_TEST, GL.GL_FRAMEBUFFER_SRGB,
                     GL.GL_DEPTH_TEST):  # the weaver owns GL state between our passes
@@ -1472,7 +1485,9 @@ class ModelRenderer:
             GL.glUseProgram(self.back)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
 
-        hw, hh, rot, scale, shift, d = f.hw, f.hh, f.rot, f.scale, f.shift, eye[2]
+    def _proj(self, view, f, eye):
+        """How one eye sees what is in view units around it, and the near and far distance."""
+        hw, hh, scale, shift, d, model = f.hw, f.hh, f.scale, f.shift, eye[2], view.model
         near = 0.4 * f.nearest if view.inside or view.away is not None else 0.1 * EYE_DIST
         if view.place is None:
             reach = float(np.linalg.norm(model.box) + np.linalg.norm(f.pivot)) * scale
@@ -1487,6 +1502,83 @@ class ModelRenderer:
         proj = np.array([[2 * near / (x1 - x0), 0, (x1 + x0) / (x1 - x0), 0],
                          [0, 2 * near / (y1 - y0), (y1 + y0) / (y1 - y0), 0],
                          [0, 0, -(far + near) / (far - near), -2 * far * near / (far - near)], [0, 0, -1, 0]])
+        return proj, near, far
+
+    def _before(self, f, eye, proj, w, h):
+        """What lies under this layer and is solid hides what is behind it: only its depth is drawn."""
+        if not self.before and not self.sheets:
+            return
+        GL.glColorMask(False, False, False, False)
+        for v in self.before:
+            self._parts(v, v.frame(w / h, self.opts), eye, proj, h, [p for p in v.model.parts if p.mat.alpha != "blend"])
+        for q in self.sheets:
+            self._sheet(q, ((0, 0),) * 4, eye, proj)
+        GL.glColorMask(True, True, True, True)
+
+    def _sheet(self, q, uv, eye, proj):
+        """A flat picture with these corners, in view units."""
+        GL.glUseProgram(self.paper)
+        GL.glBindVertexArray(0)
+        GL.glEnable(GL.GL_DEPTH_CLAMP)  # it may reach further than the models
+        GL.glBegin(GL.GL_QUADS)
+        for (u, v), p in zip(uv, q):
+            GL.glTexCoord2f(u, v)
+            GL.glVertex4f(*(proj @ (*(np.asarray(p) - eye), 1.0)))
+        GL.glEnd()
+        GL.glDisable(GL.GL_DEPTH_CLAMP)
+        GL.glBindVertexArray(self.vao)
+
+    def draw_sheet(self, view, q, part, tex, one, eyes, fbo, eye_w, eye_h, scale, aspect, opts):
+        """A picture that is at a place in the world, for both eyes as draw(). view: of any model there. q: its corners in view units,
+        part: those in its own views, which are beside each other in the texture tex. one: both eyes get the left view."""
+        self.opts = opts
+        for v in self.before:
+            self.upload(v.model)
+        self._draw_map(view)
+        f = view.frame(aspect, opts)
+        w, h = max(16, int(eye_w * scale)), max(16, int(eye_h * scale))
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        for i, e in enumerate(eyes):
+            fbos = self._target(w, h)
+            self._start(fbos[0], w, h)
+            proj = self._proj(view, f, e)[0]
+            GL.glEnable(GL.GL_DEPTH_TEST)
+            GL.glDepthFunc(GL.GL_LEQUAL)
+            GL.glEnable(GL.GL_MULTISAMPLE)
+            GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
+            GL.glEnable(GL.GL_POINT_SPRITE)
+            self._before(f, e, proj, w, h)
+            for cap in (GL.GL_PROGRAM_POINT_SIZE, GL.GL_POINT_SPRITE, GL.GL_SAMPLE_ALPHA_TO_COVERAGE, GL.GL_CULL_FACE):
+                GL.glDisable(cap)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            n = 0 if one else i
+            GL.glUseProgram(self.paper)
+            GL.glUniform1i(self.paper_loc["img"], 0)
+            GL.glUniform2f(self.paper_loc["eye"], n / 2 + 0.5 / (2 * eye_w), (n + 1) / 2 - 0.5 / (2 * eye_w))
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
+            self._sheet(q, [((n + u) / 2, 1.0 - v) for u, v in part], e, proj)
+            for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST):
+                GL.glDisable(cap)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            GL.glBindVertexArray(0)
+            GL.glUseProgram(0)
+            for src, dst, size in ((fbos[0], fbos[1], (0, 0, w, h)), (fbos[1], fbo, (i * eye_w, 0, (i + 1) * eye_w, eye_h))):
+                GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src)
+                GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, dst)
+                GL.glBlitFramebuffer(0, 0, w, h, *size, GL.GL_COLOR_BUFFER_BIT, GL.GL_NEAREST if dst == fbos[1] else GL.GL_LINEAR)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+
+    def draw_eye(self, view, f, eye, w, h):
+        """One eye's view into the plain framebuffer, which is returned with the near and far distance.
+        f: view.frame()."""
+        model = view.model
+        self._draw_map(view)
+        fbos = self._target(w, h)
+        self._start(fbos[0 if model.splats is None else 1], w, h)
+        rot, scale, shift, d = f.rot, f.scale, f.shift, eye[2]
+        proj, near, far = self._proj(view, f, eye)
         ground = self.world is not None and view.place is not None
         if model.splats is not None:  # they have no depth: the ground is behind or before all of them
             g = view.ground(f, self.world) if ground else None
@@ -1505,11 +1597,7 @@ class ModelRenderer:
         GL.glEnable(GL.GL_POINT_SPRITE)  # gl_PointCoord needs it in a compatibility context
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
 
-        if self.before:
-            GL.glColorMask(False, False, False, False)
-            for v in self.before:
-                self._parts(v, v.frame(w / h, self.opts), eye, proj, h, [p for p in v.model.parts if p.mat.alpha != "blend"])
-            GL.glColorMask(True, True, True, True)
+        self._before(f, eye, proj, w, h)
         order = [p for p in model.parts if p.mat.alpha != "blend"]
         clear = [p for p in model.parts if p.mat.alpha == "blend"]
         clear.sort(key=lambda p: rot[2] @ p.center)  # far to near
