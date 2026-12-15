@@ -7,11 +7,16 @@ after that (with the picture: segmentation, background blur), or both. "runtime"
 says where it runs: "inline" in the viewer, with NumPy, OpenCV and ONNX Runtime, or "process" in a
 Python of its own (plugin_worker.py), for PyTorch and the like.
 
+A plugin can also have actions: commands in the Plugins window that get the picture on screen, may show
+windows of their own (in a "process" plugin), and give back files for the viewer to open, such as 3D models
+made from the picture.
+
 Manager finds the plugins and keeps them loaded; a Chain takes one picture or video through those
 that are turned on; Frames is a Chain for the frames of a video or a stream. No code of a plugin
 runs before someone turned it on.
 """
 
+import ctypes
 import gc
 import itertools
 import json
@@ -68,7 +73,8 @@ def read_manifest(raw):
         raise BadPlugin("it is made for another version of the viewer (api %s, this one has %d)" % (m["api"], API))
     if m.get("runtime", "inline") not in ("inline", "process"):
         raise BadPlugin("\"runtime\" must be \"inline\" or \"process\"")
-    out = {"id": m["id"], "runtime": m.get("runtime", "inline"), "video": bool(m.get("video", True))}
+    out = {"id": m["id"], "runtime": m.get("runtime", "inline"), "video": bool(m.get("video", True)),
+           "pictures": bool(m.get("pictures", True))}
     for k, default in (("name", m["id"]), ("version", ""), ("author", ""), ("description", ""), ("needs", ""),
                        ("entry", "plugin.py")):
         out[k] = str(m.get(k, default))
@@ -77,6 +83,8 @@ def read_manifest(raw):
     try:
         out["timeout"] = max(1.0, float(m.get("timeout", 120)))
         out["params"] = [_param(p) for p in m.get("params", [])]
+        out["actions"] = [_action(a) for a in m.get("actions", [])]
+        out["pythons"] = [str(p) for p in m.get("pythons", [])]
     except (TypeError, ValueError, KeyError, AttributeError) as e:
         raise BadPlugin("plugin.json: %s: %s" % (type(e).__name__, e))
     return out
@@ -102,6 +110,12 @@ def _param(p):
     default = p.get("default", q["choices"][0] if kind == "choice" else q.get("min", PARAM_TYPES[kind]))
     q["default"] = clean(q, default, None)
     return q
+
+
+def _action(a):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(a.get("key", ""))):
+        raise ValueError("an action needs a \"key\" of letters, digits, - and _")
+    return {"key": str(a["key"]), "label": str(a.get("label", a["key"])), "help": str(a.get("help", ""))}
 
 
 def clean(param, value, default):
@@ -142,8 +156,9 @@ class Plugin:
         self.proc = None   # its process, when it does not
         self.late = False
         self.python = ""   # the Python its process was started with
+        self.busy = False  # an action is running
         self.manifest = {"params": [], "runtime": "inline", "video": False, "version": "", "author": "", "description": "",
-                         "needs": "", "entry": "", "timeout": 120.0}
+                         "needs": "", "entry": "", "timeout": 120.0, "actions": [], "pythons": [], "pictures": True}
         try:
             with open(os.path.join(folder, MANIFEST), "rb") as f:
                 self.manifest = read_manifest(f.read())
@@ -159,12 +174,13 @@ class Plugin:
         return self.manifest["runtime"] == "process"
 
     def find_python(self, settings, item):
-        """The Python for its process: picked in the Plugins window, its own, "plugin_python" in settings.json, or
-        Stereo3D Studio's."""
+        """The Python for its process: picked in the Plugins window, its own, one of "pythons" in its plugin.json,
+        "plugin_python" in settings.json, or Stereo3D Studio's."""
         own = [os.path.join(self.folder, d, "Scripts", "python.exe") for d in (".venv", "venv")]
         own += [os.path.join(self.folder, d, "python.exe") for d in ("python", "python_embeded")]
+        named = [os.path.expandvars(p) for p in self.manifest["pythons"]]
         studio = [os.path.join(d, "runtime", "Scripts", "python.exe") for d in scene.STUDIO_DIRS]
-        for p in [item.get("python"), *own, settings.get("plugin_python"), *studio]:
+        for p in [item.get("python"), *own, *[p for p in named if "%" not in p], settings.get("plugin_python"), *studio]:
             if p and os.path.isfile(p):
                 return p
         return ""
@@ -204,9 +220,10 @@ class Plugin:
         def give_up():
             self.late = True
             proc.kill()
-        timer = threading.Timer(secs, give_up)
+        timer = threading.Timer(secs or 0, give_up)  # secs None: as long as it takes, such as a window open for you
         timer.daemon = True
-        timer.start()
+        if secs is not None:
+            timer.start()
         try:
             if msg is not None:
                 pw.write_msg(proc.stdin, *msg)
@@ -266,16 +283,42 @@ class Plugin:
             self.lock.release()
 
     # ---- work ----
+    def _ready(self, python):
+        if self.proc is not None and (self.proc.poll() is not None or python != self.python):
+            self._kill()
+        if self.code is None and self.proc is None:
+            self.hooks = None
+            self._start(python)
+
+    def act(self, key, rgb, params, info, python):
+        """One of its actions on a picture: {"open": [paths], "layers": bool, "note": text, "params": {...}} or None.
+        It may show windows and wait for you, so it has no time limit; its pictures wait meanwhile."""
+        self.busy = True
+        try:
+            with self.lock:
+                self._ready(python)
+                if "action" not in self.hooks:
+                    raise RuntimeError("its Plugin class has no action method")
+                if self.process():
+                    try:  # its window may come to the front, over the viewer
+                        ctypes.windll.user32.AllowSetForegroundWindow(self.proc.pid)
+                    except (AttributeError, OSError):
+                        pass
+                    head = {"op": "action", "key": key, "params": params, "info": info}
+                    head, _ = self._talk(pw.message(head, pw.check_rgb(rgb), None), None)
+                    if not head.get("ok"):
+                        raise RuntimeError(head.get("error", "no reason given"))
+                    return head.get("result")
+                return pw.action_result(self.code.action(key, rgb.copy(), params, info))
+        finally:
+            self.busy = False
+
     def call(self, hook, rgb, depth, params, info, python, wanted):
         """(picture or None, depth or None); None: nothing changed."""
         with self.lock:
             if not wanted():  # turned off while another picture was in it
                 return None, None
-            if self.proc is not None and (self.proc.poll() is not None or python != self.python):
-                self._kill()
-            if self.code is None and self.proc is None:
-                self.hooks = None
-                self._start(python)
+            self._ready(python)
             if hook not in self.hooks:
                 return None, None
             t = time.perf_counter()
@@ -370,7 +413,8 @@ class Manager:
 
     def active(self, video):
         """The plugins a picture or a video goes through, in order."""
-        return [p for p in list(self.plugins) if self.enabled(p) and (not video or self.for_video(p))] if self.on else []
+        return [p for p in list(self.plugins) if self.enabled(p) and p.manifest["pictures"] and
+                (not video or self.for_video(p))] if self.on else []
 
     def python(self, p):
         return p.find_python(self.settings, self.item(p)) if p.process() else ""

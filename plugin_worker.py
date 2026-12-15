@@ -13,6 +13,8 @@ Binary messages on stdin / stdout, each a 4-byte little-endian length, a JSON he
   <- {"ok": true, "rgb": [h, w] or null} + RGB uint8                  (null: unchanged)
   -> {"op": "depth", "rgb": [h, w], "depth": [h, w], ...} + RGB uint8 + float32 depth
   <- {"ok": true, "rgb": ..., "depth": ...} + the ones that are not null
+  -> {"op": "action", "key": "...", "rgb": [h, w], ...} + RGB uint8
+  <- {"ok": true, "result": {...} or null}
 
 This file needs only NumPy, and has to run in other Python versions than the viewer's.
 """
@@ -27,7 +29,7 @@ import traceback
 
 import numpy as np
 
-HOOKS = ("image", "depth")
+HOOKS = ("image", "depth", "action")
 
 
 class Context:
@@ -95,7 +97,7 @@ def make(folder, entry, ident, data):
     os.makedirs(data, exist_ok=True)
     plugin = module.Plugin(Context(ident, folder, data))
     if not hooks(plugin):
-        raise RuntimeError("its Plugin class has neither an image nor a depth method")
+        raise RuntimeError("its Plugin class has no image, depth or action method")
     return plugin
 
 
@@ -110,6 +112,21 @@ def depth_result(out):
             raise ValueError("depth must return the depth map, or (picture, depth map)")
         return out[0], out[1]
     return None, out
+
+
+def action_result(out):
+    """What an action returned: None, or {"open": [paths], "layers": bool, "note": text, "params": {key: value}}."""
+    if out is None:
+        return None
+    if not isinstance(out, dict):
+        raise ValueError("an action must return a dict or None, not %s" % type(out).__name__)
+    paths = out.get("open") or []
+    paths = [paths] if isinstance(paths, str) else [str(p) for p in paths]
+    params = out.get("params") or {}
+    if not isinstance(params, dict):
+        raise ValueError("\"params\" must be a dict")
+    return {"open": paths, "layers": bool(out.get("layers", True)), "note": str(out.get("note") or ""),
+            "params": json.loads(json.dumps(params))}
 
 
 def check_rgb(a):
@@ -189,6 +206,10 @@ def main():
             break
         try:
             rgb, depth = unpack(head, data)
+            if head["op"] == "action":
+                result = action_result(plugin.action(head["key"], rgb, head["params"], head["info"]))
+                write_msg(out, {"ok": True, "result": result})
+                continue
             if head["op"] == "image":
                 new, d = plugin.image(rgb, head["params"], head["info"]), None
             else:

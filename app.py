@@ -1008,6 +1008,65 @@ class App(core.Viewer):
         self.show_note(("plugins on: %s" % names if names else "no plugin is turned on: press J") if on else "without plugins")
         self.plugins_changed()
 
+    def plugin_action(self, p, key):
+        """One of a plugin's actions on the picture on screen, as F12 copies it. The plugin may show a window of its own
+        and take its time: the viewer goes on meanwhile, and opens the files it gives back."""
+        label = next((a["label"] for a in p.manifest["actions"] if a["key"] == key), key).rstrip(".…")
+        if p.busy:
+            self.show_note("%s is still at work: finish it in its own window first" % p.name)
+            return
+        if not (self.path or self.live) or self.card_args or not self.frames or self.mode == "model":
+            self.show_note("%s: open a picture or video first" % label)
+            return
+        src, opts = self.view_source("2d")
+        opts["pad169"] = False
+        mgr = self.plugins
+        info = {"eye": "mono", "video": self.video is not None, "stream": 0, "frame": 0, "action": key,
+                "path": "" if self.stacked() else self.path or self.live or "", "window": int(self.hwnd or 0),
+                "colors": {k: v for k, v in vars(theme.Colors(self.theme)).items() if isinstance(v, str)}}
+        params, python = mgr.params(p), mgr.python(p)
+        p.busy = True  # before the thread starts: a second press is too soon
+        self.show_note("%s: starting %s…" % (label, p.name), 4)
+
+        def work():
+            try:
+                rgb = np.ascontiguousarray(convert.render("2d", src, opts, None)[0][1])
+                result = p.act(key, rgb, params, info, python)
+                self.inbox.put({"cmd": "plugin_done", "plugin": p, "label": label, "result": result})
+            except Exception as e:
+                traceback.print_exc()
+                p.busy = False
+                self.inbox.put({"cmd": "plugin_note", "text": "%s (%s) failed: %s" % (label, p.name, e)})
+        threading.Thread(target=work, daemon=True).start()
+
+    def plugin_done(self, p, label, result):
+        """What an action gave back: settings to keep, files to open, and a few words."""
+        if not result:
+            return
+        mgr = self.plugins
+        kinds = {q["key"]: q for q in p.manifest["params"]}
+        changed = False
+        for k, v in result.get("params", {}).items():
+            if k in kinds and v != mgr.params(p)[k]:
+                mgr.item(p).setdefault("params", {})[k] = plugin_host.clean(kinds[k], v, kinds[k]["default"])
+                changed = True
+        if changed:
+            self.save_state()
+            if self.panels and self.panels.plugins is not None and self.panels.plugins.cur is p:
+                self.panels.plugins.details()
+        paths = [os.path.abspath(f) for f in result.get("open", []) if os.path.exists(f)]
+        if result.get("open") and not paths:
+            self.show_note("%s: the files it made are not there" % label)
+        elif paths:
+            if result.get("layers", True):
+                self.open_layers(paths)
+            else:
+                self.open(paths[0])
+                if paths[1:]:
+                    self.open_layers(paths[1:])
+        if result.get("note"):
+            self.show_note(result["note"], 8)
+
     def plugins_changed(self):
         """Another plugin, order or setting: show the picture with it."""
         self.save_state()
@@ -3854,6 +3913,9 @@ class App(core.Viewer):
             self.show_note(msg["text"])
         elif cmd == "plugin_note":
             self.show_note(msg["text"], 12)
+        elif cmd == "plugin_done":
+            msg["plugin"].busy = False
+            self.plugin_done(msg["plugin"], msg["label"], msg["result"])
         elif cmd == "dl_note":
             if msg["dl"] == self.dl_token:
                 self.dl_busy = None if msg.get("secs", 0) else (msg["dl"], msg["text"])  # with a time: it failed

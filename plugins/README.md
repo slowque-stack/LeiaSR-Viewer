@@ -18,6 +18,7 @@ The plugins beside this file are working examples:
 | `upscale_onnx` | An ONNX model on the GPU, in the viewer's own process |
 | `upscale_torch` | A PyTorch model, in another program's Python |
 | `subject` | Segmentation that changes the picture and its depth map |
+| `sam3d` | An action with a window of its own, that makes 3D models from the picture and opens them |
 
 ## The smallest one
 
@@ -57,7 +58,27 @@ The class must be named `Plugin`. It has `image`, `depth` or both:
   - `stream`, `frame`: a number for the video and for the frame in it, so you can remember things from one frame to the next. Frames can be skipped when the processing is slower than the video.
   - `path`: the file or link.
 
-Stereo files have no depth map, so `depth` isn't called for them. 3D models don't go through plugins at all, and Apple SHARP scenes are made from the original photo.
+Stereo files have no depth map, so `depth` isn't called for them.
+
+## Actions
+
+A plugin can also have commands that you start yourself, such as "make a 3D model of this". They are buttons in the Plugins window, under the plugin's name, once it is on. List them in `plugin.json`, and add an `action` method:
+
+```json
+"actions": [{"key": "make", "label": "Make 3D…", "help": "a line under the button"}]
+```
+
+```python
+    def action(self, key, rgb, p, info):
+        ...
+        return {"open": [path], "layers": True, "note": "Made it", "params": {"steps": 30}}
+```
+
+- **`key`** says which action was pressed. **`rgb`** is the picture on screen, as F12 copies it: the frame you see of a video, the left view of a stereo file. **`p`** has your settings. **`info`** has `path`, and also `window`, the viewer's window handle, and `colors`, the viewer's colours by name (`bg`, `fg`, `btn`, `btn_hi`, `on`, `on_fg`, `field`, `track`, `accent`, `dim`, `bad`, `theme`), for windows of your own.
+- It may take as long as it needs, with no time limit, and show windows. Show them only from a `"process"` plugin, in `action` itself (tkinter works): in the viewer's process they would get in the way of its own. The viewer goes on meanwhile.
+- It returns `None`, or a dict with any of: `open`, files for the viewer to open (pictures, videos, 3D models, scenes); `layers`, `true` to open them as new layers, `false` to open the first in place of what is on screen; `note`, a few words to show; `params`, new values of your settings, to keep them.
+
+A plugin with only actions sets `"pictures": false` in `plugin.json`, so that pictures don't go through it. 3D models don't go through plugins at all, and Apple SHARP scenes are made from the original photo.
 
 Plugins run from the top of the list to the bottom: first every `image`, then the AI depth, then every `depth`. One call is made to a plugin at a time, but not always from the same thread.
 
@@ -84,6 +105,9 @@ When something goes wrong, raise an exception with a message the user can act on
 | `runtime` | `"inline"` (the default) or `"process"`, see below |
 | `video` | whether it is on for videos at first; `true` when left out. Use `false` for anything slow. |
 | `needs` | for `"process"`: which packages the Python must have, in words |
+| `pythons` | for `"process"`: where its Python may be, a list of paths to `python.exe`; `%VARIABLES%` are filled in |
+| `actions` | commands, see [Actions](#actions) |
+| `pictures` | `false` for a plugin that has only actions; `true` when left out |
 | `timeout` | for `"process"`: seconds one call may take, 120 when left out |
 | `params` | the settings, a list |
 
@@ -105,8 +129,9 @@ Each setting has a `key`, a `label`, a `default`, an optional `help` line, and a
 
 1. the one picked in the Plugins window
 2. a `.venv`, `venv`, `python` or `python_embeded` folder in the plugin's folder
-3. `"plugin_python"` in `settings.json`
-4. Stereo3D Studio's
+3. the first of `"pythons"` in its `plugin.json` that exists
+4. `"plugin_python"` in `settings.json`
+5. Stereo3D Studio's
 
 That Python needs NumPy. What the plugin prints goes to `%APPDATA%\LeiaSR Viewer\plugin-logs\<id>.log`.
 

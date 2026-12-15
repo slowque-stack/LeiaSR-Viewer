@@ -437,9 +437,23 @@ class PluginsWindow:
         self.enabled = tk.BooleanVar(value=self.mgr.enabled(p))
         self.video = tk.BooleanVar(value=self.mgr.for_video(p))
         self.tips.add(ui.check(box, "On", self.enabled, self.toggle, not p.broken), "on").grid(row=4, column=0, sticky="w", pady=int(4 * px))
-        self.tips.add(ui.check(box, "For videos, cameras and streams too", self.video, self.video_changed), "video").grid(
-            row=4, column=1, columnspan=2, sticky="w")
+        if m["pictures"]:
+            self.tips.add(ui.check(box, "For videos, cameras and streams too", self.video, self.video_changed), "video").grid(
+                row=4, column=1, columnspan=2, sticky="w")
         row = 5
+        if m["actions"]:  # its commands, for the picture on screen
+            acts = ui.frame(box)
+            acts.grid(row=row, column=1, columnspan=2, sticky="w", pady=int(4 * px))
+            on = self.mgr.enabled(p)
+            for i, a in enumerate(m["actions"]):
+                b = ui.button(acts, a["label"], lambda k=a["key"]: self.act(k), state="normal" if on else "disabled")
+                b.grid(row=0, column=i, padx=(0, int(6 * px)))
+            row += 1
+            helps = [a["help"] for a in m["actions"] if a["help"]]
+            text = " ".join(helps) if on else "Turn it on to use it."
+            if text:
+                ui.label(box, text, color=ui.dim, **wrap).grid(row=row, column=1, columnspan=2, sticky="w")
+                row += 1
         if p.process():
             self.python = tk.StringVar(value=self.mgr.python(p))
             self.file_row(row, "Python", self.python, "python.exe", self.python_changed)
@@ -556,9 +570,15 @@ class PluginsWindow:
             self.mgr.item(p)["allowed"] = True
         self.mgr.enable(p, on)
         self.enabled.set(on)
+        if p.manifest["actions"]:
+            self.details()  # its buttons follow
         self.states()
         self.now()
         return "break"
+
+    def act(self, key):
+        self.flush()
+        self.app.plugin_action(self.cur, key)
 
     def video_changed(self):
         self.mgr.item(self.cur)["video"] = self.video.get()

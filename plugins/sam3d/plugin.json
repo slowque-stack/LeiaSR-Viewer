@@ -1,0 +1,28 @@
+{
+  "api": 1,
+  "id": "sam3d",
+  "name": "SAM 3D",
+  "version": "1.0",
+  "author": "LeiaSR Viewer",
+  "description": "Things and people in the picture as 3D models, with Meta's SAM 3D Objects and SAM 3D Body from SAM 3D Studio. The result opens in the viewer, placed as in the photo.",
+  "runtime": "process",
+  "pictures": false,
+  "needs": "SAM 3D Studio: pick the python.exe in its .venv\\Scripts folder",
+  "pythons": [
+    "%SAM3D_STUDIO%\\.venv\\Scripts\\python.exe",
+    "D:\\AI\\SAM3D\\.venv\\Scripts\\python.exe",
+    "C:\\AI\\SAM3D\\.venv\\Scripts\\python.exe",
+    "%USERPROFILE%\\SAM3D\\.venv\\Scripts\\python.exe"
+  ],
+  "actions": [
+    {"key": "make", "label": "Make 3D…", "help": "Pick things in the picture on screen and make them. Needs about 12 GB of graphics memory."}
+  ],
+  "params": [
+    {"key": "quality", "label": "Object mesh", "type": "choice", "choices": ["Fast", "Textured"], "default": "Fast", "help": "Textured: cleaned up, with a texture image; slower."},
+    {"key": "steps", "label": "Object steps", "type": "int", "default": 25, "min": 5, "max": 50, "step": 1},
+    {"key": "seed", "label": "Seed", "type": "int", "default": 42, "min": -1, "max": 9999, "step": 1, "help": "-1: a new one each time."},
+    {"key": "hands", "label": "People: refine the hands (slower)", "type": "bool", "default": true},
+    {"key": "open", "label": "Then open", "type": "choice", "choices": ["The scene, as a new layer", "The scene, in place of the picture", "Each part, in a layer of its own"], "default": "The scene, as a new layer"},
+    {"key": "studio", "label": "SAM 3D Studio folder", "type": "text", "default": "", "help": "Empty: the folder of the Python above."}
+  ]
+}
