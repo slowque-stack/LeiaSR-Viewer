@@ -1,0 +1,25 @@
+{
+  "api": 1,
+  "id": "upscale-seedvr",
+  "name": "Upscale (SeedVR2)",
+  "version": "1.0",
+  "author": "LeiaSR Viewer",
+  "description": "Makes pictures bigger and restores their detail with ByteDance's SeedVR2, a diffusion model that also takes away blur, noise and compression. It runs in the Python of a SeedVR folder. Slow: from seconds to a minute a picture, so it is off for videos.",
+  "runtime": "process",
+  "needs": "SeedVR: the python.exe in its venv\\Scripts folder, and its checkpoints",
+  "pythons": [
+    "%SEEDVR%\\venv\\Scripts\\python.exe",
+    "G:\\AI\\SeedVR\\venv\\Scripts\\python.exe",
+    "D:\\AI\\SeedVR\\venv\\Scripts\\python.exe",
+    "C:\\AI\\SeedVR\\venv\\Scripts\\python.exe"
+  ],
+  "video": false,
+  "timeout": 1200,
+  "params": [
+    {"key": "model", "label": "Model", "type": "choice", "choices": ["3B", "7B", "7B sharp"], "default": "3B", "help": "7B: better, slower and needs more graphics memory. Loading one takes a minute or more the first time."},
+    {"key": "scale", "label": "Bigger by", "type": "float", "default": 2.0, "min": 1.0, "max": 4.0, "step": 0.5, "help": "1: the same size, only restored."},
+    {"key": "upto", "label": "Width up to", "type": "int", "default": 3840, "min": 1280, "max": 7680, "step": 320, "help": "No bigger than this; more needs more graphics memory and time."},
+    {"key": "seed", "label": "Seed", "type": "int", "default": 666, "min": 0, "max": 9999, "step": 1},
+    {"key": "models", "label": "Checkpoints folder", "type": "text", "default": "", "help": "Empty: SeedVR's ckpts, or models\\SEEDVR2 of a ComfyUI beside it."}
+  ]
+}

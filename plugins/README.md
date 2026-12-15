@@ -17,6 +17,7 @@ The plugins beside this file are working examples:
 | `enhance` | Plain image processing with OpenCV. Start here. |
 | `upscale_onnx` | An ONNX model on the GPU, in the viewer's own process |
 | `upscale_torch` | A PyTorch model, in another program's Python |
+| `upscale_seedvr` | Another program's own code (SeedVR), in its own Python |
 | `subject` | Segmentation that changes the picture and its depth map |
 | `sam3d` | An action with a window of its own, that makes 3D models from the picture and opens them |
 
