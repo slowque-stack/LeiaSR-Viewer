@@ -335,7 +335,7 @@ TOOLBAR_TIPS = {
     "quit": ("Quit", "Close LeiaSR Viewer. Your settings are kept.", "Esc"),
 }
 # The short toolbar: the buttons used most while watching, by key, in groups
-TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light"],
+TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light", "plugins"],
                 ["undo", "redo", "clear"], ["copy", "paste", "save"], ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {

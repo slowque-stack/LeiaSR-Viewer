@@ -384,7 +384,7 @@ Open a scene like any file: `O`, drop it, the history, or `"LeiaSR Viewer.exe" s
 
 ## Plugins
 
-Press `J`, or **Plugins** on the toolbar (with all buttons shown), to open the Plugins window. Turn plugins on there, set them up and put them in order; the picture follows. `W` switches all of them off and on again, to compare. They work on photos, videos, panoramas, cameras and streams, but not on 3D models.
+Press `J`, or **Plugins** on the toolbar, to open the Plugins window. Turn plugins on there, set them up and put them in order; the picture follows. `W` switches all of them off and on again, to compare. They work on photos, videos, panoramas, cameras and streams, but not on 3D models.
 
 Six come with the app, all turned off at first:
 
