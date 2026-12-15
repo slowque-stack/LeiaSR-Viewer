@@ -642,7 +642,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <ol>
 <li>Press <kbd>J</kbd>, or <strong>Plugins</strong> on the toolbar.</li>
 <li>Pick a plugin and tick <strong>On</strong>. The first time, the viewer asks whether you trust it.</li>
-<li>Change its settings. The picture follows a moment later.</li>
+<li>Change its settings, and press <strong>Proceed</strong> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>). Nothing runs until you do; the picture follows a moment later.</li>
 </ol>
 <p><kbd>W</kbd> switches all plugins off and on again, so that you can compare. The title bar lists the ones in use.</p>
 <section id="pluginlist" data-index="Enhance plugin; Subject plugin; Upscale plugins; ESRGAN; ComfyUI upscale models; SeedVR2; SAM 3D plugin">
@@ -660,7 +660,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 <section id="sam3d" data-index="SAM 3D; 3D models from a photo; Make 3D; picking things in a picture">
 <h3>3D models from the picture: SAM 3D</h3>
-<p>Some plugins have a command instead of changing the picture. SAM 3D has <strong>Make 3D…</strong>, under its name in the Plugins window once it is on. It opens a window with the picture on screen (for a video, the frame you see).</p>
+<p>Some plugins have a command instead of changing the picture. SAM 3D has <strong>Make 3D…</strong>, under its name in the Plugins window once it is on: pick it and press <strong>Proceed</strong>. It opens a window with the picture on screen (for a video, the frame you see).</p>
 <ol>
 <li>Click a thing to pick it. <kbd>Shift</kbd>+click adds to the last pick, a right-click cuts from it. Or type what it is (<code>chair</code>, <code>red car</code>) and press <strong>Find</strong>, or press <strong>Find people</strong>.</li>
 <li>Each pick is an object or a person, which decides the model: <strong>Object ↔ person</strong> switches the ticked ones. Only ticked picks are made.</li>
@@ -841,7 +841,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>Z</kbd></td><td><a href="#zoom">Zoom zone</a>: drag a rectangle around what should fill the window</td></tr>
 <tr><td><kbd>+</kbd> <kbd>-</kbd>, <kbd>Ctrl</kbd> and wheel</td><td><a href="#zoom">Zoom</a></td></tr>
 <tr><td><kbd>Home</kbd></td><td>The whole picture again (not for videos)</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>End Zoom zone or the slideshow; otherwise quit</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>End Zoom zone or the slideshow; otherwise quit, after asking. The window's X and <kbd>Alt</kbd>+<kbd>F4</kbd> ask too</td></tr>
 </table></div>
 </section>
 <section id="keys-3d">
@@ -954,7 +954,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE712;</i>All buttons, Fewer</td><td>Switch between the short toolbar, with the buttons used most while watching, and the toolbar with every button. Kept for next time.</td><td></td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE718;</i>Pin</td><td>Keep the toolbar on screen. When it is not pinned, it hides after 5 seconds without use; tap the picture to bring it back.</td><td></td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE921;</i>Hide</td><td>Hide the toolbar now. Tap the picture to bring it back.</td><td>T</td></tr>
-<tr><td><i class="g" aria-hidden="true">&#xE7E8;</i>Quit</td><td>Close LeiaSR Viewer. Your settings are kept.</td><td>Esc</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7E8;</i>Quit</td><td>Close LeiaSR Viewer, after asking. Your settings are kept.</td><td>Esc</td></tr>
 <!-- /buttons -->
 </table></div>
 </section>

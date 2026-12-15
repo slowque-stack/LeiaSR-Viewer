@@ -1,6 +1,7 @@
 """
 The Plugins window (J): which plugins are on, in which order, and their settings. One of the
-viewer's tkinter windows, see panels.py. A change shows in the picture a moment after it is made.
+viewer's tkinter windows, see panels.py. Changes to a plugin wait for Proceed, which also runs the action picked:
+nothing slow starts by itself while it is set up.
 It has the toolbar's colours, dark or light as Windows is set; Look makes its controls.
 """
 
@@ -186,11 +187,14 @@ TIPS = {  # title, text, key
     "folder": ("Open folder", "Show the folder your plugins are in. Put a plugin's folder there, then press Look again.", ""),
     "uninstall": ("Uninstall", "Remove the plugin picked in the list, with its settings. Its files go to the Recycle Bin.",
                   "Delete in the list"),
-    "on": ("On", "Run this plugin. The first time, the viewer asks if you trust it.", "Space in the list, or double-click"),
+    "on": ("On", "Run this plugin, once you press Proceed. The first time, the viewer asks if you trust it.",
+           "Space in the list, or double-click"),
     "video": ("For videos too", "Run it for videos, cameras and streams as well as photos. Switch it off for a plugin that is too "
               "slow to keep up.", ""),
     "browse": ("Browse", "Pick the file.", ""),
-    "defaults": ("Defaults", "Put all settings of this plugin back to how it came.", ""),
+    "defaults": ("Defaults", "Put all settings of this plugin back to how it came. Proceed uses them.", ""),
+    "proceed": ("Proceed", "Use the changes made here, and run the action picked. Until you press it, the picture and the "
+                "plugin stay as they were.", "Ctrl+Enter"),
 }
 
 
@@ -268,6 +272,10 @@ class PluginsWindow:
         self.panels, self.app = panels, panels.app
         self.mgr = panels.app.plugins
         self.cur = None       # the plugin whose settings are shown
+        self.draft = None     # its settings as set here, used on Proceed: {"enabled", "video", "params", "python"}
+        self.base = None      # the same as they are in use
+        self.armed = None     # the key of the action Proceed runs
+        self.proceed_b = self.hint = None
         self.change_job = self.poll_job = None
         self.filling = False  # the widgets are being set, not used
         px = self.px = panels.px
@@ -279,6 +287,7 @@ class PluginsWindow:
         self.size = size
         self.on = tk.BooleanVar(top)
         top.bind("<Escape>", lambda e: self.hide())
+        top.bind("<Control-Return>", lambda e: self.proceed())
         self.tips = Tips(self)
         self.build()
         panels.own(top)
@@ -342,7 +351,6 @@ class PluginsWindow:
 
     def follow_theme(self):
         if self.ui.theme != self.app.theme:
-            self.flush()
             self.build()
             self.title_bar()
 
@@ -365,7 +373,7 @@ class PluginsWindow:
 
     def hide(self):
         self.tips.off()
-        self.flush()
+        self.settle()
         self.top.withdraw()
 
     def poll(self):
@@ -384,6 +392,7 @@ class PluginsWindow:
             self.tree.insert("", "end", iid=p.id, text=p.name)
         if self.cur not in self.mgr.plugins:
             self.cur = self.mgr.plugins[0] if self.mgr.plugins else None
+            self.forget()
         self.refresh()
         if self.cur:
             self.tree.selection_set(self.cur.id)
@@ -398,6 +407,8 @@ class PluginsWindow:
             on = self.mgr.enabled(p)
             state = "can't run" if p.broken else "" if not on else "left out" if p.out else "failed" if p.error else \
                 "%.0f ms" % p.ms if p.ms is not None else "on"
+            if p is self.cur and self.pending():
+                state = "Proceed?"
             self.tree.item(p.id, text=("☑  " if on else "☐  ") + p.name, values=(state,))
         if self.cur and self.msg is not None:
             self.msg.configure(text=self.cur.broken or self.cur.error)
@@ -407,7 +418,7 @@ class PluginsWindow:
         got = self.tree.selection()
         p = next((p for p in self.mgr.plugins if got and p.id == got[0]), None)
         if p is not None and p is not self.cur:
-            self.flush()
+            self.settle()
             self.cur = p
             self.details()
 
@@ -426,7 +437,7 @@ class PluginsWindow:
             ui.label(box, "No plugins yet. Install… adds one from a .zip file. Or put its folder in the plugins folder "
                                 "(Open folder), then press Look again.", **wrap).grid(sticky="w")
             return
-        m = p.manifest
+        m, d = p.manifest, self.drafted()
         self.filling = True
         ui.label(box, p.name, font=("Segoe UI", 13, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
         who = "  ·  ".join(t for t in (m["version"], m["author"], "runs in its own process" if p.process() else "") if t)
@@ -434,8 +445,8 @@ class PluginsWindow:
         ui.label(box, m["description"], **wrap).grid(row=2, column=0, columnspan=3, sticky="w", pady=int(6 * px))
         self.msg = ui.label(box, color=ui.bad, **wrap)
         self.msg.grid(row=3, column=0, columnspan=3, sticky="w")
-        self.enabled = tk.BooleanVar(value=self.mgr.enabled(p))
-        self.video = tk.BooleanVar(value=self.mgr.for_video(p))
+        self.enabled = tk.BooleanVar(value=d["enabled"])
+        self.video = tk.BooleanVar(value=d["video"])
         self.tips.add(ui.check(box, "On", self.enabled, self.toggle, not p.broken), "on").grid(row=4, column=0, sticky="w", pady=int(4 * px))
         if m["pictures"]:
             self.tips.add(ui.check(box, "For videos, cameras and streams too", self.video, self.video_changed), "video").grid(
@@ -444,36 +455,45 @@ class PluginsWindow:
         if m["actions"]:  # its commands, for the picture on screen
             acts = ui.frame(box)
             acts.grid(row=row, column=1, columnspan=2, sticky="w", pady=int(4 * px))
-            on = self.mgr.enabled(p)
+            on = d["enabled"]
             for i, a in enumerate(m["actions"]):
                 b = ui.button(acts, a["label"], lambda k=a["key"]: self.act(k), state="normal" if on else "disabled")
+                if a["key"] == self.armed:  # picked: Proceed runs it
+                    b.configure(bg=ui.on, fg=ui.on_fg, activebackground=ui.on, activeforeground=ui.on_fg)
+                    b.bind("<Leave>", lambda e, b=b: b.configure(bg=ui.on))
+                    b.bind("<Enter>", lambda e, b=b: b.configure(bg=ui.on))
                 b.grid(row=0, column=i, padx=(0, int(6 * px)))
             row += 1
             helps = [a["help"] for a in m["actions"] if a["help"]]
-            text = " ".join(helps) if on else "Turn it on to use it."
+            text = " ".join(helps + ["Pick one, then press Proceed."]) if on else "Turn it on to use it."
             if text:
                 ui.label(box, text, color=ui.dim, **wrap).grid(row=row, column=1, columnspan=2, sticky="w")
                 row += 1
         if p.process():
-            self.python = tk.StringVar(value=self.mgr.python(p))
+            self.python = tk.StringVar(value=d["python"])
             self.file_row(row, "Python", self.python, "python.exe", self.python_changed)
             row += 1
             if m["needs"]:
                 ui.label(box, "It needs %s." % m["needs"], color=ui.dim, **wrap).grid(
                     row=row, column=1, columnspan=2, sticky="w")
                 row += 1
-        values = self.mgr.params(p)
+        values = d["params"]
         for q in m["params"]:
             self.param(row, q, values[q["key"]])
             row += 1
             if q["help"]:
                 ui.label(box, q["help"], color=ui.dim, **wrap).grid(row=row, column=1, columnspan=2, sticky="w")
                 row += 1
+        foot = ui.frame(box)
+        foot.grid(row=row, column=0, columnspan=3, sticky="w", pady=int(10 * px))
+        self.proceed_b = self.button(foot, "Proceed", self.proceed, "proceed", width=10)
+        self.proceed_b.grid(row=0, column=0, padx=(0, int(6 * px)))
         if m["params"]:
-            self.button(box, "Defaults", self.defaults, "defaults", width=10).grid(
-                row=row, column=1, sticky="w", pady=int(10 * px))
+            self.button(foot, "Defaults", self.defaults, "defaults", width=10).grid(row=0, column=1, padx=(0, int(10 * px)))
+        self.hint = ui.label(foot, color=ui.dim)
+        self.hint.grid(row=0, column=2, sticky="w")
         self.filling = False
-        self.states()
+        self.marks()
 
     def param(self, row, q, value):
         box, px, ui, key, kind = self.right, self.px, self.ui, q["key"], q["type"]
@@ -531,12 +551,10 @@ class PluginsWindow:
 
     # ---- changes ---------------------------------------------------------------------------------------
     def set(self, key, value):
-        p = self.cur
-        if self.filling or value == self.mgr.params(p)[key]:
+        if self.filling or self.cur is None or value == self.drafted()["params"][key]:
             return
-        self.mgr.set_param(p, key, value)
-        if self.mgr.enabled(p):
-            self.soon()
+        self.drafted()["params"][key] = value
+        self.marks()
 
     def soon(self):
         """A slider sends many values on its way: show the one it stops at."""
@@ -561,42 +579,107 @@ class PluginsWindow:
         p = self.cur
         if p is None or p.broken:
             return "break"
-        on = not self.mgr.enabled(p)
+        on = not self.drafted()["enabled"]
         if on and self.mgr.item(p).get("allowed") is not True:
             by = " by %s" % p.manifest["author"] if p.manifest["author"] else ""
             if not self.panels.modal(dialogs.yes_no, self.top, "Plugins", WARNING % (p.name, by, p.folder), warning=True):
                 self.enabled.set(False)
                 return "break"
-            self.mgr.item(p)["allowed"] = True
-        self.mgr.enable(p, on)
+            self.mgr.item(p)["allowed"] = True  # trusted now; it runs on Proceed
+            self.app.save_state()
+        self.drafted()["enabled"] = on
         self.enabled.set(on)
+        if not on:
+            self.armed = None
         if p.manifest["actions"]:
             self.details()  # its buttons follow
-        self.states()
-        self.now()
+        self.marks()
         return "break"
 
     def act(self, key):
-        self.flush()
-        self.app.plugin_action(self.cur, key)
+        """Pick one of its actions, or let it go again: Proceed runs it."""
+        self.armed = None if self.armed == key else key
+        self.details()
 
     def video_changed(self):
-        self.mgr.item(self.cur)["video"] = self.video.get()
-        self.mgr.retry(self.cur)
-        self.now()
+        self.drafted()["video"] = self.video.get()
+        self.marks()
 
     def python_changed(self):
-        path = self.python.get().strip().strip('"')
-        if path != self.mgr.python(self.cur):
-            self.mgr.item(self.cur)["python"] = path
-            self.mgr.retry(self.cur)
-            self.now()
+        self.drafted()["python"] = self.python.get().strip().strip('"')
+        self.marks()
 
     def defaults(self):
-        self.mgr.item(self.cur)["params"] = {}
-        self.mgr.retry(self.cur)
+        self.drafted()["params"] = {q["key"]: q["default"] for q in self.cur.manifest["params"]}
         self.details()
-        self.now()
+
+    # ---- Proceed: the changes made here are used, and the action picked runs ----
+    def saved(self, p):
+        """p's settings as they are in use."""
+        return {"enabled": self.mgr.enabled(p), "video": self.mgr.for_video(p), "params": dict(self.mgr.params(p)),
+                "python": self.mgr.python(p) if p.process() else ""}
+
+    def drafted(self):
+        """The settings of the plugin picked as set here: a copy of those in use, until Proceed."""
+        if self.draft is None:
+            self.base = self.saved(self.cur)
+            self.draft = dict(self.base, params=dict(self.base["params"]))
+        return self.draft
+
+    def forget(self):
+        """The plugin picked, or its settings, changed elsewhere: show them as they are."""
+        self.draft = self.base = self.armed = None
+
+    def pending(self):
+        return self.cur is not None and self.draft is not None and (self.draft != self.base or self.armed is not None)
+
+    def marks(self):
+        """Proceed, and the words beside it, follow what waits for it."""
+        if self.proceed_b is not None and self.proceed_b.winfo_exists():
+            changed = self.draft is not None and self.draft != self.base
+            self.proceed_b.configure(state="normal" if changed or self.armed else "disabled",
+                                     cursor="hand2" if changed or self.armed else "")
+            label = next((a["label"].rstrip(".…") for a in self.cur.manifest["actions"] if a["key"] == self.armed), "")
+            text = "Proceed: use the changes and %s." % label if changed and label else \
+                "Proceed: %s." % label if label else "Changes wait for Proceed." if changed else ""
+            self.hint.configure(text=text)
+        self.states()
+
+    def proceed(self):
+        """Use the changes, then run the action picked."""
+        typing = self.top.focus_get()
+        if isinstance(typing, tk.Entry):
+            typing.event_generate("<Return>")  # what is typed in a box counts too: a click on Proceed leaves it focused
+        p, d, b = self.cur, self.draft, self.base
+        if p is None or not self.pending():
+            return "break"
+        act = self.armed
+        self.forget()
+        if d != b:
+            it = self.mgr.item(p)
+            if d["video"] != b["video"]:
+                it["video"] = d["video"]
+            if d["params"] != b["params"]:
+                it["params"] = dict(d["params"])
+            if d["python"] != b["python"]:
+                it["python"] = d["python"]
+            self.mgr.retry(p)
+            if d["enabled"] != b["enabled"]:
+                self.mgr.enable(p, d["enabled"])
+            self.now()
+        self.details()
+        if act and self.mgr.enabled(p):
+            self.app.plugin_action(p, act)
+        return "break"
+
+    def settle(self):
+        """Leaving a plugin with changes that wait for Proceed: ask whether to use them. A picked action is let go."""
+        p = self.cur
+        self.armed = None
+        if p is not None and self.pending() and self.panels.modal(
+                dialogs.yes_no, self.top, "Plugins", "Proceed with the changes to %s?\n\nNo leaves it as it was." % p.name):
+            self.proceed()
+        self.forget()
 
     def move(self, d):
         if self.cur is not None:
@@ -605,7 +688,7 @@ class PluginsWindow:
             self.now()
 
     def rescan(self):
-        self.flush()
+        self.settle()
         self.mgr.scan()
         for p in self.mgr.plugins:
             self.mgr.retry(p)
@@ -621,11 +704,11 @@ class PluginsWindow:
 
     def uninstall(self):
         p = self.cur
+        self.settle()
         if p is None or not self.mgr.yours(p) or not self.panels.modal(
                 dialogs.yes_no, self.top, "Plugins", "Uninstall %s?\n\nIts settings are forgotten, and its files go to the "
                 "Recycle Bin:\n%s" % (p.name, p.folder), warning=True):
             return
-        self.flush()
         i = self.mgr.plugins.index(p)
         try:
             self.panels.modal(lambda owner: self.mgr.uninstall(p, lambda path: dialogs.recycle(owner, path)), self.top)
@@ -637,6 +720,7 @@ class PluginsWindow:
         self.now()
 
     def install(self):
+        self.settle()
         path = self.panels.modal(dialogs.open_file, self.top, "Install a plugin", [("Plugins (.zip)", "*.zip")])
         if not path:
             return
@@ -652,5 +736,6 @@ class PluginsWindow:
             self.panels.modal(dialogs.error, self.top, "Plugins", "Can't install this plugin: %s" % e)
             return
         self.cur = p
+        self.forget()
         self.fill()
         self.now()

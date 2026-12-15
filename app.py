@@ -332,7 +332,7 @@ TOOLBAR_TIPS = {
     "pin": ("Pin the toolbar", "Keep the toolbar on screen. When it is not pinned, it hides after "
             "5 seconds without use; tap the picture to bring it back.", ""),
     "hide": ("Hide the toolbar", "Hide the toolbar now. Tap the picture to bring it back.", "T"),
-    "quit": ("Quit", "Close LeiaSR Viewer. Your settings are kept.", "Esc"),
+    "quit": ("Quit", "Close LeiaSR Viewer, after asking. Your settings are kept.", "Esc"),
 }
 # The short toolbar: the buttons used most while watching, by key, in groups
 TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light", "plugins"],
@@ -734,7 +734,7 @@ class App(core.Viewer):
             self.settings["toolbar_pinned"] = self.toolbar.pinned
 
         def quit_app():
-            self.running = False
+            self.ask_quit()
 
         def mini():
             self.toolbar.set_mini(not self.toolbar.mini)
@@ -1053,6 +1053,7 @@ class App(core.Viewer):
         if changed:
             self.save_state()
             if self.panels and self.panels.plugins is not None and self.panels.plugins.cur is p:
+                self.panels.plugins.forget()
                 self.panels.plugins.details()
         paths = [os.path.abspath(f) for f in result.get("open", []) if os.path.exists(f)]
         if result.get("open") and not paths:
@@ -1615,6 +1616,8 @@ class App(core.Viewer):
             self._title()
         elif vk == core.VK_ESCAPE and self.slideshow:
             self.set_slideshow(False)  # Esc ends the slideshow first, then quits
+        elif vk == core.VK_ESCAPE:
+            self.ask_quit()
         elif vk == VK_F1 and ctrl:
             self.open_help()
         elif vk in (VK_F1, 0xBF):  # F1, /?
@@ -2843,6 +2846,18 @@ class App(core.Viewer):
         self.seen = None
         self._title()
         self.panels.refresh()
+
+    def close_pressed(self):
+        self.ask_quit()
+
+    def ask_quit(self):
+        """Quit, Esc, the window's X and Alt+F4: close the viewer, after asking. No is the answer that Enter gives, so a key hit by accident
+        changes nothing."""
+        if self.panels is None or self.panels.busy:
+            return  # a dialog of the viewer's is open already
+        if self.panels.modal(dialogs.yes_no, None, "Quit", "Close %s?\n\nYour settings are kept." % APP_NAME,
+                             warning=True):
+            self.running = False
 
     def clear_canvas(self):
         """Ctrl+N: close everything that is open, after asking, and go on with a blank canvas."""

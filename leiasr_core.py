@@ -70,7 +70,7 @@ WS_EX_APPWINDOW = 0x00040000
 CS_OWNDC = 0x0020
 WM_SIZE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN = 0x0005, 0x0010, 0x0014, 0x0100
 WM_SYSCOMMAND, WM_TIMER, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE = 0x0112, 0x0113, 0x0231, 0x0232
-SC_KEYMENU = 0xF100
+SC_KEYMENU, SC_CLOSE = 0xF100, 0xF060
 GWL_STYLE = -16
 SWP_NOZORDER, SWP_FRAMECHANGED, SWP_SHOWWINDOW = 0x0004, 0x0020, 0x0040
 PM_REMOVE = 1
@@ -892,7 +892,13 @@ class Viewer:
             return 0
         elif msg == WM_SYSCOMMAND and (wp & 0xFFF0) == SC_KEYMENU:
             return 0  # the Alt tap in bring_to_front would otherwise enter a modal menu loop
+        elif msg == WM_SYSCOMMAND and (wp & 0xFFF0) == SC_CLOSE:
+            self.close_pressed()  # the window's X, Alt+F4, its menu or the taskbar's; WM_CLOSE from a program quits as before
+            return 0
         return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+    def close_pressed(self):
+        self.running = False
 
     def _key(self, vk):
         shift = user32.GetKeyState(VK_SHIFT) < 0

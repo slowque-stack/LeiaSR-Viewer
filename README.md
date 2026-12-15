@@ -96,7 +96,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `V`, `Y`, and drag, wheel, `Home`, `X`, `Z` | Panoramas: the next view, the source format, and look around, zoom, reset, navigation tools, zoom to a zone (see [Panoramas](#panoramas)) |
 | `F1` | The list of keys on the screen |
 | `Ctrl+F1` | The full help, in the web browser |
-| `Esc` | Quit (ends a slideshow first) |
+| `Esc` | Quit, after asking (ends a slideshow first). The window's X and `Alt+F4` ask too |
 
 The title bar shows the file, the detected layout and the current settings. Auto detection uses the file name first (`SBS`, `HSBS`, `TB`, `OU`, `RL`, `crossed`, `RGBD`, …), then the picture itself: it compares the two halves, and a 16:9 frame holding two views is treated as half-width. If it guesses wrong, press `L` for the layout and `H` for half or full size; the title bar shows `Half` or `Full`, with `(auto)` while it is detected.
 
@@ -384,7 +384,7 @@ Open a scene like any file: `O`, drop it, the history, or `"LeiaSR Viewer.exe" s
 
 ## Plugins
 
-Press `J`, or **Plugins** on the toolbar, to open the Plugins window. Turn plugins on there, set them up and put them in order; the picture follows. `W` switches all of them off and on again, to compare. They work on photos, videos, panoramas, cameras and streams, but not on 3D models.
+Press `J`, or **Plugins** on the toolbar, to open the Plugins window. Turn plugins on there, set them up and put them in order, then press **Proceed** (`Ctrl+Enter`): nothing runs until you do. Leave a plugin with changes and the window asks whether to proceed with them. `W` switches all of them off and on again, to compare. They work on photos, videos, panoramas, cameras and streams, but not on 3D models.
 
 Six come with the app, all turned off at first:
 
@@ -395,9 +395,9 @@ Six come with the app, all turned off at first:
 | **Upscale (ONNX)** | Makes small pictures bigger, with more detail. | an ESRGAN-type `.onnx` model; without one it only enlarges |
 | **Upscale (PyTorch)** | The same with the `.pth` and `.safetensors` models ComfyUI uses. | a Python with PyTorch and spandrel, such as ComfyUI's `python_embeded\python.exe`, and a model |
 | **Upscale (SeedVR2)** | Makes pictures bigger and restores their detail with ByteDance's SeedVR2, a diffusion model that also takes away blur, noise and compression. Choose 3B, 7B or 7B sharp, and how much bigger. | a SeedVR folder with its `venv` (found by itself in `G:\AI\SeedVR` and a few other places), and its checkpoints in its `ckpts` folder or in `models\SEEDVR2` of a ComfyUI beside it |
-| **SAM 3D** | Turns things and people in the picture into 3D models with Meta's SAM 3D Objects and SAM 3D Body. **Make 3D…** opens a window: click what you want or name it, then **Make 3D**; the scene opens as a layer, placed as in the photo. | SAM 3D Studio with its models downloaded, and its `.venv\Scripts\python.exe` (found by itself in `D:\AI\SAM3D` and a few other places); a graphics card with about 12 GB |
+| **SAM 3D** | Turns things and people in the picture into 3D models with Meta's SAM 3D Objects and SAM 3D Body. **Make 3D…** then **Proceed** opens a window: click what you want or name it, then **Make 3D**; the scene opens as a layer, placed as in the photo. | SAM 3D Studio with its models downloaded, and its `.venv\Scripts\python.exe` (found by itself in `D:\AI\SAM3D` and a few other places); a graphics card with about 12 GB |
 
-**SAM 3D** doesn't change the picture: it has a command, **Make 3D…**, in the Plugins window. Its window takes the picture on screen (the frame you see, for a video). Click a thing to pick it, Shift+click to add to the last pick, right-click to cut from it; or type what it is (`chair`, `red car`) and press **Find**, or **Find people**. Tick the picks to make, choose how the result opens, and press **Make 3D**. Each run gets a folder in SAM 3D Studio's `outputs`, with the scene, every part's mesh and splat, and the bodies' poses. The first run loads the models, which takes a minute or two; they stay loaded for the next ones and leave the graphics card after 10 idle minutes.
+**SAM 3D** doesn't change the picture: it has a command, **Make 3D…**, in the Plugins window: pick it and press **Proceed**. Its window takes the picture on screen (the frame you see, for a video). Click a thing to pick it, Shift+click to add to the last pick, right-click to cut from it; or type what it is (`chair`, `red car`) and press **Find**, or **Find people**. Tick the picks to make, choose how the result opens, and press **Make 3D**. Each run gets a folder in SAM 3D Studio's `outputs`, with the scene, every part's mesh and splat, and the bodies' poses. The first run loads the models, which takes a minute or two; they stay loaded for the next ones and leave the graphics card after 10 idle minutes.
 
 No models are included. An upscaled photo takes a second or two on an RTX 3090 (SeedVR2: 20 seconds or more, and a minute or two the first time, to load the model), so the upscalers are off for videos unless you tick **For videos, cameras and streams too**. A plugin that is slower than the video makes it skip frames; the sound stays in time.
 
