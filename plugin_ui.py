@@ -201,7 +201,8 @@ TIPS = {  # title, text, key
     "folder": ("Open folder", "Show the folder your plugins are in. Put a plugin's folder there, then press Look again.", ""),
     "uninstall": ("Uninstall", "Remove the plugin picked in the list, with its settings. Its files go to the Recycle Bin.",
                   "Delete in the list"),
-    "on": ("On", "Run this plugin, once you press Proceed. The first time, the viewer asks if you trust it.",
+    "on": ("On", "Run this plugin, once you press Proceed. The first time, the viewer asks if you trust it. Switching it off "
+           "needs no Proceed.",
            "Click its ☑ in the list, Space, or double-click"),
     "video": ("For videos too", "Run it for videos, cameras and streams as well as photos. Switch it off for a plugin that is too "
               "slow to keep up.", ""),
@@ -670,8 +671,12 @@ class PluginsWindow:
             self.app.save_state()
         self.drafted()["enabled"] = on
         self.enabled.set(on)
-        if not on:
+        if not on:  # off at once: Proceed is there so that nothing slow starts before it is set up, and off starts nothing
             self.armed = None
+            self.base["enabled"] = False
+            if self.mgr.enabled(p):
+                self.mgr.enable(p, False)
+                self.now()
         if p.manifest["actions"]:
             self.details()  # its buttons follow
         self.marks()
