@@ -9,6 +9,7 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
 
 import dialogs
@@ -173,6 +174,19 @@ class Look:
         style.map(name, background=[("selected", self.on)], foreground=[("selected", self.on_fg)])
         return ttk.Treeview(box, style=name, show="tree", selectmode="browse", **kw)
 
+    def scrollbar(self, box, command):
+        """An upright scroll bar with no arrows, in the window's colours, like tree() made from clam's parts."""
+        style, name = ttk.Style(box), "Plugins.Vertical.TScrollbar"
+        if "Plugins.trough" not in style.element_names():
+            style.element_create("Plugins.trough", "from", "clam", "trough")
+            style.element_create("Plugins.thumb", "from", "clam", "thumb")
+        style.layout(name, [("Plugins.trough", {"sticky": "ns", "children": [("Plugins.thumb", {"expand": 1, "sticky": "nswe"})]})])
+        style.configure(name, troughcolor=self.bg, background=self.track, bordercolor=self.bg, lightcolor=self.track,
+                        darkcolor=self.track, arrowsize=int(10 * self.px), gripcount=0)
+        style.map(name, background=[("pressed", self.accent), ("active", self.dim)],
+                  lightcolor=[("pressed", self.accent), ("active", self.dim)], darkcolor=[("pressed", self.accent), ("active", self.dim)])
+        return ttk.Scrollbar(box, orient="vertical", style=name, command=command)
+
 
 TIPS = {  # title, text, key
     "use": ("Use plugins", "Switch all plugins off and on again, to compare the picture with and without them. What is on in the "
@@ -188,7 +202,7 @@ TIPS = {  # title, text, key
     "uninstall": ("Uninstall", "Remove the plugin picked in the list, with its settings. Its files go to the Recycle Bin.",
                   "Delete in the list"),
     "on": ("On", "Run this plugin, once you press Proceed. The first time, the viewer asks if you trust it.",
-           "Space in the list, or double-click"),
+           "Click its ☑ in the list, Space, or double-click"),
     "video": ("For videos too", "Run it for videos, cameras and streams as well as photos. Switch it off for a plugin that is too "
               "slow to keep up.", ""),
     "browse": ("Browse", "Pick the file.", ""),
@@ -322,7 +336,8 @@ class PluginsWindow:
         self.tree.column("state", width=int(90 * px))
         self.tree.grid(row=1, column=0, sticky="nsew")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.select())
-        self.tree.bind("<Double-1>", lambda e: self.toggle())
+        self.tree.bind("<Button-1>", self.tick)
+        self.tree.bind("<Double-1>", lambda e: self.tick(e) if self.on_mark(e) else self.pick(self.tree.identify_row(e.y)) and self.toggle())
         self.tree.bind("<space>", lambda e: self.toggle())
         self.tree.bind("<Delete>", lambda e: self.uninstall())
         b = ui.frame(left)
@@ -337,10 +352,42 @@ class PluginsWindow:
             made[tip].grid(row=i // 3, column=i % 3, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
         self.uninstall_b = made["uninstall"]
 
-        self.right = ui.frame(f)
-        self.right.grid(row=1, column=1, sticky="nsew")
+        # the plugin's settings, which scroll when they are more than fit; Proceed stays below them, in sight
+        holder = self.holder = ui.frame(f)
+        holder.grid(row=1, column=1, sticky="nsew")
+        holder.rowconfigure(0, weight=1)
+        holder.columnconfigure(0, weight=1)
+        self.canvas = c = tk.Canvas(holder, bg=ui.bg, highlightthickness=0, bd=0)
+        c.grid(row=0, column=0, sticky="nsew")
+        self.bar = ui.scrollbar(holder, c.yview)
+        self.bar.grid(row=0, column=1, sticky="ns", padx=(int(8 * px), 0))
+        c.configure(yscrollcommand=self.bar.set)
+        self.right = ui.frame(c)
         self.right.columnconfigure(1, weight=1)
+        inside = c.create_window(0, 0, window=self.right, anchor="nw")
+        self.right.bind("<Configure>", lambda e: self.scrolled())
+        c.bind("<Configure>", lambda e: (c.itemconfigure(inside, width=e.width), self.scrolled()))
+        top.bind("<MouseWheel>", self.wheel)
+        self.foot = ui.frame(holder)
+        self.foot.grid(row=1, column=0, columnspan=2, sticky="w", pady=(int(10 * px), 0))
         self.fill()
+
+    def scrolled(self):
+        """After the settings or the window changed size: what can be scrolled, and the bar only when it is needed."""
+        c, r = self.canvas, self.right
+        want = r.winfo_reqheight()
+        room = int(self.top.winfo_screenheight() * 0.6)  # beyond that, it scrolls instead of growing off the screen
+        c.configure(width=r.winfo_reqwidth(), height=min(want, room), scrollregion=(0, 0, 0, want))
+        if want > c.winfo_height() > 1:
+            self.bar.grid()
+        else:
+            self.bar.grid_remove()
+            c.yview_moveto(0)
+
+    def wheel(self, e):
+        """The mouse wheel over the settings scrolls them; elsewhere, such as over the list, it does what it did."""
+        if str(e.widget).startswith(str(self.holder) + ".") and self.right.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
     def button(self, box, text, command, tip, **kw):
         return self.tips.add(self.ui.button(box, text, self.tips.wrap(command), **kw), tip)
@@ -402,9 +449,43 @@ class PluginsWindow:
         self.on.set(self.mgr.on)
         self.states()
 
+    def on_mark(self, e):
+        """The plugin whose ☑ in the list was clicked, or None for a click elsewhere."""
+        iid = self.tree.identify_row(e.y)
+        box = self.tree.bbox(iid, "#0") if iid else None
+        if not box or self.tree.identify_column(e.x) != "#0":
+            return None
+        x = box[0]  # where its text starts, after the room for the tree's branches
+        while x < box[0] + box[2] and "text" not in self.tree.identify_element(x, e.y):
+            x += 1
+        mark = tkfont.nametofont("TkDefaultFont").measure("☑ ") + int(4 * self.px)
+        return iid if box[0] <= e.x <= x + mark else None
+
+    def tick(self, e):
+        """A click on a plugin's ☑ in the list switches it, like the On box; anywhere else on the line, it only picks it."""
+        iid = self.on_mark(e)
+        if iid is None:
+            return None
+        self.tree.focus_set()
+        if self.pick(iid):
+            self.toggle()
+        return "break"
+
+    def pick(self, iid):
+        """Show the plugin of this line now, not once the list has told of it: a click can come before. Whether it is shown."""
+        if not iid:
+            return False
+        if self.cur is None or self.cur.id != iid:
+            self.tree.selection_set(iid)
+            self.tree.focus(iid)
+            self.select()
+        return self.cur is not None and self.cur.id == iid
+
     def states(self):
         for p in self.mgr.plugins:
             on = self.mgr.enabled(p)
+            if p is self.cur and self.draft is not None:
+                on = self.draft["enabled"]  # as it will be after Proceed, which "Proceed?" beside it asks for
             state = "can't run" if p.broken else "" if not on else "left out" if p.out else "failed" if p.error else \
                 "%.0f ms" % p.ms if p.ms is not None else "on"
             if p is self.cur and self.pending():
@@ -425,8 +506,9 @@ class PluginsWindow:
     def details(self):
         px, box, ui = self.px, self.right, self.ui
         self.tips.off()
-        for w in box.winfo_children():
+        for w in (*box.winfo_children(), *self.foot.winfo_children()):
             w.destroy()
+        self.canvas.yview_moveto(0)
         p = self.cur
         self.tips.off_why["uninstall"] = why = "" if p is None or self.mgr.yours(p) else \
             "%s came with the viewer, so it can't be removed. Switch it off instead." % p.name
@@ -484,8 +566,7 @@ class PluginsWindow:
             if q["help"]:
                 ui.label(box, q["help"], color=ui.dim, **wrap).grid(row=row, column=1, columnspan=2, sticky="w")
                 row += 1
-        foot = ui.frame(box)
-        foot.grid(row=row, column=0, columnspan=3, sticky="w", pady=int(10 * px))
+        foot = self.foot
         self.proceed_b = self.button(foot, "Proceed", self.proceed, "proceed", width=10)
         self.proceed_b.grid(row=0, column=0, padx=(0, int(6 * px)))
         if m["params"]:
