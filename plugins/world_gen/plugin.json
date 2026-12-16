@@ -1,0 +1,30 @@
+{
+  "api": 1,
+  "id": "world_gen",
+  "name": "3D World",
+  "version": "1.0",
+  "author": "LeiaSR Viewer",
+  "description": "Makes a 3D world (land, water, trees, rocks and clouds, on a base like a diorama) with Windows PowerShell, and opens it in the viewer. It makes a new world from a seed, or a world from the picture on screen, with the picture's colours and its brightness as the height.",
+  "pictures": false,
+  "needs": "Windows PowerShell (powershell.exe), which comes with Windows",
+  "actions": [
+    {"key": "make", "label": "Make a world", "help": "A new world of the kind below. Seed -1 makes a different one each time."},
+    {"key": "picture", "label": "World from the picture", "help": "The picture on screen as land: its colours, and its brightness as the height."}
+  ],
+  "params": [
+    {"key": "biome", "label": "Kind", "type": "choice", "choices": ["Meadow", "Mountains", "Islands", "Desert", "Snow", "Alien"], "default": "Meadow"},
+    {"key": "seed", "label": "Seed", "type": "int", "default": -1, "min": -1, "max": 99999, "step": 1, "help": "-1: a new world each time. The seed is in the file's name, to make the same one again."},
+    {"key": "detail", "label": "Detail", "type": "int", "default": 160, "min": 64, "max": 320, "step": 16, "help": "Squares to each side of the land. More is finer, and slower to make and show."},
+    {"key": "height", "label": "Height", "type": "float", "default": 3.5, "min": 0.5, "max": 8, "step": 0.1, "help": "Of the highest point; the land is 20 wide."},
+    {"key": "water", "label": "Water level", "type": "float", "default": 0.25, "min": 0, "max": 0.8, "step": 0.01, "help": "0: no water."},
+    {"key": "roughness", "label": "Roughness", "type": "float", "default": 0.5, "min": 0, "max": 1, "step": 0.05},
+    {"key": "hills", "label": "Hill size", "type": "float", "default": 1.0, "min": 0.4, "max": 3, "step": 0.1},
+    {"key": "trees", "label": "Trees", "type": "float", "default": 0.5, "min": 0, "max": 1, "step": 0.05, "help": "Pines, broadleaf trees, palms, cacti or mushrooms, after the kind."},
+    {"key": "rocks", "label": "Rocks", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05},
+    {"key": "clouds", "label": "Clouds", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05},
+    {"key": "bright", "label": "From the picture", "type": "choice", "choices": ["Bright is high", "Dark is high"], "default": "Bright is high"},
+    {"key": "open", "label": "Then open", "type": "choice", "choices": ["As a new layer", "In place of what is on screen"], "default": "As a new layer"},
+    {"key": "folder", "label": "Save in", "type": "text", "default": "", "help": "Empty: the plugin's own folder for files (worlds)."},
+    {"key": "powershell", "label": "PowerShell", "type": "file", "filter": "powershell.exe pwsh.exe", "default": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+  ]
+}

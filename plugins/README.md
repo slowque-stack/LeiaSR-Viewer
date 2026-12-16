@@ -20,6 +20,7 @@ The plugins beside this file are working examples:
 | `upscale_seedvr` | Another program's own code (SeedVR), in its own Python |
 | `subject` | Segmentation that changes the picture and its depth map |
 | `sam3d` | An action with a window of its own, that makes 3D models from the picture and opens them |
+| `world_gen` | Actions that start another program (Windows PowerShell, with `world.ps1`) and open the 3D world it writes |
 
 ## The smallest one
 
