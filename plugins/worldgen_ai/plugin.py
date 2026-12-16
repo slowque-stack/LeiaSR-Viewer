@@ -25,7 +25,7 @@ class Plugin:
         self.ctx = ctx
 
     def action(self, key, rgb, p, info):
-        demo = self.find_demo(p["demo"])
+        demo = self.find_demo(p["worldgen"])
         root = os.path.dirname(demo)
         python = self.find_python(p["python"], root)
         prompt = p["prompt"].strip()
@@ -113,12 +113,12 @@ class Plugin:
             path = os.path.join(picked, "demo.py") if os.path.isdir(picked) else picked
             if os.path.isfile(path):
                 return os.path.abspath(path)
-            raise RuntimeError("WorldGen's demo.py isn't at %s. Pick it under WorldGen's demo.py." % picked)
+            raise RuntimeError("WorldGen's demo.py isn't at %s. Fix WorldGen's path, in this plugin's settings." % picked)
         for place in PLACES:
             path = os.path.join(os.path.expandvars(place), "demo.py")
             if "%" not in path and os.path.isfile(path):
                 return os.path.abspath(path)
-        raise RuntimeError("WorldGen wasn't found. Pick its demo.py under WorldGen's demo.py, in this plugin's settings.")
+        raise RuntimeError("WorldGen wasn't found. Set WorldGen's path, in this plugin's settings.")
 
     @staticmethod
     def find_python(picked, root):

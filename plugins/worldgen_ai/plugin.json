@@ -6,7 +6,7 @@
   "author": "LeiaSR Viewer",
   "description": "A whole 3D scene to look around in, from a few words or from the picture on screen, made with WorldGen (demo.py's generation, without its web page). It opens in the viewer as Gaussian splats or a mesh, with you in the middle of it. It takes a few minutes and needs a graphics card with about 10 GB or more.",
   "pictures": false,
-  "needs": "WorldGen, with its own Python: pick its demo.py below",
+  "needs": "WorldGen, with its own Python: say where it is under WorldGen's path",
   "actions": [
     {"key": "prompt", "label": "World from the words", "picture": false, "help": "A new scene from what Describe it says. No picture needs to be open."},
     {"key": "picture", "label": "World from the picture", "help": "The picture on screen, carried on all around you. Describe it may add to it, or stay empty."}
@@ -18,7 +18,7 @@
     {"key": "low_vram", "label": "Low graphics memory", "type": "choice", "choices": ["When the card has less than 24 GB", "Always", "Never"], "default": "When the card has less than 24 GB", "help": "Uses about 10 GB, and is slower."},
     {"key": "open", "label": "Then open", "type": "choice", "choices": ["As a new layer", "In place of what is on screen"], "default": "As a new layer"},
     {"key": "folder", "label": "Save in", "type": "text", "default": "", "help": "Empty: WorldGen's outputs folder, a scene_... folder for each one, as demo.py makes."},
-    {"key": "demo", "label": "WorldGen's demo.py", "type": "file", "filter": "demo.py", "default": "", "help": "Empty: looked for in G:\\AI\\WorldGen, D:\\AI\\WorldGen, C:\\AI\\WorldGen and %WORLDGEN%."},
+    {"key": "worldgen", "label": "WorldGen's path", "type": "file", "filter": "demo.py", "default": "G:\\AI\\WorldGen", "help": "The folder WorldGen is in, or its demo.py there. Empty: looked for in %WORLDGEN%, G:\\AI\\WorldGen, D:\\AI\\WorldGen and C:\\AI\\WorldGen."},
     {"key": "python", "label": "Its Python", "type": "file", "filter": "python.exe", "default": "", "help": "Empty: python\\python.exe, .venv or venv in WorldGen's folder."}
   ]
 }

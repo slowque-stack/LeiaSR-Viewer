@@ -190,8 +190,6 @@ class Look:
 
 
 TIPS = {  # title, text, key
-    "use": ("Use plugins", "Switch all plugins off and on again, to compare the picture with and without them. What is on in the "
-            "list stays as it is.", "W"),
     "up": ("Move up", "Run the plugin picked in the list earlier. The order matters: each gets the picture that the one above "
            "it made.", ""),
     "down": ("Move down", "Run the plugin picked in the list later. The order matters: each gets the picture that the one above "
@@ -202,15 +200,13 @@ TIPS = {  # title, text, key
     "folder": ("Open folder", "Show the folder your plugins are in. Put a plugin's folder there, then press Look again.", ""),
     "uninstall": ("Uninstall", "Remove the plugin picked in the list, with its settings. Its files go to the Recycle Bin.",
                   "Delete in the list"),
-    "on": ("On", "Run this plugin, once you press Proceed. The first time, the viewer asks if you trust it. Switching it off "
-           "needs no Proceed.",
-           "Click its ☑ in the list, Space, or double-click"),
     "video": ("For videos too", "Run it for videos, cameras and streams as well as photos. Switch it off for a plugin that is too "
               "slow to keep up.", ""),
     "browse": ("Browse", "Pick the file.", ""),
     "defaults": ("Defaults", "Put all settings of this plugin back to how it came. Proceed uses them.", ""),
     "proceed": ("Proceed", "Use the changes made here, and run the action picked. Until you press it, the picture and the "
                 "plugin stay as they were.", "Ctrl+Enter"),
+    "close": ("Close", "Close this window. Changes that wait for Proceed are asked about first.", "Esc"),
 }
 
 
@@ -301,7 +297,6 @@ class PluginsWindow:
         size = int(960 * px), int(500 * px)  # room for any plugin's settings, so that it doesn't grow off the screen
         top.minsize(*size)
         self.size = size
-        self.on = tk.BooleanVar(top)
         top.bind("<Escape>", lambda e: self.hide())
         top.bind("<Control-Return>", lambda e: self.proceed())
         self.tips = Tips(self)
@@ -326,13 +321,11 @@ class PluginsWindow:
         f.pack(fill="both", expand=True, padx=int(14 * px), pady=int(12 * px))
         f.columnconfigure(1, weight=1)
         f.rowconfigure(1, weight=1)
-        self.tips.add(ui.check(f, "Use plugins  (W, to compare with and without)", self.on, self.switch), "use").grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, int(8 * px)))
 
         left = ui.frame(f)
         left.grid(row=1, column=0, sticky="nsew", padx=(0, int(14 * px)))
         left.rowconfigure(1, weight=1)
-        ui.label(left, "They run from top to bottom", ui.dim).grid(row=0, column=0, sticky="w", pady=(0, int(4 * px)))
+        ui.label(left, "Tick one to turn it on. They run from top to bottom", ui.dim).grid(row=0, column=0, sticky="w", pady=(0, int(4 * px)))
         self.tree = ui.tree(left, columns=("state",), height=9)
         self.tree.column("#0", width=int(280 * px))
         self.tree.column("state", width=int(90 * px))
@@ -381,7 +374,8 @@ class PluginsWindow:
         self.banner.grid_remove()
         self.banner_job = self.watching = None
         self.foot = ui.frame(holder)
-        self.foot.grid(row=2, column=0, columnspan=2, sticky="w", pady=(int(10 * px), 0))
+        self.foot.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(int(10 * px), 0))
+        self.foot.columnconfigure(2, weight=1)
         self.fill()
 
     # ---- the banner ----------------------------------------------------------------------------------------
@@ -433,8 +427,6 @@ class PluginsWindow:
         shown = self.showing()
         if not any(p.manifest["pictures"] for p in plugins):
             self.cheer(title, "Pick one of its commands, then press Proceed.")
-        elif not self.mgr.on:
-            self.cheer(title, "Plugins as a whole are off, so it doesn't run yet: tick Use plugins at the top, or press W.", 12)
         elif shown is None:
             self.cheer(title, "It works on the next picture or video you open.")
         elif shown == "video" and not any(self.mgr.for_video(p) for p in plugins):
@@ -543,7 +535,6 @@ class PluginsWindow:
         self.details()
 
     def refresh(self):
-        self.on.set(self.mgr.on)
         self.states()
 
     def on_mark(self, e):
@@ -559,7 +550,7 @@ class PluginsWindow:
         return iid if box[0] <= e.x <= x + mark else None
 
     def tick(self, e):
-        """A click on a plugin's ☑ in the list switches it, like the On box; anywhere else on the line, it only picks it."""
+        """A click on a plugin's ☑ in the list switches it; anywhere else on the line, it only picks it."""
         iid = self.on_mark(e)
         if iid is None:
             return None
@@ -605,6 +596,7 @@ class PluginsWindow:
         self.tips.off()
         for w in (*box.winfo_children(), *self.foot.winfo_children()):
             w.destroy()
+        self.button(self.foot, "Close", self.hide, "close", width=10).grid(row=0, column=3, sticky="e")
         self.canvas.yview_moveto(0)
         p = self.cur
         self.tips.off_why["uninstall"] = why = "" if p is None or self.mgr.yours(p) else \
@@ -624,12 +616,13 @@ class PluginsWindow:
         ui.label(box, m["description"], **wrap).grid(row=2, column=0, columnspan=3, sticky="w", pady=int(6 * px))
         self.msg = ui.label(box, color=ui.bad, **wrap)
         self.msg.grid(row=3, column=0, columnspan=3, sticky="w")
-        self.enabled = tk.BooleanVar(value=d["enabled"])
         self.video = tk.BooleanVar(value=d["video"])
-        self.tips.add(ui.check(box, "On", self.enabled, self.toggle, not p.broken), "on").grid(row=4, column=0, sticky="w", pady=int(4 * px))
-        if m["pictures"]:
+        if not d["enabled"] and not p.broken:
+            ui.label(box, "Off: tick ☐ beside its name in the list to turn it on.", color=ui.dim, **wrap).grid(
+                row=4, column=0, columnspan=3, sticky="w", pady=int(4 * px))
+        elif m["pictures"]:
             self.tips.add(ui.check(box, "For videos, cameras and streams too", self.video, self.video_changed), "video").grid(
-                row=4, column=1, columnspan=2, sticky="w")
+                row=4, column=0, columnspan=3, sticky="w", pady=int(4 * px))
         row = 5
         if m["actions"]:  # its commands, for the picture on screen
             acts = ui.frame(box)
@@ -644,7 +637,7 @@ class PluginsWindow:
                 b.grid(row=0, column=i, padx=(0, int(6 * px)))
             row += 1
             helps = [a["help"] for a in m["actions"] if a["help"]]
-            text = " ".join(helps + ["Pick one, then press Proceed."]) if on else "Turn it on to use it."
+            text = " ".join(helps + ["Pick one, then press Proceed."]) if on else ""
             if text:
                 ui.label(box, text, color=ui.dim, **wrap).grid(row=row, column=1, columnspan=2, sticky="w")
                 row += 1
@@ -721,7 +714,7 @@ class PluginsWindow:
         def browse():
             path = self.panels.modal(dialogs.open_file, self.top, label,
                                      [(label, ";".join(pattern.split())), ("All files", "*.*")],
-                                     os.path.dirname(var.get()))
+                                     var.get() if os.path.isdir(var.get()) else os.path.dirname(var.get()))
             if path:
                 var.set(os.path.normpath(path))
                 changed()
@@ -750,16 +743,6 @@ class PluginsWindow:
         self.soon()
         self.flush()
 
-    def switch(self):
-        on = self.on.get()
-        mine = [p for p in self.mgr.plugins if self.mgr.enabled(p)]
-        before = {p: p.runs for p in mine}
-        self.app.set_plugins(on)
-        if not on:
-            self.unbanner()
-        elif mine:
-            self.on_now(mine, ("%s is on" % mine[0].name) if len(mine) == 1 else "Plugins are on", before=before)
-
     def toggle(self):
         p = self.cur
         if p is None or p.broken:
@@ -768,12 +751,10 @@ class PluginsWindow:
         if on and self.mgr.item(p).get("allowed") is not True:
             by = " by %s" % p.manifest["author"] if p.manifest["author"] else ""
             if not self.panels.modal(dialogs.yes_no, self.top, "Plugins", WARNING % (p.name, by, p.folder), warning=True):
-                self.enabled.set(False)
                 return "break"
             self.mgr.item(p)["allowed"] = True  # trusted now; it runs on Proceed
             self.app.save_state()
         self.drafted()["enabled"] = on
-        self.enabled.set(on)
         if not on:  # off at once: Proceed is there so that nothing slow starts before it is set up, and off starts nothing
             self.armed = None
             self.base["enabled"] = False
@@ -781,9 +762,7 @@ class PluginsWindow:
             if self.mgr.enabled(p):
                 self.mgr.enable(p, False)
                 self.now()
-        if p.manifest["actions"]:
-            self.details()  # its buttons follow
-        self.marks()
+        self.details()  # its buttons and the line that says it is off follow
         return "break"
 
     def act(self, key):
@@ -857,6 +836,8 @@ class PluginsWindow:
             self.mgr.retry(p)
             if d["enabled"] != b["enabled"]:
                 self.mgr.enable(p, d["enabled"])
+                if d["enabled"] and not self.mgr.on:  # W had put all of them off: turning one on means it should run
+                    self.app.set_plugins(True)
             self.now()
         self.details()
         if act and self.mgr.enabled(p):
