@@ -8,7 +8,7 @@
   "pictures": false,
   "needs": "Windows PowerShell (powershell.exe), which comes with Windows",
   "actions": [
-    {"key": "make", "label": "Make a world", "help": "A new world of the kind below. Seed -1 makes a different one each time."},
+    {"key": "make", "label": "Make a world", "picture": false, "help": "A new world of the kind below. Seed -1 makes a different one each time. No picture needs to be open."},
     {"key": "picture", "label": "World from the picture", "help": "The picture on screen as land: its colours, and its brightness as the height."}
   ],
   "params": [

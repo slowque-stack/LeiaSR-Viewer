@@ -1010,16 +1010,23 @@ class App(core.Viewer):
 
     def plugin_action(self, p, key):
         """One of a plugin's actions on the picture on screen, as F12 copies it. The plugin may show a window of its own
-        and take its time: the viewer goes on meanwhile, and opens the files it gives back."""
-        label = next((a["label"] for a in p.manifest["actions"] if a["key"] == key), key).rstrip(".…")
+        and take its time: the viewer goes on meanwhile, and opens the files it gives back.
+        None when it started; else why it didn't, which is also shown."""
+        a = next((a for a in p.manifest["actions"] if a["key"] == key), {"label": key, "picture": True})
+        label = a["label"].rstrip(".…")
         if p.busy:
-            self.show_note("%s is still at work: finish it in its own window first" % p.name)
-            return
-        if not (self.path or self.live) or self.card_args or not self.frames or self.mode == "model":
-            self.show_note("%s: open a picture or video first" % label)
-            return
-        src, opts = self.view_source("2d")
-        opts["pad169"] = False
+            why = "%s is still at work: finish it in its own window first" % p.name
+            self.show_note(why)
+            return why
+        shown = (self.path or self.live) and not self.card_args and self.frames and self.mode != "model"
+        if not shown and a.get("picture", True):
+            why = "%s: open a picture or video first" % label
+            self.show_note(why)
+            return why
+        src = opts = None
+        if shown:
+            src, opts = self.view_source("2d")
+            opts["pad169"] = False
         mgr = self.plugins
         info = {"eye": "mono", "video": self.video is not None, "stream": 0, "frame": 0, "action": key,
                 "path": "" if self.stacked() else self.path or self.live or "", "window": int(self.hwnd or 0),
@@ -1030,17 +1037,20 @@ class App(core.Viewer):
 
         def work():
             try:
-                rgb = np.ascontiguousarray(convert.render("2d", src, opts, None)[0][1])
+                rgb = None if src is None else np.ascontiguousarray(convert.render("2d", src, opts, None)[0][1])
                 result = p.act(key, rgb, params, info, python)
                 self.inbox.put({"cmd": "plugin_done", "plugin": p, "label": label, "result": result})
             except Exception as e:
                 traceback.print_exc()
                 p.busy = False
-                self.inbox.put({"cmd": "plugin_note", "text": "%s (%s) failed: %s" % (label, p.name, e)})
+                self.inbox.put({"cmd": "plugin_note", "text": "%s (%s) failed: %s" % (label, p.name, e), "plugin": p})
         threading.Thread(target=work, daemon=True).start()
+        return None
 
     def plugin_done(self, p, label, result):
         """What an action gave back: settings to keep, files to open, and a few words."""
+        if self.panels and self.panels.plugins is not None:
+            self.panels.plugins.finished(p, label, result)
         if not result:
             return
         mgr = self.plugins
@@ -3928,6 +3938,8 @@ class App(core.Viewer):
             self.show_note(msg["text"])
         elif cmd == "plugin_note":
             self.show_note(msg["text"], 12)
+            if msg.get("plugin") is not None and self.panels and self.panels.plugins is not None:
+                self.panels.plugins.failed(msg["plugin"], msg["text"])
         elif cmd == "plugin_done":
             msg["plugin"].busy = False
             self.plugin_done(msg["plugin"], msg["label"], msg["result"])

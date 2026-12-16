@@ -76,6 +76,7 @@ A plugin can also have commands that you start yourself, such as "make a 3D mode
         return {"open": [path], "layers": True, "note": "Made it", "params": {"steps": 30}}
 ```
 
+- An action that needs no picture, such as one that makes something new, says `"picture": false` in `plugin.json`: it can then be started with nothing open, and gets `None` as `rgb` when nothing is.
 - **`key`** says which action was pressed. **`rgb`** is the picture on screen, as F12 copies it: the frame you see of a video, the left view of a stereo file. **`p`** has your settings. **`info`** has `path`, and also `window`, the viewer's window handle, and `colors`, the viewer's colours by name (`bg`, `fg`, `btn`, `btn_hi`, `on`, `on_fg`, `field`, `track`, `accent`, `dim`, `bad`, `theme`), for windows of your own.
 - It may take as long as it needs, with no time limit, and show windows. Show them only from a `"process"` plugin, in `action` itself (tkinter works): in the viewer's process they would get in the way of its own. The viewer goes on meanwhile.
 - It returns `None`, or a dict with any of: `open`, files for the viewer to open (pictures, videos, 3D models, scenes); `layers`, `true` to open them as new layers, `false` to open the first in place of what is on screen; `note`, a few words to show; `params`, new values of your settings, to keep them.

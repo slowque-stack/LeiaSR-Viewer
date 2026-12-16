@@ -115,7 +115,8 @@ def _param(p):
 def _action(a):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(a.get("key", ""))):
         raise ValueError("an action needs a \"key\" of letters, digits, - and _")
-    return {"key": str(a["key"]), "label": str(a.get("label", a["key"])), "help": str(a.get("help", ""))}
+    return {"key": str(a["key"]), "label": str(a.get("label", a["key"])), "help": str(a.get("help", "")),
+            "picture": bool(a.get("picture", True))}  # False: it works without a picture on screen, and may get None
 
 
 def clean(param, value, default):
@@ -306,11 +307,11 @@ class Plugin:
                     except (AttributeError, OSError):
                         pass
                     head = {"op": "action", "key": key, "params": params, "info": info}
-                    head, _ = self._talk(pw.message(head, pw.check_rgb(rgb), None), None)
+                    head, _ = self._talk(pw.message(head, None if rgb is None else pw.check_rgb(rgb), None), None)
                     if not head.get("ok"):
                         raise RuntimeError(head.get("error", "no reason given"))
                     return head.get("result")
-                return pw.action_result(self.code.action(key, rgb.copy(), params, info))
+                return pw.action_result(self.code.action(key, None if rgb is None else rgb.copy(), params, info))
         finally:
             self.busy = False
 

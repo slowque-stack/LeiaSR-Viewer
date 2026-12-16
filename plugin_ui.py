@@ -404,6 +404,20 @@ class PluginsWindow:
         if self.banner.winfo_exists():
             self.banner.grid_remove()
 
+    def finished(self, p, label, result):
+        """A command is done: what it says, and that what it made is open."""
+        note = (result or {}).get("note", "")
+        opened = bool((result or {}).get("open"))
+        text = " ".join(t for t in (note + "." if note and not note.endswith(".") else note,
+                                    "It is open in the viewer." if opened else "") if t)
+        self.cheer("%s is done" % label, text or "%s has finished." % p.name, 10)
+
+    def failed(self, p, text):
+        """A command failed: no banner says it is at work; the viewer's note says why, and so does the line by Proceed."""
+        self.unbanner()
+        if self.cur is p and self.hint is not None and self.hint.winfo_exists():
+            self.hint.configure(text=text[0].upper() + text[1:] + ".")
+
     def showing(self):
         """Whether the viewer has a picture or video that plugins work on, and if it is a video."""
         a = self.app
@@ -846,10 +860,13 @@ class PluginsWindow:
             self.now()
         self.details()
         if act and self.mgr.enabled(p):
-            self.app.plugin_action(p, act)
+            why = self.app.plugin_action(p, act)
             label = next((a["label"] for a in p.manifest["actions"] if a["key"] == act), act).rstrip(".…")
-            if p.busy:  # it started; the viewer opens what it makes
-                self.cheer("%s started" % label, "%s is at work. What it makes opens in the viewer when it is done." % p.name)
+            if why is None:  # it started; the viewer opens what it makes
+                self.cheer("%s started" % label, "%s is at work. What it makes opens in the viewer when it is done." % p.name, None)
+            else:
+                self.unbanner()
+                self.hint.configure(text=why[0].upper() + why[1:] + ".")
         elif d != b and self.mgr.enabled(p):
             if not b["enabled"]:
                 self.on_now([p], "%s is on" % p.name, before=before)
