@@ -150,6 +150,7 @@ class Plugin:
         self.broken = ""   # what is wrong with its plugin.json
         self.fails = 0
         self.ms = None     # how long it took last
+        self.runs = 0      # pictures it has done, so that the Plugins window can tell when it has worked
         self.lock = threading.RLock()
         self.hooks = None  # what it can do; known once it runs
         self.code = None   # its Plugin, when it runs inline
@@ -336,6 +337,7 @@ class Plugin:
                     new, d = pw.depth_result(self.code.depth(rgb, depth, params, info))
                 new, d = None if new is None else pw.check_rgb(new), None if d is None else pw.check_depth(d)
             self.ms = (time.perf_counter() - t) * 1000
+            self.runs += 1
         if new is not None:
             (h, w), (nh, nw) = rgb.shape[:2], new.shape[:2]
             if abs(nw * h / (nh * w) - 1) > 0.02:

@@ -8,6 +8,7 @@ It has the toolbar's colours, dark or light as Windows is set; Look makes its co
 import ctypes
 import ctypes.wintypes as wt
 import os
+import time
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -369,9 +370,89 @@ class PluginsWindow:
         self.right.bind("<Configure>", lambda e: self.scrolled())
         c.bind("<Configure>", lambda e: (c.itemconfigure(inside, width=e.width), self.scrolled()))
         top.bind("<MouseWheel>", self.wheel)
+        # a green banner that says a plugin is on and has worked; it closes by itself
+        ok_bg, ok_fg = ("#173826", "#7ee2a8") if ui.theme == "dark" else ("#e3f5ea", "#11653a")
+        self.banner = tk.Frame(holder, bg=ok_bg, padx=int(12 * px), pady=int(8 * px))
+        self.banner_title = tk.Label(self.banner, bg=ok_bg, fg=ok_fg, font=("Segoe UI", 10, "bold"), anchor="w", justify="left")
+        self.banner_title.pack(fill="x")
+        self.banner_text = tk.Label(self.banner, bg=ok_bg, fg=ui.fg, anchor="w", justify="left", wraplength=int(560 * px))
+        self.banner_text.pack(fill="x")
+        self.banner.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(int(10 * px), 0))
+        self.banner.grid_remove()
+        self.banner_job = self.watching = None
         self.foot = ui.frame(holder)
-        self.foot.grid(row=1, column=0, columnspan=2, sticky="w", pady=(int(10 * px), 0))
+        self.foot.grid(row=2, column=0, columnspan=2, sticky="w", pady=(int(10 * px), 0))
         self.fill()
+
+    # ---- the banner ----------------------------------------------------------------------------------------
+    def cheer(self, title, text="", secs=7):
+        """Show the banner; secs None keeps it up, until it is shown again or let go."""
+        if self.banner_job is not None:
+            self.top.after_cancel(self.banner_job)
+            self.banner_job = None
+        self.banner_title.configure(text="✓  " + title)
+        self.banner_text.configure(text=text)
+        self.banner_text.pack(fill="x") if text else self.banner_text.pack_forget()
+        self.banner.grid()
+        if secs:
+            self.banner_job = self.top.after(int(secs * 1000), self.unbanner)
+
+    def unbanner(self):
+        if self.banner_job is not None:
+            self.top.after_cancel(self.banner_job)
+        self.banner_job = self.watching = None
+        if self.banner.winfo_exists():
+            self.banner.grid_remove()
+
+    def showing(self):
+        """Whether the viewer has a picture or video that plugins work on, and if it is a video."""
+        a = self.app
+        if not (getattr(a, "path", None) or getattr(a, "live", None)) or getattr(a, "card_args", None) or \
+                getattr(a, "mode", "") == "model" or not getattr(a, "frames", True):
+            return None
+        return "video" if getattr(a, "video", None) is not None else "picture"
+
+    def on_now(self, plugins, title, changed=False, before=None):
+        """Plugins were just turned on, or their settings changed: say so, and why they don't work yet if they don't.
+        Those that will work on the picture are watched until they have, by follow()."""
+        names = ", ".join(p.name for p in plugins)
+        shown = self.showing()
+        if not any(p.manifest["pictures"] for p in plugins):
+            self.cheer(title, "Pick one of its commands, then press Proceed.")
+        elif not self.mgr.on:
+            self.cheer(title, "Plugins as a whole are off, so it doesn't run yet: tick Use plugins at the top, or press W.", 12)
+        elif shown is None:
+            self.cheer(title, "It works on the next picture or video you open.")
+        elif shown == "video" and not any(self.mgr.for_video(p) for p in plugins):
+            self.cheer(title, "It works on photos. Tick For videos, cameras and streams too to use it on this video.", 12)
+        else:
+            run = [p for p in plugins if p.manifest["pictures"] and (shown != "video" or self.mgr.for_video(p))]
+            before = before or {}
+            self.watching = {"runs": {p: before.get(p, p.runs) for p in run}, "since": time.monotonic(), "title": title,
+                             "names": names, "changed": changed, "what": shown}
+            self.cheer(title, "Working on the %s…" % shown, None)
+
+    def follow(self):
+        """From poll(): once every plugin watched has done a picture, the banner says so, with how long it took."""
+        w = self.watching
+        if not w:
+            return
+        if any(p.error or p.out for p in w["runs"]):  # the red line under its name says what went wrong
+            self.unbanner()
+            return
+        done = [p for p, n in w["runs"].items() if p.runs > n]
+        if len(done) == len(w["runs"]):
+            self.watching = None
+            ms = sum(p.ms or 0 for p in done)
+            took = "%.0f ms" % ms if ms < 10000 else "%.1f s" % (ms / 1000)
+            what = "The new settings are in use" if w["changed"] else "The picture is done"
+            self.cheer(w["title"].replace(" is on", " is on and working").replace(" are on", " are on and working"),
+                       "%s: %s, in %s." % (what, w["names"], took) if len(done) > 1 else "%s, in %s." % (what, took))
+        else:
+            secs = time.monotonic() - w["since"]
+            if secs >= 2:
+                self.banner_text.configure(text="Working on the %s…  %d s%s" % (
+                    w["what"], secs, "  (the first time, a plugin can take a while to start)" if secs >= 10 else ""))
 
     def scrolled(self):
         """After the settings or the window changed size: what can be scrolled, and the bar only when it is needed."""
@@ -432,6 +513,7 @@ class PluginsWindow:
         if self.visible():
             self.follow_theme()
             self.states()
+            self.follow()
             self.poll_job = self.top.after(500, self.poll)
 
     def fill(self):
@@ -655,7 +737,14 @@ class PluginsWindow:
         self.flush()
 
     def switch(self):
-        self.app.set_plugins(self.on.get())
+        on = self.on.get()
+        mine = [p for p in self.mgr.plugins if self.mgr.enabled(p)]
+        before = {p: p.runs for p in mine}
+        self.app.set_plugins(on)
+        if not on:
+            self.unbanner()
+        elif mine:
+            self.on_now(mine, ("%s is on" % mine[0].name) if len(mine) == 1 else "Plugins are on", before=before)
 
     def toggle(self):
         p = self.cur
@@ -674,6 +763,7 @@ class PluginsWindow:
         if not on:  # off at once: Proceed is there so that nothing slow starts before it is set up, and off starts nothing
             self.armed = None
             self.base["enabled"] = False
+            self.unbanner()  # it no longer says that something works
             if self.mgr.enabled(p):
                 self.mgr.enable(p, False)
                 self.now()
@@ -740,6 +830,7 @@ class PluginsWindow:
         if p is None or not self.pending():
             return "break"
         act = self.armed
+        before = {p: p.runs}
         self.forget()
         if d != b:
             it = self.mgr.item(p)
@@ -756,6 +847,14 @@ class PluginsWindow:
         self.details()
         if act and self.mgr.enabled(p):
             self.app.plugin_action(p, act)
+            label = next((a["label"] for a in p.manifest["actions"] if a["key"] == act), act).rstrip(".…")
+            if p.busy:  # it started; the viewer opens what it makes
+                self.cheer("%s started" % label, "%s is at work. What it makes opens in the viewer when it is done." % p.name)
+        elif d != b and self.mgr.enabled(p):
+            if not b["enabled"]:
+                self.on_now([p], "%s is on" % p.name, before=before)
+            else:
+                self.on_now([p], "New settings for %s" % p.name, changed=True, before=before)
         return "break"
 
     def settle(self):
