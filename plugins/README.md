@@ -21,6 +21,7 @@ The plugins beside this file are working examples:
 | `subject` | Segmentation that changes the picture and its depth map |
 | `sam3d` | An action with a window of its own, that makes 3D models from the picture and opens them |
 | `world_gen` | Actions that start another program (Windows PowerShell, with `world.ps1`) and open the 3D world it writes |
+| `worldgen_ai` | Actions that run another app's own Python (WorldGen's, with `make_world.py`) for minutes, and open the Gaussian splats or mesh it saves |
 
 ## The smallest one
 
