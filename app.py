@@ -23,7 +23,7 @@ import time
 import traceback
 
 APP_NAME = "LeiaSR Viewer"
-APP_VERSION = "1.34.0"
+APP_VERSION = "1.34.1"
 APP_RELEASED = "2026-12-16"  # the day APP_VERSION came out: change both together
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
