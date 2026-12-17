@@ -532,6 +532,7 @@ class App(core.Viewer):
         self.link_of = {}  # downloaded file (normcase path) -> the link it came from, for the address box
         self.bar_addr = None  # the address the bottom bar was last given
         self.bar_next = 0.0  # when the bottom bar is next updated
+        self.bar_seen = 0.0  # when the mouse was last at the bottom edge: the bottom bar shows for a while after
         self.live = None  # the camera or stream on screen ("camera:Name" or its link), instead of a file
         self.recorder = None  # Record (R): what is shown, in 3D, to a file or a stream
         self.rec_key = None  # the picture and settings last sent to the recorder
@@ -545,7 +546,7 @@ class App(core.Viewer):
         self.model_scale = min(1.0, max(0.1, float(settings.get("model_scale", 0.5))))
         self.choosing = False  # the Open dialog is on screen
         self.spin = False  # 3D models turn round slowly (Space)
-        self.bare = False  # the controls were hidden with the bottom bar's button: they stay away until asked for
+        self.bare = False  # the controls were hidden with the bottom bar's button: they stay away until it (or T) again
         self.glass = None  # the hourglass, created with the window
         self.dl_busy = None  # (token, text) of a link being downloaded
         self.nav = None  # the navigation tools beside a 3D model, created with the window
@@ -907,15 +908,23 @@ class App(core.Viewer):
         self.change_views(lambda v: v.glide(v.away if v is self.look else lambda: v.reset(self._aspect())))
 
     def hide_controls(self):
-        """The bottom bar's Hide button: nothing but the picture, until a click on it or T."""
+        """The bottom bar's Hide button, on and off: nothing but the picture and, at the bottom edge, the bottom bar,
+        until it is clicked again (or T)."""
+        self.bar_next = 0.0
+        if self.bare:
+            self.bare = False
+            self.glass.say("", 0)  # "Controls hidden" is no longer true
+            self.toolbar.show()
+            self.nav.refresh()
+            return
         self.bare = True
         self.toolbar.hide()
-        self.bar_next = 0.0
-        self.glass.say("Controls hidden. Click the picture or press T to bring them back.")
+        self.bar_seen = time.perf_counter()  # the bar stays a moment, with the button to bring them back
+        self.glass.say("Controls hidden. Move the mouse to the bottom and click the eye, or press T, "
+                       "to bring them back.")
 
     def toggle_nav(self):
-        self.nav.set_on(not self.nav.on or self.bare)
-        self.bare = False
+        self.nav.set_on(not self.nav.on)  # while the controls are hidden, it shows once they are back
         self.settings["navigator"] = self.nav.on
         self._title()
 
@@ -1525,13 +1534,16 @@ class App(core.Viewer):
             return 0
         if msg == core.WM_TIMER and wp == TAP_TIMER and self.toolbar:
             user32.KillTimer(hwnd, TAP_TIMER)
-            self.toolbar.toggle()
+            if self.bare:  # the controls stay hidden: the bottom bar comes, with the button that brings them back
+                self.bar_seen, self.bar_next = time.perf_counter(), 0.0
+            else:
+                self.toolbar.toggle()
             return 0
-        if msg == WM_MOUSEMOVE and self.toolbar:  # the mouse at the top or bottom edge brings the toolbar
+        if msg == WM_MOUSEMOVE and self.toolbar:  # only the bottom edge answers the mouse: it brings the bottom bar
             y = ctypes.c_short(lp >> 16 & 0xFFFF).value
             edge = max(48 * self.toolbar.scale(), self.client_size()[1] * 0.06)
-            if self.zone is None and (y < edge or y > self.client_size()[1] - edge):
-                self.toolbar.show()
+            if self.zone is None and y > self.client_size()[1] - edge:
+                self.bar_seen = time.perf_counter()
         if msg in (core.WM_SIZE, WM_MOVE, core.WM_EXITSIZEMOVE) and self.toolbar:
             if msg == core.WM_SIZE and wp == 1:  # minimized
                 self.toolbar.hide()
@@ -1645,7 +1657,10 @@ class App(core.Viewer):
             self.settings["format"] = self.format_choice
             self.reload()
         elif vk == ord("T"):
-            self.toolbar.toggle()
+            if self.bare:  # as the bottom bar's eye: the controls come back
+                self.hide_controls()
+            else:
+                self.toolbar.toggle()
         elif vk == ord("E"):
             self.export_dialog()
         elif vk == ord("B"):
@@ -2370,11 +2385,13 @@ class App(core.Viewer):
         addr = self.address()
         if addr != self.bar_addr and self.panels.set_address(addr):
             self.bar_addr = addr
-        visible = self.toolbar.visible and not user32.IsIconic(self.hwnd)
+        if self.panels.bar is not None and self.panels.bar.busy():
+            self.toolbar.last_use = self.bar_seen = now  # typing, dragging or the mouse there keeps it up
+        # with the toolbar, or by itself while the mouse is at the bottom edge or on it, and a moment after
+        wanted = self.toolbar.visible or now - self.bar_seen < toolbar.HIDE_AFTER
+        visible = wanted and self.zone is None and not user32.IsIconic(self.hwnd)
         if not visible and self.panels.bar is None:
             return
-        if self.panels.bar is not None and self.panels.bar.busy():
-            self.toolbar.last_use = now  # typing or dragging there keeps the toolbar up
         s = self.toolbar.scale()
         cw, ch = self.client_size()
         o = wt.POINT(0, 0)

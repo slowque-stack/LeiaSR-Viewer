@@ -174,7 +174,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <p>All controls lie on top of the picture as flat, ordinary 2D, so they stay sharp. They come when you need them and go away by themselves.</p>
 <section id="toolbar" data-index="toolbar; All buttons; Fewer buttons; pinning the toolbar; hiding the toolbar">
 <h3>The toolbar</h3>
-<p>Click or tap the picture, press <kbd>T</kbd>, or move the mouse to the top or bottom edge. Click the picture again, or press <kbd>T</kbd>, to hide it. Without use it goes after 5 seconds, unless you press <strong>Pin</strong>.</p>
+<p>Click or tap the picture, or press <kbd>T</kbd>. The mouse at the bottom edge brings only the bottom bar. Click the picture again, or press <kbd>T</kbd>, to hide it. Without use it goes after 5 seconds, unless you press <strong>Pin</strong>.</p>
 <p>At first you see the buttons used most. <strong>All buttons</strong> brings the rest, and <strong>Fewer</strong> goes back; your choice is kept. Dimmed buttons don't apply to what is on screen. Hold <strong>3D</strong>, <strong>Focus</strong>, <strong>Conv</strong>, <strong>Zoom</strong> or <strong>±10 s</strong> to keep stepping.</p>
 <p>The line under the buttons shows the file, its layout and the current settings, the same as the title bar. <a href="#buttons">Every toolbar button</a> is explained further down.</p>
 <figure><img src="images/toolbar.png" alt="The toolbar with all its buttons in five rows, and the help bubble of the Save as button" loading="lazy"><figcaption>The toolbar with all buttons. The mouse rests on Save as, which shows its help bubble.</figcaption></figure>
@@ -191,7 +191,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 <section id="hide" data-index="hiding all controls; controls, hiding; picture only">
 <h3>Seeing only the picture</h3>
-<p>The crossed-out eye at the right end of the bottom bar hides the toolbar, the bar and the navigation tools. They stay away, even when the mouse moves to an edge. Click or tap the picture, or press <kbd>T</kbd>, to bring them back.</p>
+<p>The crossed-out eye at the right end of the bottom bar hides the toolbar and the navigation tools. They stay away, whatever the mouse does and also when you tap the picture, until you press that button again (now an open eye) or <kbd>T</kbd>. The bottom bar itself still comes when the mouse is at the bottom edge, or you tap the picture.</p>
 </section>
 <section id="bubbles" data-index="help bubbles; tooltips; help button; F1 key">
 <h3>Help inside the viewer</h3>
@@ -960,6 +960,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE890;</i>3D scene</td><td>For 2D photos: Apple SHARP turns the photo into a real 3D scene, and each eye sees it from where it is. Move your head to look around the objects a little; the sides the photo doesn&#x27;t show can&#x27;t be seen. Needs SHARP set up (Stereo3D Studio&#x27;s is found on its own) and an NVIDIA GPU. The first look at a photo takes a few seconds; it is kept for next time. With Apple Depth Pro 2 picked as the depth model (D), the scene takes its depth.</td><td>G,  K look-around on / off</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8B9;</i>3D, 2D</td><td>Show the picture flat in 2D, or in 3D again. In 2D both eyes see the same view; your 3D settings are kept for when you switch back.</td><td>3</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xEA86;</i>Plugins</td><td>Extra processing for pictures and videos, such as upscaling, sharpening or cutting out the subject: turn plugins on, set them up, and install more. Lit while they are used.</td><td>J,  W with / without</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE721;</i>AI search</td><td>Chat with an AI model from Ollama: ask it to make a picture, or to find YouTube videos or pictures on the web, and pick what it finds to see it here. Shown while the Ollama chat plugin is on (J).</td><td></td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE71F;</i>Zoom −</td><td>Make the picture or the 3D model smaller; inside a scene, walk back. Hold to keep going.</td><td>−, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8A3;</i>Zoom +</td><td>Make the picture or the 3D model bigger; inside a scene, walk forward. Hold to keep going. Drag a picture that is zoomed in to see another part.</td><td>+, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7A8;</i>Zoom zone</td><td>Press it, then drag a rectangle on the picture: that part fills the window. Works for pictures and videos, in 2D and 3D, for panoramas and for 3D models.</td><td>Z</td></tr>
@@ -978,6 +979,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE740;</i>Full screen, Window</td><td>Switch between full screen and a window. Double-tapping the picture does the same.</td><td>F11 or double-click</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7C4;</i>On top</td><td>Keep the viewer above other windows, even when you work in another program. Tap again to turn it off. Kept for next time.</td><td>A</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE897;</i>Help</td><td>Open the full help in your web browser, with contents, an index and search. It works without the internet.</td><td>Ctrl+F1</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE946;</i>About</td><td>What LeiaSR Viewer is, its version and when it came out, and whether a newer version is on GitHub, with an offer to update. It also shows when the viewer starts, unless you untick Show this at start.</td><td></td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE765;</i>Keys</td><td>Show or hide the list of keys.</td><td>F1</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE712;</i>All buttons, Fewer</td><td>Switch between the short toolbar, with the buttons used most while watching, and the toolbar with every button. Kept for next time.</td><td></td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE718;</i>Pin</td><td>Keep the toolbar on screen. When it is not pinned, it hides after 5 seconds without use; tap the picture to bring it back.</td><td></td></tr>

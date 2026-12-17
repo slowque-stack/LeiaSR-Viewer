@@ -340,8 +340,10 @@ BAR_TIPS = {
     "snap": ("Snapshot", "Copy the frame on screen to the clipboard as a picture, to paste into another program.", "F12"),
     "full": ("Full screen", "Fill the whole monitor with the picture.", "F11, or double-click the picture"),
     "window": ("Back to a window", "Leave full screen.", "F11, or double-click the picture"),
-    "hide": ("Hide the controls", "Leave only the picture: the toolbar, this bar and the navigation tools go away. "
-             "Click or tap the picture, or press T, to bring them back.", ""),
+    "hide": ("Hide the controls", "Leave only the picture: the toolbar and the navigation tools go away, and stay away "
+             "until you press this again. This bar comes back when the mouse is at the bottom edge, or you tap the "
+             "picture.", "T"),
+    "unhide": ("Show the controls", "Bring back the toolbar and the navigation tools.", "T"),
     "mute": ("Mute", "Turn the viewer's sound off.", "M"),
     "unmute": ("Sound on", "Turn the viewer's sound on again.", "M"),
     "vol": ("Volume", "Drag it, or turn the mouse wheel over it. It sets only the viewer's sound, not Windows' volume.", ""),
@@ -405,6 +407,7 @@ class BottomBar:
         self.snap_bs = icon_pair("", 3, lambda: self.app.snapshot())  # camera
         self.full_bs = icon_pair("", 4, lambda: self.app.set_fullscreen(not self.app.fullscreen))
         self.hide_bs = icon_pair("\uED1A", 5, lambda: self.app.hide_controls())  # a crossed-out eye
+        self.bare = False  # what the hide button shows: an eye while the controls are hidden
         self.full = None
         self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
         self.entry.grid(row=1, column=0, sticky="ew", ipady=5)
@@ -434,7 +437,7 @@ class BottomBar:
         self.vol.bind("<ButtonRelease-1>", lambda e: self.give_back())
         for w in self.volume_parts:
             w.bind("<MouseWheel>", self.vol_wheel)
-        for widgets, key in ((self.zone_bs, lambda: "zone"), (self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "hide"), ((self.open_b,), lambda: "open"),
+        for widgets, key in ((self.zone_bs, lambda: "zone"), (self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "unhide" if self.app.bare else "hide"), ((self.open_b,), lambda: "open"),
                              ((self.layer_b,), lambda: "layer"),
                              (self.full_bs, lambda: "window" if self.app.fullscreen else "full"),
                              ((self.sound_b,), lambda: "unmute" if self.app.muted else "mute"),
@@ -526,6 +529,10 @@ class BottomBar:
             self.row_shown = not self.row_shown
             self._show((self.row,), self.row_shown)
             self._show(self.zone_bs[1:] + self.full_bs[1:] + self.snap_bs[1:] + self.hide_bs[1:], not self.row_shown)
+        if self.app.bare != self.bare:
+            self.bare = self.app.bare
+            for b in self.hide_bs:  # Segoe Fluent: an eye brings the controls back, a crossed-out eye hides them
+                b.configure(text="" if self.bare else "")
         if self.app.fullscreen != self.full:
             self.full = self.app.fullscreen
             for b in self.full_bs:  # Segoe Fluent: back to window / full screen

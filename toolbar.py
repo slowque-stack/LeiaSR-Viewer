@@ -3,7 +3,7 @@ Touch toolbar: every viewer command as a big button, for Windows tablets without
 
 A separate popup window owned by the 3D window, so Windows draws it on top in plain 2D and
 the lenticular weave underneath is untouched. It drops down at the top of the picture when
-you tap the picture (or move the mouse to the top edge, or press T) and hides again after a
+you tap the picture (or press T; the mouse at an edge brings only the bottom bar) and hides again after a
 few seconds unless it is pinned. Buttons are drawn with Pillow (Segoe Fluent Icons glyphs)
 and hit-tested here; touch arrives as mouse clicks.
 """
