@@ -24,6 +24,7 @@ import traceback
 
 APP_NAME = "LeiaSR Viewer"
 APP_VERSION = "1.33.1"
+APP_RELEASED = "2026-12-16"  # the day APP_VERSION came out: change both together
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA", APP_DIR), APP_NAME)
@@ -91,6 +92,7 @@ import waiting  # noqa: E402
 import picture  # noqa: E402
 import dialogs  # noqa: E402
 import scenefile  # noqa: E402
+import splash  # noqa: E402
 import clipboard  # noqa: E402
 import download  # noqa: E402
 import panels  # noqa: E402
@@ -327,6 +329,8 @@ TOOLBAR_TIPS = {
               "window.", "B"),
     "full": ("Full screen", "Switch between full screen and a window. Double-tapping the picture does "
              "the same.", "F11 or double-click"),
+    "about": ("About", "What LeiaSR Viewer is, its version and when it came out, and whether a newer version is on GitHub, "
+              "with an offer to update. It also shows when the viewer starts, unless you untick Show this at start.", ""),
     "help": ("Help", "Open the full help in your web browser, with contents, an index and search. It works without "
              "the internet.", "Ctrl+F1"),
     "keys": ("Keys", "Show or hide the list of keys.", "F1"),
@@ -509,6 +513,7 @@ class App(core.Viewer):
         self.slide_tick = time.perf_counter()
         self.export = None  # the running export: its Converter
         self.toolbar = None  # touch toolbar, created with the window
+        self.splash = None  # the splash screen and About, once the viewer runs
         self.skip_up = False
         self.export_status = ""
         self.export_clear = 0.0  # when to take a finished export's message off the title
@@ -822,6 +827,7 @@ class App(core.Viewer):
                lambda: "Window" if self.fullscreen else "Full screen", lambda: self.set_fullscreen(not self.fullscreen)),
              B("ontop", "", "On top", lambda: self.set_on_top(not self.on_top), toggled=lambda: self.on_top),
              B("help", "\uE897", "Help", self.open_help),
+             B("about", "\uE946", "About", lambda: self.splash and self.splash.about()),
              B("keys", "\uE765", "Keys", lambda: key(VK_F1)),
              B("mini", lambda: "\uE712" if self.toolbar.mini else "\uE70E",
                lambda: "All buttons" if self.toolbar.mini else "Fewer", mini),
@@ -2898,6 +2904,16 @@ class App(core.Viewer):
     def close_pressed(self):
         self.ask_quit()
 
+    def client_rect(self):
+        """The 3D window's inside on the screen: (left, top, width, height) in pixels."""
+        o = wt.POINT(0, 0)
+        user32.ClientToScreen(self.hwnd, ctypes.byref(o))
+        return (o.x, o.y) + tuple(self.client_size())
+
+    def quit_for_update(self):
+        """The update is ready to be put in place: close without asking, so that it can start."""
+        self.running = False
+
     def ask_quit(self):
         """Quit, Esc, the window's X and Alt+F4: close the viewer, after asking. No is the answer that Enter gives, so a key hit by accident
         changes nothing."""
@@ -4103,6 +4119,9 @@ class App(core.Viewer):
             self.open_layers(more)
         threading.Thread(target=scenefile.clean, args=(self.UNPACKED,), daemon=True).start()
         self.toolbar.show()  # shown at start so touch users find it; it hides itself
+        self.splash = splash.Splash(self, APP_NAME, APP_VERSION, APP_RELEASED, resource("app.ico"), APP_DIR,
+                                    os.path.join(DATA_DIR, "update.log"))
+        self.splash.at_start()
         print("[LeiaSR] %s %s ready on %dx%d monitor" % (APP_NAME, APP_VERSION, self.mon["w"], self.mon["h"]),
               flush=True)
         msg = wt.MSG()
