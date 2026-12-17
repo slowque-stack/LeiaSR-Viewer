@@ -16,6 +16,7 @@ import io
 import json
 import os
 import queue
+import random
 import re
 import threading
 import time
@@ -27,6 +28,8 @@ from . import services as sv
 TITLE = "AI search – Ollama"  # the viewer finds the window by this, to bring it to the front
 SD_WEBUI = "Stable Diffusion web UI"
 NO_PICTURE_MODEL = "(none from Ollama)"
+COMFY = "ComfyUI \u00b7 "  # before a checkpoint's name, or "workflow " and a file's
+COMFY_DOWN = "ComfyUI (start it, then \u21bb)"
 MODES = [("ask", "Ask AI"), ("make", "Make a picture"), ("youtube", "YouTube"), ("pictures", "Pictures")]
 HINTS = {"ask": "Ask anything, or say “show me…”, “make a picture of…”, “find videos of…”",
          "make": "Describe the picture to make",
@@ -296,19 +299,33 @@ class Chat:
 
     # ---- models ----------------------------------------------------------------------------------------
     def load_models(self):
-        self.later(lambda: self.set_status("Asking Ollama for its models…"))
-        chat, pictures = self.ollama.models()
-        self.later(lambda: self.show_models(chat, pictures))
+        """Ollama's models, and ComfyUI's checkpoints; one of them not running doesn't keep the other away."""
+        self.later(lambda: self.set_status("Asking Ollama and ComfyUI for their models…"))
+        failed = None
+        try:
+            chat, pictures = self.ollama.models()
+        except sv.Failed as e:
+            chat, pictures, failed = [], [], e
+        try:
+            comfy = [COMFY + c for c in sv.ComfyUI(self.p["comfy_url"]).checkpoints()]
+        except sv.Failed:
+            comfy = [COMFY_DOWN]
+        flow = self.p["comfy_workflow"].strip().strip('"')
+        if flow:
+            comfy.insert(0, COMFY + "workflow " + os.path.basename(flow))
+        self.later(lambda: self.show_models(chat, pictures + comfy + [SD_WEBUI]))
+        if failed is not None:
+            raise failed
 
-    def show_models(self, chat, pictures):
+    def show_models(self, chat, kinds):
         want = self.model.get() or self.p["model"]
         self.model.configure(values=chat)
         self.model.set(want if want in chat else chat[0] if chat else "")
-        kinds = pictures + [SD_WEBUI] if pictures else [NO_PICTURE_MODEL, SD_WEBUI]
         want = self.image_model.get() or self.p["image_model"]
         self.image_model.configure(values=kinds)
         self.image_model.set(want if want in kinds else kinds[0])
-        if not chat:
+        pictures = [k for k in kinds if k not in (SD_WEBUI, COMFY_DOWN)]
+        if not chat and self.ollama.caps:
             self.say("Ollama has no chat model yet. Get one with “ollama pull gemma3” in a terminal, then press "
                      "↻. YouTube and Pictures work without one.", "bad")
         self.set_status("%d chat model%s, %d picture model%s" % (len(chat), "" if len(chat) == 1 else "s",
@@ -320,7 +337,7 @@ class Chat:
         if self.model.get() and self.model.get() != self.p["model"]:
             out["model"] = self.model.get()
         im = self.image_model.get()
-        if im and im != NO_PICTURE_MODEL and im != self.p["image_model"]:
+        if im and im not in (NO_PICTURE_MODEL, COMFY_DOWN) and im != self.p["image_model"]:
             out["image_model"] = im
         opened = "As a new layer" if self.layers.get() else "In place of what is on screen"
         if opened != self.p["open"]:
@@ -444,22 +461,42 @@ class Chat:
         kind = self.image_model.get()
         if not kind or kind == NO_PICTURE_MODEL:
             raise sv.Failed("Ollama has no picture model. Its image models, such as x/z-image-turbo, run on Macs "
-                            "only for now. On Windows, pick the Stable Diffusion web UI (AUTOMATIC1111 or Forge, "
-                            "started with --api) under Pictures by.")
+                            "only for now. On Windows, pick ComfyUI or the Stable Diffusion web UI under Pictures by.")
+        if kind == COMFY_DOWN:
+            raise sv.Failed("ComfyUI isn't running at %s. Start it (run_nvidia_gpu.bat in its folder), wait until it "
+                            "says it is ready, and press \u21bb." % self.p["comfy_url"])
         p = self.p
         self.later(lambda: self.set_busy(True, text="Making the picture with %s…" % kind))
         t = time.perf_counter()
         if kind == SD_WEBUI:
-            data = sv.sd_webui_picture(p["sd_url"], prompt, p["width"], p["height"], p["steps"])
+            data = sv.sd_webui_picture(p["sd_url"], prompt, p["width"], p["height"], p["steps"], p["negative"])
+        elif kind.startswith(COMFY):
+            data = self.comfy(kind[len(COMFY):], prompt)
         else:
             def progress(done, total):
                 self.later(lambda: self.set_status("Making the picture with %s: %d%%" % (kind, done * 100 // max(1, total))))
             data = self.ollama.picture(kind, prompt, p["width"], p["height"], p["steps"], progress)
         path = self.save(data, prompt)
         secs = time.perf_counter() - t
-        item = {"title": prompt, "url": path, "thumb": path, "sub": "%s · %.0f s" % (kind, secs)}
+        shown = re.sub(r"\.(safetensors|ckpt|json)$", "", kind)  # without the file's ending
+        item = {"title": prompt, "url": path, "thumb": path, "sub": "%s · %.0f s" % (shown, secs)}
         self.later(lambda: self.cards([item], "Made in %.0f s, and open in the viewer:" % secs))
         self.open(path, "made a picture")
+
+    def comfy(self, what, prompt):
+        """A picture from ComfyUI: around a checkpoint, or with the workflow file in the settings."""
+        p = self.p
+        args = (prompt, p["negative"], int(p["width"]) // 8 * 8, int(p["height"]) // 8 * 8, int(p["steps"]),
+                random.randrange(1 << 48))
+        if what.startswith("workflow "):
+            wf = sv.ComfyUI.from_file(p["comfy_workflow"], *args)
+        else:
+            wf = sv.ComfyUI.basic(what, *args)
+
+        def progress(secs):
+            self.later(lambda: self.set_status("Making the picture with ComfyUI: %d s (its window shows the steps)"
+                                               % secs))
+        return sv.ComfyUI(p["comfy_url"]).picture(wf, progress, lambda: self.closed)
 
     def save(self, data, prompt):
         folder = os.path.expandvars(self.p["folder"].strip()) or os.path.join(os.path.expanduser("~"), "Pictures",

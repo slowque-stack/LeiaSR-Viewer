@@ -1,4 +1,5 @@
-"""What the AI search window talks to: Ollama (chat and pictures), YouTube and two picture libraries.
+"""What the AI search window talks to: Ollama (chat and pictures), ComfyUI and the Stable Diffusion web UI (pictures),
+YouTube and two picture libraries.
 
 Only Python's standard library, so that it runs in any Python the viewer picks for the plugin. Each function blocks;
 the window calls them from a thread of its own.
@@ -6,7 +7,9 @@ the window calls them from a thread of its own.
 
 import base64
 import json
+import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -127,10 +130,12 @@ class Ollama:
         return base64.b64decode(image.split(",", 1)[-1])
 
 
-def sd_webui_picture(url, prompt, width, height, steps):
+def sd_webui_picture(url, prompt, width, height, steps, negative=""):
     """A picture from AUTOMATIC1111's or Forge's Stable Diffusion web UI, started with --api."""
     url = (url or "http://127.0.0.1:7860").strip().rstrip("/")
     body = {"prompt": prompt, "width": int(width), "height": int(height)}
+    if negative:
+        body["negative_prompt"] = negative
     if steps:
         body["steps"] = int(steps)
     try:
@@ -140,6 +145,173 @@ def sd_webui_picture(url, prompt, width, height, steps):
     if not out.get("images"):
         raise Failed("The Stable Diffusion web UI gave back no picture")
     return base64.b64decode(out["images"][0].split(",", 1)[-1])
+
+
+# ---- ComfyUI ---------------------------------------------------------------------------------------------------
+# checkpoints in ComfyUI's list that don't make pictures from words: 3D, video, segmentation, poses
+NOT_PICTURES = re.compile(r"(?i)(hunyuan[-_]?3d|hunyuan3d|^sam\d|sam\d\.|sdpose|ltx|svd|wan2|video|hy3d|trellis)")
+
+
+class ComfyUI:
+    """ComfyUI's own server (python main.py, or run_nvidia_gpu.bat), on its address. A picture is made either with a
+    small workflow of its own around one checkpoint, or with a workflow saved from ComfyUI with Export (API)."""
+
+    def __init__(self, url):
+        url = (url or "").strip().rstrip("/") or "http://127.0.0.1:8188"
+        self.url = url if re.match(r"(?i)^https?://", url) else "http://" + url
+
+    def checkpoints(self):
+        """The checkpoints that make pictures from words; Failed when ComfyUI isn't running."""
+        try:
+            info = _get_json(self.url + "/object_info/CheckpointLoaderSimple", timeout=4)
+        except Exception as e:
+            raise Failed(_said(e, "ComfyUI at " + self.url))
+        names = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        return [n for n in names if not NOT_PICTURES.search(os.path.basename(n))]
+
+    @staticmethod
+    def basic(ckpt, prompt, negative, width, height, steps, seed):
+        """Text to picture around one checkpoint, in ComfyUI's API format. Flux takes cfg 1 and its own guidance."""
+        flux = "flux" in ckpt.lower()
+        wf = {
+            "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
+            "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["ckpt", 1]}},
+            "neg": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["ckpt", 1]}},
+            "latent": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+            "sample": {"class_type": "KSampler", "inputs": {
+                "seed": seed, "steps": steps or (20 if flux else 28), "cfg": 1.0 if flux else 6.0,
+                "sampler_name": "euler" if flux else "dpmpp_2m", "scheduler": "simple" if flux else "karras",
+                "denoise": 1.0, "model": ["ckpt", 0], "positive": ["pos", 0], "negative": ["neg", 0],
+                "latent_image": ["latent", 0]}},
+            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["ckpt", 2]}},
+            "save": {"class_type": "SaveImage", "inputs": {"filename_prefix": "LeiaSR_AI_search", "images": ["decode", 0]}},
+        }
+        if flux:
+            wf["guide"] = {"class_type": "FluxGuidance", "inputs": {"guidance": 3.5, "conditioning": ["pos", 0]}}
+            wf["sample"]["inputs"]["positive"] = ["guide", 0]
+        return wf
+
+    @staticmethod
+    def from_file(path, prompt, negative, width, height, steps, seed):
+        """A workflow saved with Export (API). Inputs that say %prompt%, %negative%, %width%, %height%, %steps% or %seed%
+        get those; without %prompt%, the text of what goes into the sampler's "positive" gets the words, and the empty
+        latent the size, and every seed a new one."""
+        try:
+            with open(os.path.expandvars(path.strip().strip('"')), encoding="utf-8") as f:
+                wf = json.load(f)
+        except (OSError, ValueError) as e:
+            raise Failed("The ComfyUI workflow can't be read: %s" % e)
+        if not isinstance(wf, dict) or "nodes" in wf and "links" in wf:
+            raise Failed("The ComfyUI workflow is in the format ComfyUI keeps for itself. In ComfyUI, save it with "
+                         "Workflow > Export (API), and pick that file")
+        values = {"%prompt%": prompt, "%negative%": negative, "%width%": width, "%height%": height, "%seed%": seed,
+                  "%steps%": steps or None}
+        placed = False
+        for node in wf.values():
+            ins = node.get("inputs", {}) if isinstance(node, dict) else {}
+            for k, v in list(ins.items()):
+                if isinstance(v, str) and v.strip() in values and values[v.strip()] is not None:
+                    ins[k] = values[v.strip()]
+                    placed = placed or v.strip() == "%prompt%"
+                elif isinstance(v, str) and "%prompt%" in v:
+                    ins[k] = v.replace("%prompt%", prompt)
+                    placed = True
+        if placed:
+            return wf
+        texts = 0
+        for node in wf.values():
+            ins = node.get("inputs", {}) if isinstance(node, dict) else {}
+            pos = ins.get("positive")
+            if isinstance(pos, list) and texts == 0:
+                texts += _set_text(wf, pos[0], prompt)
+            for k in ("seed", "noise_seed"):
+                if isinstance(ins.get(k), int):
+                    ins[k] = seed
+            if "Latent" in node.get("class_type", "") and isinstance(ins.get("width"), int):
+                ins["width"], ins["height"] = width, height
+        if not texts:
+            raise Failed("The ComfyUI workflow has no %prompt% and no sampler with a text for its positive input: "
+                         "write %prompt% in the text box where the words go, and export it again")
+        return wf
+
+    def picture(self, wf, progress, stop=lambda: False):
+        """Run a workflow, and the PNG bytes of the first picture it saved. progress(seconds)."""
+        try:
+            out = _get_json(self.url + "/prompt", data={"prompt": wf, "client_id": "leiasr-ai-search"}, timeout=30)
+        except urllib.error.HTTPError as e:
+            raise Failed(_comfy_error(e))
+        except Exception as e:
+            raise Failed(_said(e, "ComfyUI at " + self.url) + ". Is ComfyUI running?")
+        pid = out.get("prompt_id")
+        if not pid:
+            raise Failed("ComfyUI didn't take the workflow: %s" % str(out)[:300])
+        t = time.time()
+        while time.time() - t < 3600:
+            time.sleep(0.8)
+            if stop():
+                raise Failed("Stopped")
+            progress(time.time() - t)
+            try:
+                hist = _get_json(self.url + "/history/" + pid, timeout=15).get(pid)
+            except Exception as e:
+                raise Failed(_said(e, "ComfyUI"))
+            if not hist:
+                continue
+            status = hist.get("status") or {}
+            if status.get("status_str") == "error":
+                why = next((m[1].get("exception_message") for m in status.get("messages", [])
+                            if m and m[0] == "execution_error"), None)
+                raise Failed("ComfyUI failed: %s" % (why or "see ComfyUI's window").strip())
+            if not status.get("completed", True):
+                continue
+            images = [im for o in hist.get("outputs", {}).values() for im in o.get("images", [])]
+            images.sort(key=lambda im: im.get("type") != "output")  # saved ones before previews
+            if not images:
+                raise Failed("The ComfyUI workflow made no picture: it needs a Save Image or Preview Image node")
+            im = images[0]
+            q = urllib.parse.urlencode({"filename": im["filename"], "subfolder": im.get("subfolder", ""),
+                                        "type": im.get("type", "output")})
+            with _open(self.url + "/view?" + q, timeout=60) as r:
+                return r.read()
+        raise Failed("ComfyUI took more than an hour")
+
+
+def _set_text(wf, node_id, text):
+    """The words into the text node behind a sampler's positive input (through nodes such as FluxGuidance)."""
+    seen = set()
+    while node_id in wf and node_id not in seen:
+        seen.add(node_id)
+        ins = wf[node_id].get("inputs", {})
+        for k in ("text", "prompt", "positive", "text_g"):
+            if isinstance(ins.get(k), str):
+                ins[k] = text
+                if "text_l" in ins and isinstance(ins["text_l"], str):
+                    ins["text_l"] = text
+                return 1
+        link = next((v for v in ins.values() if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str)), None)
+        if link is None:
+            return 0
+        node_id = link[0]
+    return 0
+
+
+def _comfy_error(e):
+    """What ComfyUI said about a workflow it refused, plainly."""
+    try:
+        body = json.loads(e.read().decode("utf-8", "replace"))
+    except Exception:
+        return "ComfyUI refused the workflow (%d)" % e.code
+    err = body.get("error") or {}
+    msg = err.get("message", "") if isinstance(err, dict) else str(err)
+    for node in (body.get("node_errors") or {}).values():
+        for ne in node.get("errors", []):
+            msg += "; %s: %s" % (node.get("class_type", "a node"), ne.get("details") or ne.get("message"))
+            break
+        break
+    msg = re.sub(r"(not in) \[.*", r"\1 ComfyUI's list", msg)  # not its whole list of files
+    if "ckpt_name" in msg or "not in" in msg.lower():
+        msg += ". Press ↻ to get ComfyUI's list again"
+    return "ComfyUI refused the workflow: " + msg
 
 
 # ---- YouTube -------------------------------------------------------------------------------------------------
