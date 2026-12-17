@@ -123,7 +123,7 @@ class Ollama:
         except Exception as e:
             raise Failed(_said(e, "Ollama"))
         if not image:
-            raise Failed("%s gave back no picture. Is it an image generation model (such as x/z-image-turbo)?" % model)
+            raise Failed("%s gave back no picture. Is it an image generation model?" % model)
         return base64.b64decode(image.split(",", 1)[-1])
 
 

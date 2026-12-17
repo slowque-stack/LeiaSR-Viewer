@@ -26,7 +26,7 @@ from . import services as sv
 
 TITLE = "AI search – Ollama"  # the viewer finds the window by this, to bring it to the front
 SD_WEBUI = "Stable Diffusion web UI"
-NO_PICTURE_MODEL = "(none: ollama pull x/z-image-turbo)"
+NO_PICTURE_MODEL = "(none from Ollama)"
 MODES = [("ask", "Ask AI"), ("make", "Make a picture"), ("youtube", "YouTube"), ("pictures", "Pictures")]
 HINTS = {"ask": "Ask anything, or say “show me…”, “make a picture of…”, “find videos of…”",
          "make": "Describe the picture to make",
@@ -443,8 +443,9 @@ class Chat:
     def make(self, prompt):
         kind = self.image_model.get()
         if not kind or kind == NO_PICTURE_MODEL:
-            raise sv.Failed("Ollama has no picture model. Get one with “ollama pull x/z-image-turbo” in a terminal "
-                            "and press ↻, or pick the Stable Diffusion web UI.")
+            raise sv.Failed("Ollama has no picture model. Its image models, such as x/z-image-turbo, run on Macs "
+                            "only for now. On Windows, pick the Stable Diffusion web UI (AUTOMATIC1111 or Forge, "
+                            "started with --api) under Pictures by.")
         p = self.p
         self.later(lambda: self.set_busy(True, text="Making the picture with %s…" % kind))
         t = time.perf_counter()
