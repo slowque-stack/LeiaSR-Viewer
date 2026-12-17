@@ -1,0 +1,31 @@
+{
+  "api": 1,
+  "id": "ollama_chat",
+  "name": "Ollama chat (AI search)",
+  "version": "1.0",
+  "author": "LeiaSR Viewer",
+  "description": "Chat with an AI model from Ollama on this PC, and let it make pictures or find YouTube videos and pictures on the web; pick a result to see it in the viewer. Once it is on, the toolbar has an AI search button. Needs Ollama (ollama.com) with a chat model; to make pictures, an Ollama image model such as x/z-image-turbo, or the Stable Diffusion web UI.",
+  "runtime": "process",
+  "pictures": false,
+  "needs": "tkinter (any Python from python.org has it); Pillow for thumbnails",
+  "pythons": ["%LOCALAPPDATA%\\Programs\\Python\\Python313\\python.exe", "%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe", "%LOCALAPPDATA%\\Programs\\Python\\Python311\\python.exe"],
+  "actions": [
+    {"key": "chat", "label": "AI search…", "picture": false, "help": "Opens the chat window. The AI search button on the toolbar does the same."}
+  ],
+  "params": [
+    {"key": "host", "label": "Ollama's address", "type": "text", "default": "http://127.0.0.1:11434"},
+    {"key": "model", "label": "Chat model", "type": "text", "default": "", "help": "Picked in the chat window; empty: the first one Ollama has."},
+    {"key": "image_model", "label": "Picture model", "type": "text", "default": "", "help": "An Ollama image model, or Stable Diffusion web UI. Picked in the chat window."},
+    {"key": "sd_url", "label": "Stable Diffusion web UI", "type": "text", "default": "http://127.0.0.1:7860", "help": "AUTOMATIC1111 or Forge, started with --api; used when it is the picture model."},
+    {"key": "width", "label": "Picture width", "type": "int", "default": 1024, "min": 256, "max": 2048, "step": 64},
+    {"key": "height", "label": "Picture height", "type": "int", "default": 1024, "min": 256, "max": 2048, "step": 64},
+    {"key": "steps", "label": "Steps", "type": "int", "default": 0, "min": 0, "max": 100, "help": "0: what the model thinks best."},
+    {"key": "source", "label": "Pictures from", "type": "choice", "choices": ["Openverse", "Wikimedia Commons"], "default": "Openverse", "help": "Both have pictures that are free to use, with their licences."},
+    {"key": "results", "label": "Results", "type": "int", "default": 12, "min": 4, "max": 30},
+    {"key": "youtube_3d", "label": "Prefer 3D videos", "type": "bool", "default": false, "help": "Adds “3D SBS” to YouTube searches."},
+    {"key": "see_picture", "label": "Show it the picture", "type": "bool", "default": true, "help": "Models that can see get the picture on screen, so you can ask about it."},
+    {"key": "open", "label": "Open results", "type": "choice", "choices": ["In place of what is on screen", "As a new layer"], "default": "In place of what is on screen"},
+    {"key": "folder", "label": "Save pictures in", "type": "text", "default": "", "help": "Empty: Pictures\\AI search."},
+    {"key": "system", "label": "Extra instructions", "type": "text", "default": "", "help": "Added to what the model is told, such as “answer in German”."}
+  ]
+}

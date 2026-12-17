@@ -14,6 +14,7 @@ Binary messages on stdin / stdout, each a 4-byte little-endian length, a JSON he
   -> {"op": "depth", "rgb": [h, w], "depth": [h, w], ...} + RGB uint8 + float32 depth
   <- {"ok": true, "rgb": ..., "depth": ...} + the ones that are not null
   -> {"op": "action", "key": "...", "rgb": [h, w], ...} + RGB uint8
+  <- {"show": {"open": [...], "layers": bool, "note": "..."}}           (any number, while the action runs)
   <- {"ok": true, "result": {...} or null}
 
 This file needs only NumPy, and has to run in other Python versions than the viewer's.
@@ -25,6 +26,7 @@ import json
 import os
 import struct
 import sys
+import threading
 import traceback
 
 import numpy as np
@@ -39,6 +41,17 @@ class Context:
         self.id = ident
         self.folder = folder  # where its files are
         self.data = data      # where it may keep files of its own, such as downloaded models
+        self.shower = None    # set by whoever runs it, while an action is running
+
+    def show(self, open=(), layers=False, note=""):
+        """While an action runs (a chat window, say): the viewer opens these files or web links now, and the action
+        goes on. layers: as new layers, else the first in place of what is on screen. note: a few words to show.
+        From any thread."""
+        shower = self.shower
+        if shower is None:
+            raise RuntimeError("ctx.show works only while an action is running")
+        item = action_result({"open": open, "layers": layers, "note": note})
+        shower({"open": item["open"], "layers": item["layers"], "note": item["note"]})
 
     def log(self, text):
         print("[plugin %s] %s" % (self.id, text), flush=True)
@@ -82,7 +95,7 @@ class Context:
         return out
 
 
-def make(folder, entry, ident, data):
+def make(folder, entry, ident, data, ctx_out=None):
     """Load a plugin's code and make its Plugin. It is a package of its own, so that it can use its other files with
     "from . import other" and two plugins with files of the same name don't get in each other's way."""
     name = "leiasr_plugin_" + "".join(c if c.isalnum() else "_" for c in ident)
@@ -95,7 +108,10 @@ def make(folder, entry, ident, data):
     if not hasattr(module, "Plugin"):
         raise RuntimeError("%s has no class named Plugin" % entry)
     os.makedirs(data, exist_ok=True)
-    plugin = module.Plugin(Context(ident, folder, data))
+    ctx = Context(ident, folder, data)
+    if ctx_out is not None:
+        ctx_out.append(ctx)
+    plugin = module.Plugin(ctx)
     if not hooks(plugin):
         raise RuntimeError("its Plugin class has no image, depth or action method")
     return plugin
@@ -193,8 +209,10 @@ def main():
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     inp = sys.stdin.buffer
+    lock = threading.Lock()  # ctx.show may come from the plugin's own threads
+    ctxs = []
     try:
-        plugin = make(a.folder, a.entry, a.id, a.data)
+        plugin = make(a.folder, a.entry, a.id, a.data, ctxs)
     except Exception as e:
         traceback.print_exc()
         write_msg(out, {"ready": False, "error": "%s: %s" % (type(e).__name__, e)})
@@ -207,8 +225,17 @@ def main():
         try:
             rgb, depth = unpack(head, data)
             if head["op"] == "action":
-                result = action_result(plugin.action(head["key"], rgb, head["params"], head["info"]))
-                write_msg(out, {"ok": True, "result": result})
+                def shower(item):
+                    with lock:
+                        write_msg(out, {"show": item})
+                ctxs[0].shower = shower
+                try:
+                    result = action_result(plugin.action(head["key"], rgb, head["params"], head["info"]))
+                finally:
+                    with lock:
+                        ctxs[0].shower = None
+                with lock:
+                    write_msg(out, {"ok": True, "result": result})
                 continue
             if head["op"] == "image":
                 new, d = plugin.image(rgb, head["params"], head["info"]), None
@@ -218,7 +245,8 @@ def main():
                                     None if d is None else check_depth(d)))
         except Exception as e:
             traceback.print_exc()
-            write_msg(out, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+            with lock:
+                write_msg(out, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
     if hasattr(plugin, "close"):
         plugin.close()
 

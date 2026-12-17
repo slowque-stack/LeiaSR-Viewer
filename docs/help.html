@@ -646,7 +646,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </ol>
 <p>To switch a plugin off, click its ☑ in the list. That takes effect at once, without <strong>Proceed</strong>. <strong>Close</strong> (<kbd>Esc</kbd>) closes the window.</p>
 <p><kbd>W</kbd> switches all plugins off and on again, so that you can compare. The title bar lists the ones in use. Turning a plugin on in the list puts them on again.</p>
-<section id="pluginlist" data-index="Enhance plugin; Subject plugin; Upscale plugins; ESRGAN; ComfyUI upscale models; SeedVR2; SAM 3D plugin">
+<section id="pluginlist" data-index="Enhance plugin; Subject plugin; Upscale plugins; ESRGAN; ComfyUI upscale models; SeedVR2; SAM 3D plugin; Ollama chat plugin">
 <h3>The plugins that come along</h3>
 <div class="wide"><table>
 <tr><th>Plugin</th><th>What it does</th><th>What it needs</th></tr>
@@ -658,6 +658,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td>SAM 3D</td><td>Turns things and people in the picture into 3D models with SAM 3D Objects and SAM 3D Body. It doesn't change the picture: see <a href="#sam3d">below</a>.</td><td>SAM 3D Studio with its models downloaded. It finds its Python in <code>D:\AI\SAM3D</code> and a few other places by itself. A graphics card with about 12 GB.</td></tr>
 <tr><td>3D World</td><td>Makes a 3D world with land, water, trees, rocks and clouds, and opens it as a 3D model. Its buttons are <strong>Make a world</strong> (Meadow, Mountains, Islands, Desert, Snow or Alien, from a seed) and <strong>World from the picture</strong> (the picture's colours, with its brightness as the height). The worlds are saved as <code>.obj</code> files. It doesn't change the picture.</td><td>Windows PowerShell, which comes with Windows.</td></tr>
 <tr><td>WorldGen</td><td>Makes a whole scene to look around in, with you in the middle of it, using the AI models of WorldGen. Its buttons are <strong>World from the words</strong> (what <strong>Describe it</strong> says) and <strong>World from the picture</strong> (the picture on screen, carried on all around you). It opens as Gaussian splats or a mesh, after a few minutes. The worlds are saved in WorldGen's <code>outputs</code> folder, a <code>scene_…</code> folder for each, as WorldGen's <code>demo.py</code> makes them. It doesn't change the picture.</td><td>WorldGen with its own Python, and an NVIDIA graphics card with about 10 GB or more. Set <strong>WorldGen's path</strong> to its folder if it isn't in <code>G:\AI\WorldGen</code>.</td></tr>
+<tr><td>Ollama chat (AI search)</td><td>Puts an <strong>AI search</strong> button on the toolbar: a chat with an AI model that makes pictures and finds YouTube videos and pictures on the web, for you to see in the viewer. See <a href="#aisearch">below</a>. It doesn't change the picture.</td><td><a href="https://ollama.com">Ollama</a> with a chat model. To make pictures, an Ollama image model such as <code>x/z-image-turbo</code>, or the Stable Diffusion web UI (AUTOMATIC1111 or Forge) started with <code>--api</code>.</td></tr>
 </table></div>
 <p>No models are included. The upscalers take a second or more for each picture (SeedVR2 20 seconds or more, and a minute or two the first time), so they are off for videos unless you tick <strong>For videos, cameras and streams too</strong>. A plugin that is slower than the video makes it skip pictures; the sound stays in time.</p>
 </section>
@@ -670,6 +671,16 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li>Choose how the result opens, and press <strong>Make 3D</strong>.</li>
 </ol>
 <p>The scene opens in the viewer, every part placed as in the photo. Each run gets a folder in SAM 3D Studio's <code>outputs</code>, with the scene, every object's mesh and splat, and the bodies' poses. The first run loads the models, which takes a minute or two; they stay loaded and leave the graphics card after 10 minutes without use. <strong>Stop</strong> stops after the part it is working on.</p>
+</section>
+<section id="aisearch" data-index="AI search; Ollama; chat; making pictures with AI; image generation; YouTube search; searching pictures on the web; Openverse; Wikimedia Commons">
+<h3>AI search: chat, make pictures, find videos</h3>
+<p>Turn on <strong>Ollama chat (AI search)</strong> in the Plugins window (<kbd>J</kbd>). The toolbar then has an <strong>AI search</strong> button, also on the short toolbar; it opens a chat window beside the viewer. Pressed again, it brings that window to the front.</p>
+<ul>
+<li><strong>Chat model</strong> lists the models Ollama has on this PC; <strong>Pictures by</strong> its image models, and the Stable Diffusion web UI. <strong>↻</strong> asks Ollama again, after you pulled a new one.</li>
+<li><strong>Ask AI</strong>: talk to the model. When you ask it to make a picture, or to show or find something, it does that itself. Models that can see also get the picture on screen, so you can ask about it.</li>
+<li><strong>Make a picture</strong>, <strong>YouTube</strong> and <strong>Pictures</strong> skip the model: your words go straight to the picture model, to YouTube, or to a search of free pictures (Openverse or Wikimedia Commons, with their licences shown).</li>
+</ul>
+<p>Click a result to see it in the viewer: a YouTube video plays as any <a href="#youtube">YouTube link</a> does, and a picture is downloaded and shown in 3D. A picture that was made opens at once, and is saved in <code>Pictures\AI search</code>. Tick <strong>As a new layer</strong> to keep what is on screen. The chat goes on while you watch; <strong>New chat</strong> starts again. The chat models, the address of Ollama and the picture size are in the plugin's settings.</p>
 </section>
 <section id="pluginadd" data-index="installing a plugin; plugins folder; writing a plugin">
 <h3>Adding more</h3>

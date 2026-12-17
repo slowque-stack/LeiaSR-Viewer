@@ -159,6 +159,7 @@ class Plugin:
         self.late = False
         self.python = ""   # the Python its process was started with
         self.busy = False  # an action is running
+        self.ctx = None    # its Context, when it runs inline
         self.manifest = {"params": [], "runtime": "inline", "video": False, "version": "", "author": "", "description": "",
                          "needs": "", "entry": "", "timeout": 120.0, "actions": [], "pythons": [], "pictures": True}
         try:
@@ -192,7 +193,9 @@ class Plugin:
         m = self.manifest
         t = time.perf_counter()
         if not self.process():
-            self.code = pw.make(self.folder, m["entry"], self.id, self.data)
+            ctxs = []
+            self.code = pw.make(self.folder, m["entry"], self.id, self.data, ctxs)
+            self.ctx = ctxs[0]
             self.hooks = pw.hooks(self.code)
         else:
             if not python:
@@ -267,7 +270,7 @@ class Plugin:
                 proc.kill()
             return
         try:
-            code, self.code, self.hooks = self.code, None, None
+            code, self.code, self.hooks, self.ctx = self.code, None, None, None
             if hasattr(code, "close"):
                 try:
                     code.close()
@@ -292,9 +295,11 @@ class Plugin:
             self.hooks = None
             self._start(python)
 
-    def act(self, key, rgb, params, info, python):
+    def act(self, key, rgb, params, info, python, show=None):
         """One of its actions on a picture: {"open": [paths], "layers": bool, "note": text, "params": {...}} or None.
-        It may show windows and wait for you, so it has no time limit; its pictures wait meanwhile."""
+        It may show windows and wait for you, so it has no time limit; its pictures wait meanwhile.
+        show(item): what it asks the viewer to open while it is still at work (ctx.show), from this thread."""
+        show = show or (lambda item: None)
         self.busy = True
         try:
             with self.lock:
@@ -308,10 +313,20 @@ class Plugin:
                         pass
                     head = {"op": "action", "key": key, "params": params, "info": info}
                     head, _ = self._talk(pw.message(head, None if rgb is None else pw.check_rgb(rgb), None), None)
+                    while "show" in head:  # ctx.show: open it now, and go on waiting for the action's end
+                        try:
+                            show(pw.action_result(head["show"]))
+                        except Exception:
+                            traceback.print_exc()
+                        head, _ = self._talk(None, None)
                     if not head.get("ok"):
                         raise RuntimeError(head.get("error", "no reason given"))
                     return head.get("result")
-                return pw.action_result(self.code.action(key, None if rgb is None else rgb.copy(), params, info))
+                self.ctx.shower = show
+                try:
+                    return pw.action_result(self.code.action(key, None if rgb is None else rgb.copy(), params, info))
+                finally:
+                    self.ctx.shower = None
         finally:
             self.busy = False
 

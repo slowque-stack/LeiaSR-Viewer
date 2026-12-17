@@ -234,8 +234,9 @@ def _blit(hwnd, image, size):
 
 class Button:
     def __init__(self, key, glyph, label, action, enabled=None, toggled=None, repeat=False, tip=None,
-                 why_off=None):
+                 why_off=None, shown=None):
         self.key, self.glyph, self.label, self.action = key, glyph, label, action
+        self.shown = shown or (lambda: True)  # False: left out of the toolbar for now
         self.enabled = enabled or (lambda: True)
         self.toggled = toggled or (lambda: False)
         self.repeat = repeat
@@ -256,8 +257,8 @@ class Toolbar:
         self.full_groups = groups  # [[Button, ...], ...]
         self.mini_groups = mini_groups or groups  # the short toolbar: the same Button objects
         self.mini = False
-        self.groups = groups
-        self.buttons = [b for g in groups for b in g]
+        self.groups = self._shown(groups)
+        self.buttons = [b for g in self.groups for b in g]
         self.hwnd = None
         self.visible = False
         self.pinned = False
@@ -317,10 +318,16 @@ class Toolbar:
             self._tip_off()
             user32.ShowWindow(self.hwnd, SW_HIDE)
 
+    @staticmethod
+    def _shown(groups):
+        """The groups without the buttons that are left out for now, and without groups left empty."""
+        out = [[b for b in g if b.shown()] for g in groups]
+        return [g for g in out if g]
+
     def set_mini(self, mini):
         """Show the short toolbar (the everyday buttons) or the full one."""
         self.mini = mini
-        self.groups = self.mini_groups if mini else self.full_groups
+        self.groups = self._shown(self.mini_groups if mini else self.full_groups)
         self.buttons = [b for g in self.groups for b in g]
         for b in (b for g in self.full_groups + self.mini_groups for b in g):
             b.rect = (0, 0, 0, 0)  # a button the other toolbar has is no longer on screen
@@ -391,6 +398,9 @@ class Toolbar:
     def refresh(self):
         """Redraw if anything shown changed, and keep the toolbar at the top of the picture."""
         if not self.visible or not self.hwnd:
+            return
+        if self._shown(self.mini_groups if self.mini else self.full_groups) != self.groups:
+            self.set_mini(self.mini)  # a button came or went; set_mini calls refresh again
             return
         s = self.scale()
         cw, ch = self.app.client_size()

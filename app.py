@@ -140,6 +140,8 @@ shell32.DragQueryFileW.restype = wt.UINT
 shell32.DragFinish.argtypes = [wt.HANDLE]
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
 user32.IsIconic.argtypes = [wt.HWND]
+user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowW.restype = wt.HWND
 VK_CONTROL, VK_F1, VK_F7, VK_TAB = 0x11, 0x70, 0x76, 0x09
 HISTORY_MAX, HISTORY_SHOWN = 30, 20
 # formats that make one picture, with their menu letters (all different, so one key picks)
@@ -314,6 +316,9 @@ TOOLBAR_TIPS = {
               "Stereo3D Studio): sharp, detailed depth on an NVIDIA GPU, for research use only. Kept for next time.", "D"),
     "plugins": ("Plugins", "Extra processing for pictures and videos, such as upscaling, sharpening or cutting out the "
                 "subject: turn plugins on, set them up, and install more. Lit while they are used.", "J,  W with / without"),
+    "aisearch": ("AI search", "Chat with an AI model from Ollama: ask it to make a picture, or to find YouTube videos or "
+                 "pictures on the web, and pick what it finds to see it here. Shown while the Ollama chat plugin is on "
+                 "(J).", ""),
     "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
              "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
     "savescene": ("Save scene", "Save all layers with their places, the light and your view in a scene file, and open that later as "
@@ -334,8 +339,11 @@ TOOLBAR_TIPS = {
     "hide": ("Hide the toolbar", "Hide the toolbar now. Tap the picture to bring it back.", "T"),
     "quit": ("Quit", "Close LeiaSR Viewer, after asking. Your settings are kept.", "Esc"),
 }
+# The AI search button: shown while this plugin is on; its window has this title
+AI_SEARCH_PLUGIN = "ollama_chat"
+AI_SEARCH_TITLE = "AI search \u2013 Ollama"
 # The short toolbar: the buttons used most while watching, by key, in groups
-TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light", "plugins"],
+TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light", "plugins", "aisearch"],
                 ["undo", "redo", "clear"], ["copy", "paste", "save"], ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
@@ -784,7 +792,9 @@ class App(core.Viewer):
                toggled=lambda: self.scene_on),
              B("flat", "\uE8B9", lambda: "2D" if self.flat else "3D", self.toggle_flat, has_view,
                lambda: self.flat),
-             B("plugins", "\uEA86", "Plugins", self.plugins_window, toggled=lambda: bool(self.plugins.active(False)))],
+             B("plugins", "\uEA86", "Plugins", self.plugins_window, toggled=lambda: bool(self.plugins.active(False))),
+             B("aisearch", "\uE721", "AI search", self.ai_search, toggled=lambda: bool(self.ai_search_plugin() and
+               self.ai_search_plugin().busy), shown=lambda: self.ai_search_plugin() is not None)],
             [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), can_zoom, repeat=True),
              B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), can_zoom, repeat=True),
              B("zone", "\uE7A8", "Zoom zone", self.pick_zone, can_zoom, lambda: self.zone is not None),
@@ -1008,6 +1018,27 @@ class App(core.Viewer):
         self.show_note(("plugins on: %s" % names if names else "no plugin is turned on: press J") if on else "without plugins")
         self.plugins_changed()
 
+    def ai_search_plugin(self):
+        """The Ollama chat plugin, while it is turned on; else None."""
+        mgr = self.plugins
+        if not mgr.on:
+            return None
+        return next((p for p in mgr.plugins if p.id == AI_SEARCH_PLUGIN and mgr.enabled(p)), None)
+
+    def ai_search(self):
+        """The AI search button: the Ollama chat window, or that window to the front when it is open already."""
+        p = self.ai_search_plugin()
+        if p is None:
+            self.show_note("AI search: turn on the Ollama chat plugin first (J)")
+            return
+        if p.busy:
+            hwnd = user32.FindWindowW(None, AI_SEARCH_TITLE)
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.SetForegroundWindow(hwnd)
+                return
+        self.plugin_action(p, "chat")
+
     def plugin_action(self, p, key):
         """One of a plugin's actions on the picture on screen, as F12 copies it. The plugin may show a window of its own
         and take its time: the viewer goes on meanwhile, and opens the files it gives back.
@@ -1038,7 +1069,8 @@ class App(core.Viewer):
         def work():
             try:
                 rgb = None if src is None else np.ascontiguousarray(convert.render("2d", src, opts, None)[0][1])
-                result = p.act(key, rgb, params, info, python)
+                result = p.act(key, rgb, params, info, python,
+                               lambda item: self.inbox.put({"cmd": "plugin_show", "plugin": p, "label": label, "item": item}))
                 self.inbox.put({"cmd": "plugin_done", "plugin": p, "label": label, "result": result})
             except Exception as e:
                 traceback.print_exc()
@@ -1065,16 +1097,22 @@ class App(core.Viewer):
             if self.panels and self.panels.plugins is not None and self.panels.plugins.cur is p:
                 self.panels.plugins.forget()
                 self.panels.plugins.details()
-        paths = [os.path.abspath(f) for f in result.get("open", []) if os.path.exists(f)]
-        if result.get("open") and not paths:
+        self.plugin_open(label, result)
+
+    def plugin_open(self, label, result):
+        """Open what a plugin's action gave back, or asked for with ctx.show while at work: files, and web links (pictures,
+        videos, YouTube), as new layers or in place of what is on screen."""
+        items = [f if download.is_url(f) else os.path.abspath(f) for f in result.get("open", [])
+                 if download.is_url(f) or os.path.exists(f)]
+        if result.get("open") and not items:
             self.show_note("%s: the files it made are not there" % label)
-        elif paths:
+        elif items:
             if result.get("layers", True):
-                self.open_layers(paths)
+                self.open_layers(items)
             else:
-                self.open(paths[0])
-                if paths[1:]:
-                    self.open_layers(paths[1:])
+                self.open_address(items[0])
+                if items[1:]:
+                    self.open_layers(items[1:])
         if result.get("note"):
             self.show_note(result["note"], 8)
 
@@ -3940,6 +3978,8 @@ class App(core.Viewer):
             self.show_note(msg["text"], 12)
             if msg.get("plugin") is not None and self.panels and self.panels.plugins is not None:
                 self.panels.plugins.failed(msg["plugin"], msg["text"])
+        elif cmd == "plugin_show":
+            self.plugin_open(msg["label"], msg["item"])
         elif cmd == "plugin_done":
             msg["plugin"].busy = False
             self.plugin_done(msg["plugin"], msg["label"], msg["result"])

@@ -22,6 +22,7 @@ The plugins beside this file are working examples:
 | `sam3d` | An action with a window of its own, that makes 3D models from the picture and opens them |
 | `world_gen` | Actions that start another program (Windows PowerShell, with `world.ps1`) and open the 3D world it writes |
 | `worldgen_ai` | Actions that run another app's own Python (WorldGen's, with `make_world.py`) for minutes, and open the Gaussian splats or mesh it saves |
+| `ollama_chat` | A chat window that stays open (Ollama, YouTube and picture searches) and opens what you pick with `ctx.show` while it does; its id puts an AI search button on the toolbar |
 
 ## The smallest one
 
@@ -80,7 +81,9 @@ A plugin can also have commands that you start yourself, such as "make a 3D mode
 - An action that needs no picture, such as one that makes something new, says `"picture": false` in `plugin.json`: it can then be started with nothing open, and gets `None` as `rgb` when nothing is.
 - **`key`** says which action was pressed. **`rgb`** is the picture on screen, as F12 copies it: the frame you see of a video, the left view of a stereo file. **`p`** has your settings. **`info`** has `path`, and also `window`, the viewer's window handle, and `colors`, the viewer's colours by name (`bg`, `fg`, `btn`, `btn_hi`, `on`, `on_fg`, `field`, `track`, `accent`, `dim`, `bad`, `theme`), for windows of your own.
 - It may take as long as it needs, with no time limit, and show windows. Show them only from a `"process"` plugin, in `action` itself (tkinter works): in the viewer's process they would get in the way of its own. The viewer goes on meanwhile.
-- It returns `None`, or a dict with any of: `open`, files for the viewer to open (pictures, videos, 3D models, scenes); `layers`, `true` to open them as new layers, `false` to open the first in place of what is on screen; `note`, a few words to show; `params`, new values of your settings, to keep them.
+- It returns `None`, or a dict with any of: `open`, files or web links for the viewer to open (pictures, videos, 3D models, scenes); `layers`, `true` to open them as new layers, `false` to open the first in place of what is on screen; `note`, a few words to show; `params`, new values of your settings, to keep them.
+
+While an action runs, it can have the viewer open things at once, and go on: `ctx.show(open, layers=False, note="")`, with files or web links (pictures, videos, YouTube pages) in `open`. It works from any thread, so a window can open what you pick in it while it stays open.
 
 A plugin with only actions sets `"pictures": false` in `plugin.json`, so that pictures don't go through it. 3D models don't go through plugins at all, and Apple SHARP scenes are made from the original photo.
 
@@ -95,6 +98,7 @@ When something goes wrong, raise an exception with a message the user can act on
 | `ctx.folder` | your plugin's folder |
 | `ctx.data` | a folder where you may keep files, such as downloaded models |
 | `ctx.log(text)` | writes to the log |
+| `ctx.show(open, layers, note)` | while an action runs: the viewer opens these files or web links now, see [Actions](#actions) |
 | `ctx.session(path, shape)` | an ONNX Runtime session on the GPU. Give the input's shape when the model leaves it open: DirectML is much faster with a fixed one. |
 | `ctx.tiled(rgb, fn, tile, overlap, fixed)` | puts a picture through `fn` in pieces, for models that can't take all of it |
 
