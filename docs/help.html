@@ -175,11 +175,11 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <section id="toolbar" data-index="toolbar; All buttons; Fewer buttons; pinning the toolbar; hiding the toolbar">
 <h3>The toolbar</h3>
 <p>Click or tap the picture, or press <kbd>T</kbd>. The mouse at the bottom edge brings only the bottom bar. Click the picture again, or press <kbd>T</kbd>, to hide it. Without use it goes after 5 seconds, unless you press <strong>Pin</strong>.</p>
-<p>At first you see the buttons used most, without those that the <a href="#bar">bar under the picture</a> has, such as play, the next file and the volume. <strong>All buttons</strong> brings the rest, and <strong>Fewer</strong> goes back; your choice is kept. Dimmed buttons don't apply to what is on screen. Hold <strong>3D</strong>, <strong>Focus</strong>, <strong>Conv</strong> or <strong>Zoom</strong> to keep stepping.</p>
+<p>At first you see the buttons used most, without those that the <a href="#bar">bar under the picture</a> has, such as play, the next file, the volume and the 2D / 3D switch. <strong>All buttons</strong> brings the rest, and <strong>Fewer</strong> goes back; your choice is kept. Dimmed buttons don't apply to what is on screen. Hold <strong>3D</strong>, <strong>Focus</strong>, <strong>Conv</strong> or <strong>Zoom</strong> to keep stepping.</p>
 <p>The line under the buttons shows the file, its layout and the current settings, the same as the title bar. <a href="#buttons">Every toolbar button</a> is explained further down.</p>
 <figure><img src="images/toolbar.png" alt="The toolbar with all its buttons in four rows, and the help bubble of the Save as button" loading="lazy"><figcaption>The toolbar with all buttons. The mouse rests on Save as, which shows its help bubble.</figcaption></figure>
 </section>
-<section id="bar" data-index="bottom bar; address box; timeline; Open link button; Add layer button; volume; player buttons; play; pause; Quit button">
+<section id="bar" data-index="bottom bar; address box; timeline; Open link button; Add layer button; volume; player buttons; play; pause; 2D / 3D button; Quit button">
 <h3>The bar under the picture</h3>
 <p>This bar comes and goes with the toolbar. It has:</p>
 <ul>
@@ -187,6 +187,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li>The <strong>player's buttons</strong>: the previous file, 10 seconds back, play or pause, 10 seconds ahead, and the next file. For a picture, play starts a <strong>slideshow</strong> of its folder, and then pauses it; <kbd>F5</kbd> ends it. For a 3D model or a panorama, it turns it slowly. Dimmed buttons don't apply to what is on screen.</li>
 <li>For videos, a <strong>timeline</strong>: drag it or click it to jump.</li>
 <li>The <strong>speaker</strong>, which mutes, and the <strong>volume</strong>: drag it, or turn the wheel over it. With a picture on screen, it sets the sound for the videos that follow.</li>
+<li><strong>3D</strong> or <strong>2D</strong> (<kbd>3</kbd>), which says how the picture is shown. Press it to <a href="#flat">switch</a>.</li>
 <li><i class="g" aria-hidden="true">&#xE7A8;</i><strong><a href="#zoom">Zoom zone</a></strong> (<kbd>Z</kbd>), <i class="g" aria-hidden="true">&#xE722;</i><strong>Snapshot</strong> (<kbd>F12</kbd>), <i class="g" aria-hidden="true">&#xE740;</i><strong>Full screen</strong> (<kbd>F11</kbd>) <i class="g" aria-hidden="true">&#xE721;</i><strong><a href="#aisearch">AI search</a></strong> (while its plugin is on), <i class="g" aria-hidden="true">&#xED1A;</i><strong>Hide the controls</strong> and <i class="g" aria-hidden="true">&#xE7E8;</i><strong>Quit</strong>, which asks first.</li>
 <li>In a narrow window, the bar leaves out what doesn't fit, such as the volume's slider. The toolbar with <strong>All buttons</strong> then has the buttons that are missing here.</li>
 </ul>
@@ -247,7 +248,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </section>
 <section id="flat" data-index="2D, showing flat; switching 3D off">
 <h3>2D or 3D</h3>
-<p><kbd>3</kbd>, or <strong>3D</strong> on the toolbar, shows the picture flat, with the same view for both eyes, and again in 3D. Your 3D settings are kept.</p>
+<p><kbd>3</kbd>, or the <strong>3D</strong> button in the <a href="#bar">bar under the picture</a>, shows the picture flat, with the same view for both eyes, and again in 3D. The button says which one is on: a white <strong>3D</strong>, or a blue <strong>2D</strong>. Your 3D settings are kept.</p>
 </section>
 <section id="fit" data-index="fit; black bars; crop; stretch">
 <h3>Fit</h3>
@@ -960,7 +961,6 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE777;</i>Reset</td><td>Put convergence back to 0.</td><td>0</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE81E;</i>AI Small</td><td>The model that makes depth for 2D photos and videos. Small is fast and comes with the app. Large gives finer, more detailed depth but is several times slower, and is downloaded once (about 1.3 GB) the first time you pick it. Large is licensed for non-commercial use only (CC BY-NC 4.0). Apple Depth Pro 2 follows when it is installed (as with Stereo3D Studio): sharp, detailed depth on an NVIDIA GPU, for research use only. Kept for next time.</td><td>D</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE890;</i>3D scene</td><td>For 2D photos: Apple SHARP turns the photo into a real 3D scene, and each eye sees it from where it is. Move your head to look around the objects a little; the sides the photo doesn&#x27;t show can&#x27;t be seen. Needs SHARP set up (Stereo3D Studio&#x27;s is found on its own) and an NVIDIA GPU. The first look at a photo takes a few seconds; it is kept for next time. With Apple Depth Pro 2 picked as the depth model (D), the scene takes its depth.</td><td>G,  K look-around on / off</td></tr>
-<tr><td><i class="g" aria-hidden="true">&#xE8B9;</i>3D, 2D</td><td>Show the picture flat in 2D, or in 3D again. In 2D both eyes see the same view; your 3D settings are kept for when you switch back.</td><td>3</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xEA86;</i>Plugins</td><td>Extra processing for pictures and videos, such as upscaling, sharpening or cutting out the subject: turn plugins on, set them up, and install more. Lit while they are used.</td><td>J,  W with / without</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE71F;</i>Zoom −</td><td>Make the picture or the 3D model smaller; inside a scene, walk back. Hold to keep going.</td><td>−, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8A3;</i>Zoom +</td><td>Make the picture or the 3D model bigger; inside a scene, walk forward. Hold to keep going. Drag a picture that is zoomed in to see another part.</td><td>+, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>

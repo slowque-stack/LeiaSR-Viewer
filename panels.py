@@ -341,6 +341,8 @@ BAR_TIPS = {
              "3D model or a panorama: turn it round slowly, or stop.", "Space (F5 starts and stops a slideshow)"),
     "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video.", "]"),
     "next": ("Next file", "Show the next picture or video in this folder or play list.", "N"),
+    "flat": ("2D or 3D", "Says how the picture is shown. Press it to show it flat in 2D, or in 3D again. Your 3D settings are kept "
+             "for when you switch back.", "3"),
     "aisearch": ("AI search", "Chat with an AI model, and let it make pictures or find videos and pictures to see here. Shown "
                  "while the Ollama chat plugin is on (J).", ""),
     "quit": ("Quit", "Close the viewer, after asking. Your settings are kept.", "Esc"),
@@ -362,7 +364,7 @@ BAR_TIPS = {
 }
 
 
-BAR_WHY_OFF = {"prev": "Open a file first.", "next": "Open a file first.", "play": "Open a file first.",
+BAR_WHY_OFF = {"prev": "Open a file first.", "next": "Open a file first.", "play": "Open a file first.", "flat": "Open a file first.",
                "back": "For videos.", "fwd": "For videos."}
 
 
@@ -414,7 +416,10 @@ class BottomBar:
         self.vol = put(tk.Canvas(self.row, width=130, height=26, highlightthickness=0, cursor="hand2"))
         self.vol_l = put(tk.Label(self.row, width=5, anchor="w"), sticky="w")
         self.volume_parts = (self.sound_b, self.vol, self.vol_l)
-        self.zone_b = icon("\uE7A8", lambda: self.app.pick_zone(), 10)
+        self.players["flat"] = player("flat", "3D", 10)  # in words: it says which of the two is on
+        self.players["flat"].configure(font=("Segoe UI Semibold", 12), width=3, padx=2)
+        self.flat = False
+        self.zone_b = icon("\uE7A8", lambda: self.app.pick_zone())
         self.snap_b = icon("\uE722", lambda: self.app.snapshot())  # camera
         self.full_b = icon("\uE740", lambda: self.app.set_fullscreen(not self.app.fullscreen))
         self.ai_b = player("aisearch", "\uE721")
@@ -547,6 +552,10 @@ class BottomBar:
             self.state = state
             self._player_colors()
             self.players["play"].configure(text="\uE769" if state[1] else "\uE768")
+        if self.app.flat != self.flat:
+            self.flat = self.app.flat
+            self.players["flat"].configure(text="2D" if self.flat else "3D")
+            self._player_colors()
         if self.app.bare != self.bare:
             self.bare = self.app.bare
             # Segoe Fluent: an eye brings the controls back, a crossed-out eye hides them
@@ -606,7 +615,8 @@ class BottomBar:
         """Buttons that don't apply to what is on screen are dimmed."""
         if self.theme and self.state:
             for key, b in self.players.items():
-                b.configure(fg=self.c_text if self.state[0].get(key) else self.c_track)
+                b.configure(fg=self.c_track if not self.state[0].get(key) else
+                            self.c_on if key == "flat" and self.flat else self.c_text)
 
     def _colors(self, theme):
         self.theme = theme

@@ -348,9 +348,9 @@ AI_SEARCH_PLUGIN = "ollama_chat"
 AI_SEARCH_TITLE = "AI search \u2013 Ollama"
 # Buttons the bottom bar has, which shows with the toolbar: the toolbar has them only while the bar, in a narrow window,
 # leaves them out
-BAR_HAS = ("prev", "next", "play", "back", "fwd", "mute", "zone", "full", "aisearch", "quit")
+BAR_HAS = ("prev", "next", "play", "back", "fwd", "mute", "flat", "zone", "full", "aisearch", "quit")
 # The short toolbar: the buttons used most while watching, by key, in groups, without those above
-TOOLBAR_MINI = [["url"], ["model", "flat", "light", "plugins"], ["undo", "redo", "clear"], ["copy", "paste", "save"],
+TOOLBAR_MINI = [["url"], ["model", "light", "plugins"], ["undo", "redo", "clear"], ["copy", "paste", "save"],
                 ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
@@ -2421,7 +2421,7 @@ class App(core.Viewer):
         seeks = self.video is not None and not getattr(self.video, "live", False)
         turns = self.video is None and not self.slideshow and self.turnable() is not None
         can = {"prev": bool(self.path), "next": bool(self.path), "back": seeks, "fwd": seeks,
-               "play": bool(self.path) or self.video is not None or turns}
+               "play": bool(self.path) or self.video is not None or turns, "flat": bool(self.path or self.live)}
         p = self.ai_search_plugin()
         if p is not None:
             can["aisearch"] = True
@@ -2439,6 +2439,8 @@ class App(core.Viewer):
             self.ai_search()
         elif not self._player_state()[0].get(key):
             return
+        elif key == "flat":
+            self.toggle_flat()
         elif key in ("prev", "next"):
             self.step_file(-1 if key == "prev" else 1)
         elif key in ("back", "fwd"):
