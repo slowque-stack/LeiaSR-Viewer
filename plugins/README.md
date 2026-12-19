@@ -127,7 +127,7 @@ Each setting has a `key`, a `label`, a `default`, an optional `help` line, and a
 | `bool` | a tick box |
 | `choice` | `choices`: a list of texts |
 | `file` | `filter`, such as `"*.onnx *.pth"` |
-| `text` | |
+| `text` | `choices`, if it is to be picked from a list: texts, or pairs of `[value, what the list says]`; or `choices_from`: `"voices"`, the voices Windows reads with. `empty` is what the list says for no text. A viewer before 1.36 shows a box to type in. |
 
 ## Inline or in its own process
 

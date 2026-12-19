@@ -18,6 +18,7 @@ runs before someone turned it on.
 
 import ctypes
 import gc
+import base64
 import itertools
 import json
 import os
@@ -105,11 +106,48 @@ def _param(p):
         q["choices"] = [str(c) for c in p["choices"]]
         if not q["choices"]:
             raise ValueError("parameter %s has no choices" % q["key"])
+    elif kind == "text":  # with a list to pick from: texts, or [value, what the list says]
+        q["choices"] = [(str(c[0]), str(c[1])) if isinstance(c, (list, tuple)) else (str(c), str(c)) for c in p.get("choices", [])]
+        q["choices_from"] = str(p.get("choices_from", ""))  # or one this PC has, by its name in LISTS
+        if q["choices_from"] and q["choices_from"] not in LISTS:
+            raise ValueError("parameter %s: choices_from %r is none of %s" % (q["key"], q["choices_from"], ", ".join(LISTS)))
+        q["empty"] = str(p.get("empty", ""))  # what the list says for no text
     elif kind == "file":
         q["filter"] = str(p.get("filter", "*.*"))  # "*.onnx *.pth"
     default = p.get("default", q["choices"][0] if kind == "choice" else q.get("min", PARAM_TYPES[kind]))
     q["default"] = clean(q, default, None)
     return q
+
+
+VOICES = r"""
+$ErrorActionPreference = 'Stop'
+$seen = @{}
+$all = @(foreach ($where in 'Speech', 'Speech_OneCore') {
+    try {
+        $c = New-Object -ComObject SAPI.SpObjectTokenCategory
+        $c.SetId("HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\$where\Voices", $false)
+        foreach ($t in $c.EnumerateTokens()) {
+            $n = $t.GetAttribute('Name')
+            if ($n -and -not $seen[$n]) { $seen[$n] = 1; , @($n, $t.GetDescription()) }
+        }
+    } catch { }
+})
+$json = ConvertTo-Json @($all) -Compress
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+"""
+
+
+def windows_voices():
+    """The voices Windows can read aloud with, as [(name, description with the language)]: those of the desktop and those
+    of the newer speech settings. Asked of Windows PowerShell, as some are not in the registry. Takes about a second."""
+    exe = os.path.expandvars(r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe")
+    r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", VOICES], capture_output=True, timeout=30,
+                       stdin=subprocess.DEVNULL, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    found = json.loads(base64.b64decode(r.stdout).decode("utf-8") or "[]")
+    return sorted(((str(n), re.sub(r"(?<=\w)\(", " (", str(d or n))) for n, d in found), key=lambda v: v[1].lower())
+
+
+LISTS = {"voices": windows_voices}  # what "choices_from" may name
 
 
 def _action(a):

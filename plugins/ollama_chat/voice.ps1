@@ -1,4 +1,4 @@
-# The voice side of AI search, with what Windows has built in (System.Speech): nothing to install, nothing sent away.
+# The voice side of AI search, with what Windows has built in (SAPI, System.Speech): nothing to install, nothing sent away.
 # voice.py starts it with Windows PowerShell:
 #
 #   -Mode speak    reads text (UTF-8) from stdin to its end, and says it. End the process to stop it.
@@ -10,7 +10,7 @@
 # or the loudspeakers, for tests.
 param(
     [ValidateSet("speak", "listen")][string]$Mode = "speak",
-    [string]$Voice = "",      # part of a voice's name; empty: Windows' own choice
+    [string]$Voice = "",      # a voice's name, or part of it; empty: Windows' own choice
     [int]$Rate = 0,           # -10 (slow) to 10 (fast)
     [string]$Language = "",   # of the prompts, such as en-US or de; empty: Windows' own
     [double]$Quiet = 6,
@@ -23,23 +23,37 @@ $in = New-Object System.IO.StreamReader ([Console]::OpenStandardInput()), $utf8
 function Write-Message($m) { $out.WriteLine((ConvertTo-Json $m -Compress)); $out.Flush() }
 
 try {
-    Add-Type -AssemblyName System.Speech
     if ($Mode -eq "speak") {
         $text = $in.ReadToEnd()
-        $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+        # SAPI itself: System.Speech doesn't reach the voices of the newer speech settings (OneCore)
+        $s = New-Object -ComObject SAPI.SpVoice
         if ($Voice) {
-            $all = @($s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name })
-            $hit = $all | Where-Object { $_.IndexOf($Voice, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1
-            if (-not $hit) { throw "There is no voice named '$Voice'. Windows has: $($all -join ', ')." }
-            $s.SelectVoice($hit)
+            $all = @(foreach ($where in "Speech", "Speech_OneCore") {
+                try {
+                    $c = New-Object -ComObject SAPI.SpObjectTokenCategory
+                    $c.SetId("HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\$where\Voices", $false)
+                    foreach ($t in $c.EnumerateTokens()) { $t }
+                } catch { }
+            })
+            $hit = $all | Where-Object { $_.GetAttribute("Name") -eq $Voice } | Select-Object -First 1
+            if (-not $hit) {
+                $hit = $all | Where-Object { $_.GetDescription().IndexOf($Voice, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1
+            }
+            if (-not $hit) { throw "There is no voice named '$Voice'. Pick another in the plugin's settings." }
+            $s.Voice = $hit
         }
         $s.Rate = [Math]::Max(-10, [Math]::Min(10, $Rate))
-        if ($Wav) { $s.SetOutputToWaveFile($Wav) } else { $s.SetOutputToDefaultAudioDevice() }
-        $s.Speak($text)
-        $s.Dispose()
+        if ($Wav) {
+            $file = New-Object -ComObject SAPI.SpFileStream
+            $file.Open($Wav, 3)
+            $s.AudioOutputStream = $file
+        }
+        [void]$s.Speak($text, 16)  # 16: plain text, not XML
+        if ($Wav) { $file.Close() }
         exit 0
     }
 
+    Add-Type -AssemblyName System.Speech
     $have = @([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers())
     if (-not $have) { throw "Windows has no speech recognition installed. Add it in Windows' Settings, under Time & language, Speech." }
     $want = if ($Language) { $Language } else { (Get-UICulture).Name }

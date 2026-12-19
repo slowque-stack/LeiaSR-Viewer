@@ -8,6 +8,7 @@ It has the toolbar's colours, dark or light as Windows is set; Look makes its co
 import ctypes
 import ctypes.wintypes as wt
 import os
+import threading
 import time
 import tkinter as tk
 from tkinter import font as tkfont
@@ -133,6 +134,112 @@ class Look:
             own(top)
             top.lift()
             top.focus_force()
+        return b
+
+    def pick(self, box, var, options, command, own):
+        """As choice, for long lists: it scrolls, and typing the first letters finds a row. options(): [(value, what the list
+        says)], or None while they are still being looked for. b.relabel() shows the value's words once they are known."""
+        shown = tk.StringVar()
+        b = self.button(box, "", lambda: pop(), textvariable=shown, anchor="w", width=44)
+        arrow = tk.Label(b, text="\uE70D", font=("Segoe Fluent Icons", 8), bg=self.btn, fg=self.dim)
+        arrow.place(relx=1.0, rely=0.5, x=-int(8 * self.px), anchor="e")
+        arrow.bind("<ButtonRelease-1>", lambda e: b.invoke())
+        b.list = None
+
+        def rows():
+            """The options, with the value now set among them also when it is not one (a voice that is gone, say)."""
+            o = list(options() or [])
+            return o if any(v == var.get() for v, _ in o) else [(var.get(), var.get() or "…")] + o
+
+        def relabel():
+            if b.winfo_exists():
+                shown.set(next(t for v, t in rows() if v == var.get()))
+        b.relabel = relabel
+        relabel()
+
+        def close(back=True):
+            if b.list is not None:
+                top, b.list = b.list, None
+                top.destroy()
+                if back:
+                    b.focus_set()
+
+        def pop():
+            if b.list is not None:
+                return close()
+            all_rows = rows()
+            top = b.list = tk.Toplevel(b, bg=self.track)
+            top.withdraw()
+            top.overrideredirect(True)
+            inner = tk.Frame(top, bg=self.field)
+            inner.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+            lb = tk.Listbox(inner, height=min(14, len(all_rows)), width=max(len(t) for _, t in all_rows) + 2, bg=self.field,
+                            fg=self.fg, selectbackground=self.on, selectforeground=self.on_fg, activestyle="none",
+                            relief="flat", bd=0, highlightthickness=0, exportselection=False, cursor="hand2")
+            lb.pack(side="left", fill="both", expand=True, padx=(int(8 * self.px), 0))
+            if len(all_rows) > 14:
+                bar = self.scrollbar(top, lb.yview)
+                bar.pack(side="right", fill="y", padx=(0, 1), pady=1)
+                lb.configure(yscrollcommand=bar.set)
+            lb.insert("end", *[t for _, t in all_rows])
+            typed = ["", 0.0]
+
+            def mark(i):
+                i = min(len(all_rows) - 1, max(0, i))
+                lb.selection_clear(0, "end")
+                lb.selection_set(i)
+                lb.see(i)
+
+            def take(e=None):
+                at = lb.curselection()
+                value = all_rows[at[0]][0] if at else var.get()
+                close()
+                if value != var.get():
+                    var.set(value)
+                    relabel()
+                    command()
+                return "break"
+
+            def move(d):
+                mark((lb.curselection() or (0,))[0] + d)
+                return "break"
+
+            def find(e):
+                if not e.char or not e.char.isprintable():
+                    return None
+                now = time.perf_counter()
+                typed[0] = (typed[0] if now - typed[1] < 1.0 else "") + e.char.lower()
+                typed[1] = now
+                i = next((i for i, (_, t) in enumerate(all_rows) if t.lower().startswith(typed[0])), None)
+                if i is None:
+                    i = next((i for i, (_, t) in enumerate(all_rows) if typed[0] in t.lower()), None)
+                if i is not None:
+                    mark(i)
+                return "break"
+            mark(next(i for i, (v, _) in enumerate(all_rows) if v == var.get()))
+            lb.bind("<ButtonRelease-1>", take)
+            lb.bind("<Motion>", lambda e: (lb.selection_clear(0, "end"), lb.selection_set(lb.nearest(e.y))))
+            lb.bind("<MouseWheel>", lambda e: (lb.yview_scroll(int(-e.delta / 120) * 3, "units"), "break")[1])
+            lb.bind("<Key>", find)
+            for key, d in (("<Up>", -1), ("<Down>", 1), ("<Prior>", -13), ("<Next>", 13), ("<Home>", -9999), ("<End>", 9999)):
+                lb.bind(key, lambda e, d=d: move(d))
+            lb.bind("<Return>", take)
+            lb.bind("<Escape>", lambda e: (close(), "break")[1])
+
+            def left():  # to the scroll bar is not away
+                if b.list is top and top.focus_get() is None:
+                    close(False)
+            lb.bind("<FocusOut>", lambda e: top.after(50, left))
+            top.update_idletasks()
+            w, h = max(b.winfo_width(), top.winfo_reqwidth()), top.winfo_reqheight()
+            y = b.winfo_rooty() + b.winfo_height()
+            if y + h > b.winfo_screenheight() - int(48 * self.px) and b.winfo_rooty() > h:
+                y = b.winfo_rooty() - h  # no room under it
+            top.geometry("%dx%d+%d+%d" % (w, h, b.winfo_rootx(), y))
+            top.deiconify()
+            own(top)
+            top.lift()
+            lb.focus_force()
         return b
 
     def slider(self, box, low, high, step, value, command):
@@ -286,6 +393,7 @@ class PluginsWindow:
         self.cur = None       # the plugin whose settings are shown
         self.draft = None     # its settings as set here, used on Proceed: {"enabled", "video", "params", "python"}
         self.base = None      # the same as they are in use
+        self.lists = {}       # what "choices_from" found: {name: [(value, words)]}
         self.armed = None     # the key of the action Proceed runs
         self.proceed_b = self.hint = None
         self.change_job = self.poll_job = None
@@ -683,6 +791,13 @@ class PluginsWindow:
             v = tk.StringVar(value=value)
             w = ui.choice(box, v, q["choices"], lambda: self.set(key, v.get()), self.panels.own)
             w.grid(row=row, column=1, columnspan=2, sticky="w", **pad)
+        elif kind == "text" and (q["choices"] or q["choices_from"]):
+            v = tk.StringVar(value=value)
+            found = self.lists.setdefault(q["choices_from"], []) if q["choices_from"] else q["choices"]
+            w = ui.pick(box, v, lambda: [("", q["empty"] or "(none)")] + found, lambda: self.set(key, v.get()), self.panels.own)
+            w.grid(row=row, column=1, columnspan=2, sticky="w", **pad)
+            if q["choices_from"] and not found:
+                self.look_up(q["choices_from"], w.relabel)
         elif kind == "text":
             v = tk.StringVar(value=value)
             w = ui.entry(box, v)
@@ -702,6 +817,26 @@ class PluginsWindow:
             w = ui.slider(box, q["min"], q["max"], q["step"], value, moved)
             w.grid(row=row, column=1, sticky="ew", **pad)
             shown.grid(row=row, column=2, sticky="e", padx=(int(8 * px), 0))
+
+    def look_up(self, name, then):
+        """A list this PC has, such as its voices, asked for on a thread; then() once it is there."""
+        got = []
+
+        def work():
+            try:
+                got.append(plugin_host.LISTS[name]())
+            except Exception as e:
+                print("[LeiaSR] list of %s: %s" % (name, e), flush=True)
+                got.append([])
+
+        def wait():
+            if not got:
+                self.top.after(100, wait)
+            elif got[0]:
+                self.lists[name][:] = got[0]  # the same list the open settings hold
+                then()
+        threading.Thread(target=work, daemon=True).start()
+        self.top.after(100, wait)
 
     def file_row(self, row, label, var, pattern, changed):
         box, px, ui = self.right, self.px, self.ui

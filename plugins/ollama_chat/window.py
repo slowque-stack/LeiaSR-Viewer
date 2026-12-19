@@ -19,6 +19,7 @@ import os
 import queue
 import random
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -54,8 +55,8 @@ TIPS = {  # title, text, key
     "pictures": ("Pictures", "Search free pictures on the web with your words, without the chat model. Pick one to see "
                  "it in the viewer.", ""),
     "mic": ("Speak", "Say it instead of typing. Your words appear in the box, where you can correct them before you send "
-            "them. Press again to stop; it also stops after a few seconds of quiet. Windows' own speech recognition "
-            "does it on this PC.", "F2"),
+            "them. Press again to stop; it also stops after a few seconds of quiet. Whisper hears you when this PC "
+            "has it, else Windows' own speech recognition, which is far less exact. It all stays on this PC.", "F2"),
     "send": ("Send", "Send what is in the box, to what is picked above the conversation.",
              "Enter (Shift+Enter: a new line)"),
     "speak": ("Read answers aloud", "Windows reads each answer of the chat model to you. Switch it off to silence it. "
@@ -102,6 +103,8 @@ class Chat:
         self.closed = False
         self.speaker = voice.Speaker(lambda key, error: self.later(lambda: self.spoken(error)))
         self.listener = None        # while the microphone is on
+        self.whisper = None         # voice.Whisper, from the first time the microphone is used
+        self.whisper_at = None      # (its Python, its models) once found; False: Windows' speech is used
         self.send_after = False     # Send was pressed while it listened: send once the last phrase is in
         self.answers = 0            # numbers the tags of the answers that can be read aloud
 
@@ -128,6 +131,7 @@ class Chat:
             threading.Thread(target=self.thumb_worker, daemon=True).start()
         self.replay()
         self.background(self.load_models, busy=False)
+        threading.Thread(target=self.find_whisper, daemon=True).start()
         top.after(60, self.poll)
         changed = {}
         try:
@@ -136,8 +140,9 @@ class Chat:
         finally:
             self.closed = True
             self.speaker.stop()
-            if self.listener is not None:
-                self.listener.drop()
+            for v in (self.listener, self.whisper):
+                if v is not None:
+                    v.drop()
             for _ in range(4):
                 self.thumbs.put(None)
             try:
@@ -473,6 +478,32 @@ class Chat:
             self.speaker.stop()
         self.set_status("Answers are read aloud" if self.speak.get() else "Answers are not read aloud")
 
+    def find_whisper(self):
+        """On a thread: where Whisper is on this PC."""
+        at = None
+        if not str(self.p.get("recognizer", "")).startswith("Windows"):
+            try:
+                at = voice.find_whisper(str(self.p.get("whisper_python", "")), str(self.p.get("whisper_model", "")),
+                                        sys.executable, os.path.join(self.ctx.data, "whisper.json"))
+            except ValueError as e:
+                self.later(lambda m=str(e): self.say("Whisper: %s. Windows' speech recognition is used." % m, "bad"))
+            except Exception as e:
+                self.ctx.log("looking for Whisper: %s: %s" % (type(e).__name__, e))
+        self.ctx.log("speech recognition: %s" % ("Whisper, %s with %s" % (at[0], at[1][0]) if at else "Windows"))
+        self.whisper_at = at or False
+
+    def start_listening(self):
+        on, language = lambda m: self.later(lambda: self.hear(m)), str(self.p.get("language", ""))
+        if self.whisper_at:
+            try:
+                if self.whisper is None or not self.whisper.alive():
+                    self.whisper = voice.Whisper(*self.whisper_at, log=sys.stderr)
+                return self.whisper.listen(on, language)
+            except OSError as e:
+                self.ctx.log("Whisper can't be started: %s" % e)
+                self.whisper_at = False
+        return voice.Listener(on, language)
+
     def listen(self):
         """The microphone button: on, or off after the phrase being said."""
         if self.listener is not None:
@@ -482,7 +513,7 @@ class Chat:
         self.speaker.stop()  # or it would hear the answer
         self.send_after = False
         try:
-            self.listener = voice.Listener(lambda m: self.later(lambda: self.hear(m)), str(self.p.get("language", "")))
+            self.listener = self.start_listening()
         except OSError as e:
             self.say("Windows' speech recognition can't be started: %s" % e, "bad")
             return
@@ -493,7 +524,8 @@ class Chat:
     def hear(self, m):
         """What the microphone side says: the words so far, a finished phrase, or the end."""
         if "ready" in m:
-            self.set_status("Listening (%s): speak now" % m["ready"])
+            self.set_status("Listening: speak now. Your words appear once %s is loaded" % m["ready"] if m.get("loading")
+                            else "Listening (%s): speak now" % m["ready"])
         elif "part" in m:
             self.put(m["part"], False)
         elif "text" in m:
@@ -505,6 +537,9 @@ class Chat:
             self.set_status("")
             if "error" in m:
                 self.say(m["error"], "bad")
+                if self.whisper_at and "Whisper" in m["error"]:
+                    self.whisper_at = False
+                    self.say("Windows' speech recognition is used from now on. Press the microphone again.", "note")
                 self.send_after = False
             elif self.send_after or (self.p.get("voice_send") and m["end"] == "quiet"):
                 self.send_after = False
