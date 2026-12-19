@@ -54,7 +54,8 @@ def button_center(hwnd, toolbar_rect, key):
     sys.path.insert(0, ROOT)
     import app  # noqa: E402
     import toolbar  # noqa: E402
-    groups = app.App._toolbar_groups(object.__new__(app.App))
+    groups = [[b for b in g if b.key not in app.BAR_HAS] for g in app.App._toolbar_groups(object.__new__(app.App))]
+    groups = [g for g in groups if g]
     s = user32.GetDpiForWindow(hwnd) / 96.0
     for _ in range(10):  # the toolbar follows the window a frame later
         x0, _, x1, _ = window_rect(hwnd)
@@ -84,6 +85,7 @@ def main():
     s = json.loads(saved) if saved else {}
     s.setdefault("opts", {}).update(convergence=0, swap=False, fit="contain")
     s["toolbar_mini"] = False  # all buttons
+    s["splash"] = False  # its card would cover the picture
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(s, f, indent=2)

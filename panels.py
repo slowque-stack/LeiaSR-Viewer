@@ -335,6 +335,15 @@ BAR_COLORS = {
 
 # Help bubbles for the bottom bar's buttons: (title, what it does, keyboard keys)
 BAR_TIPS = {
+    "prev": ("Previous file", "Show the previous picture or video in this folder or play list.", "P"),
+    "back": ("Back 10 seconds", "Jump 10 seconds back in the video.", "["),
+    "play": ("Play / pause", "Play or pause the video. For a picture: start a slideshow of its folder, or pause it. For a "
+             "3D model or a panorama: turn it round slowly, or stop.", "Space (F5 starts and stops a slideshow)"),
+    "fwd": ("Forward 10 seconds", "Jump 10 seconds ahead in the video.", "]"),
+    "next": ("Next file", "Show the next picture or video in this folder or play list.", "N"),
+    "aisearch": ("AI search", "Chat with an AI model, and let it make pictures or find videos and pictures to see here. Shown "
+                 "while the Ollama chat plugin is on (J).", ""),
+    "quit": ("Quit", "Close the viewer, after asking. Your settings are kept.", "Esc"),
     "zone": ("Zoom zone", "Press it, then drag a rectangle on the picture: that part fills the window. Then drag to move, "
              "and turn the mouse wheel to zoom.", "Z"),
     "snap": ("Snapshot", "Copy the frame on screen to the clipboard as a picture, to paste into another program.", "F12"),
@@ -353,8 +362,12 @@ BAR_TIPS = {
 }
 
 
+BAR_WHY_OFF = {"prev": "Open a file first.", "next": "Open a file first.", "play": "Open a file first.",
+               "back": "For videos.", "fwd": "For videos."}
+
+
 class BottomBar:
-    """Under the picture, shown with the toolbar: a timeline for videos, and the address of
+    """Under the picture, shown with the toolbar: the player's buttons, a timeline for videos, the volume, and the address of
     what is on screen, which can be copied, edited or pasted over and opened. Its text is the
     Link / live dialog's link box: the two are one."""
 
@@ -369,44 +382,46 @@ class BottomBar:
         self.frame = tk.Frame(top, padx=10, pady=8)
         self.frame.pack(fill="both", expand=True)
         self.frame.columnconfigure(0, weight=1)
-        # the video row: timeline, then the viewer's own volume (not Windows' volume)
+        # the player's row: its buttons, the timeline, the viewer's own volume (not Windows' volume), and the other buttons
         self.row = tk.Frame(self.frame)
         self.row.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
-        self.row.columnconfigure(1, weight=1)
-        self.now_l = tk.Label(self.row, width=8, anchor="e")
-        self.track = tk.Canvas(self.row, height=26, highlightthickness=0, cursor="hand2")
-        self.end_l = tk.Label(self.row, width=8, anchor="w")
-        self.now_l.grid(row=0, column=0, sticky="e")
-        self.track.grid(row=0, column=1, sticky="ew", padx=8)
-        self.end_l.grid(row=0, column=2, sticky="w")
-        self.timeline = (self.now_l, self.track, self.end_l)
-        self.sound_b = tk.Label(self.row, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=6)
-        self.vol = tk.Canvas(self.row, width=130, height=26, highlightthickness=0, cursor="hand2")
-        self.vol_l = tk.Label(self.row, width=5, anchor="w")
-        self.sound_b.grid(row=0, column=3, padx=(10, 0))
-        self.vol.grid(row=0, column=4)
-        self.vol_l.grid(row=0, column=5, sticky="w")
-        self.volume_parts = (self.sound_b, self.vol, self.vol_l)
-        # full screen: at the end of the video row, or beside Open link when there is no video row
-        # (the snapshot button before it, likewise)
         self.bubble = toolbar.Bubble(self)
         self.bubble.create(self.app.hwnd, "LeiaSRViewerBarBubble")
         self.tip_timer = None
         self.tip_held = False  # a finger was held on a button to read its bubble: letting go does nothing
+        self.col = 0
 
-        def icon_pair(glyph, col, action):
-            pair = (tk.Label(self.row, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8),
-                    tk.Label(self.frame, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8))
-            pair[0].grid(row=0, column=4 + col, padx=(10 if col == 2 else 2, 0))
-            pair[1].grid(row=1, column=1 + col, sticky="ns", padx=(8 if col == 2 else 2, 0))
-            pair[1].grid_remove()
-            for b in pair:
-                b.bind("<ButtonRelease-1>", lambda e: self.click(action))
-            return pair
-        self.zone_bs = icon_pair("\uE7A8", 2, lambda: self.app.pick_zone())
-        self.snap_bs = icon_pair("", 3, lambda: self.app.snapshot())  # camera
-        self.full_bs = icon_pair("", 4, lambda: self.app.set_fullscreen(not self.app.fullscreen))
-        self.hide_bs = icon_pair("\uED1A", 5, lambda: self.app.hide_controls())  # a crossed-out eye
+        def put(w, **kw):
+            w.grid(row=0, column=self.col, **kw)
+            self.col += 1
+            return w
+
+        def icon(glyph, action, gap=2):
+            b = put(tk.Label(self.row, text=glyph, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=8), padx=(gap, 0))
+            b.bind("<ButtonRelease-1>", lambda e: self.click(action))
+            return b
+
+        def player(key, glyph, gap=2):  # from the main loop, not from inside Tk's: some of them open a window
+            return icon(glyph, lambda: self.app.bar_button(key), gap)
+        self.players = {key: player(key, glyph) for key, glyph in (
+            ("prev", "\uE892"), ("back", "\uEB9E"), ("play", "\uE768"), ("fwd", "\uEB9D"), ("next", "\uE893"))}
+        self.now_l = put(tk.Label(self.row, width=8, anchor="e"), sticky="e")
+        self.row.columnconfigure(self.col, weight=1)  # without a timeline its room keeps the two ends apart
+        self.track = put(tk.Canvas(self.row, width=80, height=26, highlightthickness=0, cursor="hand2"), sticky="ew", padx=8)
+        self.end_l = put(tk.Label(self.row, width=8, anchor="w"), sticky="w")
+        self.timeline = (self.now_l, self.track, self.end_l)
+        self.sound_b = put(tk.Label(self.row, font=("Segoe Fluent Icons", 13), cursor="hand2", padx=6), padx=(10, 0))
+        self.vol = put(tk.Canvas(self.row, width=130, height=26, highlightthickness=0, cursor="hand2"))
+        self.vol_l = put(tk.Label(self.row, width=5, anchor="w"), sticky="w")
+        self.volume_parts = (self.sound_b, self.vol, self.vol_l)
+        self.zone_b = icon("\uE7A8", lambda: self.app.pick_zone(), 10)
+        self.snap_b = icon("\uE722", lambda: self.app.snapshot())  # camera
+        self.full_b = icon("\uE740", lambda: self.app.set_fullscreen(not self.app.fullscreen))
+        self.ai_b = player("aisearch", "\uE721")
+        self.hide_b = icon("\uED1A", lambda: self.app.hide_controls())  # a crossed-out eye
+        self.quit_b = player("quit", "\uE7E8", 10)
+        self.icons = (*self.players.values(), self.sound_b, self.zone_b, self.snap_b, self.full_b, self.ai_b, self.hide_b,
+                      self.quit_b)
         self.bare = False  # what the hide button shows: an eye while the controls are hidden
         self.full = None
         self.entry = tk.Entry(self.frame, textvariable=self.var, relief="flat", font=("Segoe UI", 11))
@@ -437,9 +452,13 @@ class BottomBar:
         self.vol.bind("<ButtonRelease-1>", lambda e: self.give_back())
         for w in self.volume_parts:
             w.bind("<MouseWheel>", self.vol_wheel)
-        for widgets, key in ((self.zone_bs, lambda: "zone"), (self.snap_bs, lambda: "snap"), (self.hide_bs, lambda: "unhide" if self.app.bare else "hide"), ((self.open_b,), lambda: "open"),
-                             ((self.layer_b,), lambda: "layer"),
-                             (self.full_bs, lambda: "window" if self.app.fullscreen else "full"),
+        for widgets, key in (*(((b,), lambda k=k: k) for k, b in self.players.items()),
+                             ((self.zone_b,), lambda: "zone"), ((self.snap_b,), lambda: "snap"),
+                             ((self.full_b,), lambda: "window" if self.app.fullscreen else "full"),
+                             ((self.ai_b,), lambda: "aisearch"),
+                             ((self.hide_b,), lambda: "unhide" if self.app.bare else "hide"),
+                             ((self.quit_b,), lambda: "quit"),
+                             ((self.open_b,), lambda: "open"), ((self.layer_b,), lambda: "layer"),
                              ((self.sound_b,), lambda: "unmute" if self.app.muted else "mute"),
                              ((self.vol, self.vol_l), lambda: "vol")):
             for w in widgets:
@@ -450,9 +469,9 @@ class BottomBar:
         self.shown = False
         self.geom = None
         self.theme = None
-        self.has_timeline = True
-        self.has_sound = True
-        self.row_shown = True
+        self.left_out = set()  # the buttons there is no room for, by the toolbar's keys: the toolbar has them then
+        self.laid = None  # what the row was last laid out for: (its width, timeline, AI search button)
+        self.state = None  # the player's buttons: ({key: usable}, whether it plays)
         self.sound = (1.0, False)  # volume 0-1, muted
         self.dragging = None  # the time the knob is being dragged to
         self.pos = self.length = 0.0
@@ -470,7 +489,11 @@ class BottomBar:
             return
         self.tip_held = held
         s = self.app.toolbar.scale()
-        self.bubble.show(toolbar.Tip(BAR_TIPS[key()]), (widget.winfo_rootx() + widget.winfo_width() // 2,
+        k = key()
+        tip = toolbar.Tip(BAR_TIPS[k])
+        tip.why_off = BAR_WHY_OFF.get(k)
+        tip.enabled = lambda: self.state is None or self.state[0].get(k, True)
+        self.bubble.show(tip, (widget.winfo_rootx() + widget.winfo_width() // 2,
                          self.top.winfo_rooty() - int((24 if held else 6) * s)), s, self.app.theme, above=True)
 
     def tip_press(self, widget, key):
@@ -508,9 +531,10 @@ class BottomBar:
         user32.GetWindowRect(int(self.top.wm_frame(), 16), ctypes.byref(r))
         return self.shown and r.left <= p.x < r.right and r.top <= p.y < r.bottom
 
-    def update(self, visible, rect, theme, video, sound=None):
+    def update(self, visible, rect, theme, video, sound, state):
         """rect: (x, y, w) of the bar's bottom edge in screen pixels. video: (position, length)
-        of a video that can seek, or None. sound: (volume 0-1, muted) when what plays has sound."""
+        of a video that can seek, or None. sound: (volume 0-1, muted). state: ({button: usable}, whether it
+        plays); without "aisearch" in it, that button is left out."""
         if not visible:
             if self.shown:
                 self.shown = False
@@ -519,25 +543,19 @@ class BottomBar:
             return
         if theme != self.theme:
             self._colors(theme)
-        if (video is not None) != self.has_timeline:
-            self.has_timeline = video is not None
-            self._show(self.timeline, self.has_timeline)
-        if (sound is not None) != self.has_sound:
-            self.has_sound = sound is not None
-            self._show(self.volume_parts, self.has_sound)
-        if (video is not None or sound is not None) != self.row_shown:
-            self.row_shown = not self.row_shown
-            self._show((self.row,), self.row_shown)
-            self._show(self.zone_bs[1:] + self.full_bs[1:] + self.snap_bs[1:] + self.hide_bs[1:], not self.row_shown)
+        if state != self.state:
+            self.state = state
+            self._player_colors()
+            self.players["play"].configure(text="\uE769" if state[1] else "\uE768")
         if self.app.bare != self.bare:
             self.bare = self.app.bare
-            for b in self.hide_bs:  # Segoe Fluent: an eye brings the controls back, a crossed-out eye hides them
-                b.configure(text="" if self.bare else "")
+            # Segoe Fluent: an eye brings the controls back, a crossed-out eye hides them
+            self.hide_b.configure(text="" if self.bare else "")
         if self.app.fullscreen != self.full:
             self.full = self.app.fullscreen
-            for b in self.full_bs:  # Segoe Fluent: back to window / full screen
-                b.configure(text="" if self.full else "")
-        if sound is not None and sound != self.sound:
+            # Segoe Fluent: back to window / full screen
+            self.full_b.configure(text="" if self.full else "")
+        if sound != self.sound:
             self.sound = sound
             self.draw_volume()
         if video is not None:
@@ -546,6 +564,10 @@ class BottomBar:
                 self.pos, self.length = pos, length
                 self.draw()
         x, y, w = rect
+        laid = (w, video is not None, "aisearch" in state[0])
+        if laid != self.laid:
+            self.laid = laid
+            self._lay(*laid)
         h = self.top.winfo_reqheight()
         geom = (w, h, x, y - h)
         if geom != self.geom:
@@ -559,23 +581,44 @@ class BottomBar:
             if was == self.app.hwnd:  # appearing doesn't take the keyboard from the 3D window
                 self.give_back()
 
-    def _show(self, widgets, on):
-        for w in widgets:
-            if on:
-                w.grid()
-            else:
-                w.grid_remove()
+    def _lay(self, width, timeline, ai):
+        """What the row has, and in a narrow window leaves out: the least needed first."""
+        gone = set() if timeline else set(self.timeline)
+        if not ai:
+            gone.add(self.ai_b)
+        room = width - 2 * int(self.frame.cget("padx"))
+        for less in ((), (self.vol_l,), (self.now_l, self.end_l), (self.vol,), (self.zone_b, self.snap_b),
+                     (self.players["back"], self.players["fwd"]), (self.full_b, self.ai_b), (self.track,)):
+            gone.update(less)
+            for w in self.row.grid_slaves() + [w for w in self.row.winfo_children() if not w.winfo_manager()]:
+                if w in gone:
+                    w.grid_remove()
+                else:
+                    w.grid()
+            self.top.update_idletasks()
+            if self.row.winfo_reqwidth() <= room:
+                break
+        keys = dict(self.players, mute=self.sound_b, zone=self.zone_b, full=self.full_b, aisearch=self.ai_b, quit=self.quit_b)
+        self.left_out = {k for k, w in keys.items() if w in gone}
         self.geom = None  # the height may change
+
+    def _player_colors(self):
+        """Buttons that don't apply to what is on screen are dimmed."""
+        if self.theme and self.state:
+            for key, b in self.players.items():
+                b.configure(fg=self.c_text if self.state[0].get(key) else self.c_track)
 
     def _colors(self, theme):
         self.theme = theme
         bg, field, text, btn, btn_text, self.c_track, self.c_on, dim = BAR_COLORS.get(theme, BAR_COLORS["dark"])
+        self.c_text = text
         for w in (self.top, self.frame, self.row, self.track, self.vol):
             w.configure(bg=bg)
         for w in (self.now_l, self.end_l, self.vol_l):
             w.configure(bg=bg, fg=dim)
-        for w in (self.sound_b,) + self.zone_bs + self.full_bs + self.snap_bs + self.hide_bs:
+        for w in self.icons:
             w.configure(bg=bg, fg=text)
+        self._player_colors()
         self.draw_volume()
         self.entry.configure(bg=field, fg=text, insertbackground=text, disabledbackground=field,
                              highlightthickness=1, highlightbackground=field, highlightcolor=btn)

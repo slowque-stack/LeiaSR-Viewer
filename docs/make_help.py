@@ -25,6 +25,8 @@ def table():
     rows = ["<tr><th>Button</th><th>What it does</th><th>Key</th></tr>"]
     for group in app.App._toolbar_groups(object.__new__(app.App)):
         for b in group:
+            if b.key in app.BAR_HAS:
+                continue  # in the bar under the picture, which has a section of its own
             title, text, keys = app.TOOLBAR_TIPS[b.key]
             name = NAMES.get(b.key) or b.label
             icon = ICONS.get(b.key) or b.glyph

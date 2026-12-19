@@ -346,9 +346,12 @@ TOOLBAR_TIPS = {
 # The AI search button: shown while this plugin is on; its window has this title
 AI_SEARCH_PLUGIN = "ollama_chat"
 AI_SEARCH_TITLE = "AI search \u2013 Ollama"
-# The short toolbar: the buttons used most while watching, by key, in groups
-TOOLBAR_MINI = [["url", "prev", "next"], ["play", "back", "fwd", "mute"], ["model", "flat", "light", "plugins", "aisearch"],
-                ["undo", "redo", "clear"], ["copy", "paste", "save"], ["help", "mini"]]
+# Buttons the bottom bar has, which shows with the toolbar: the toolbar has them only while the bar, in a narrow window,
+# leaves them out
+BAR_HAS = ("prev", "next", "play", "back", "fwd", "mute", "zone", "full", "aisearch", "quit")
+# The short toolbar: the buttons used most while watching, by key, in groups, without those above
+TOOLBAR_MINI = [["url"], ["model", "flat", "light", "plugins"], ["undo", "redo", "clear"], ["copy", "paste", "save"],
+                ["help", "mini"]]
 # Added to the bubble while the button is dimmed
 TOOLBAR_WHY_OFF = {
     "flat": "Open a file first.",
@@ -672,6 +675,8 @@ class App(core.Viewer):
         for b in (b for g in groups for b in g):
             b.tip, b.why_off = TOOLBAR_TIPS[b.key], TOOLBAR_WHY_OFF.get(b.key)
         by_key = {b.key: b for g in groups for b in g}
+        for k in BAR_HAS:
+            by_key[k].shown = lambda k=k, shown=by_key[k].shown: self._bar_lacks(k) and shown()
         mini = [[by_key[k] for k in g] for g in TOOLBAR_MINI]
         self.toolbar = toolbar.Toolbar(self, groups, mini)
         self.toolbar.create()
@@ -2401,9 +2406,47 @@ class App(core.Viewer):
         timeline = None
         if v is not None and not getattr(v, "live", False) and getattr(v, "duration", 0) > 0:
             timeline = (v.shown, v.duration)
-        sound = (self.volume, self.muted) if v is not None and getattr(v, "audio", None) else None
+        lacked = self.panels.bar.left_out if self.panels.bar else set()
         self.panels.update_bar(visible, (o.x + (cw - w) // 2, o.y + ch - int(12 * s), w), self.theme,
-                               timeline, sound)
+                               timeline, (self.volume, self.muted), self._player_state())
+        if self.panels.bar and self.panels.bar.left_out != lacked:
+            self.toolbar.refresh()  # it has the buttons the bar has no room for
+
+    def _bar_lacks(self, key):
+        """Whether the bottom bar has no room for this button now."""
+        return bool(self.panels and self.panels.bar) and key in self.panels.bar.left_out
+
+    def _player_state(self):
+        """The bottom bar's player buttons: ({key: whether it applies to what is on screen}, whether it plays)."""
+        seeks = self.video is not None and not getattr(self.video, "live", False)
+        turns = self.video is None and not self.slideshow and self.turnable() is not None
+        can = {"prev": bool(self.path), "next": bool(self.path), "back": seeks, "fwd": seeks,
+               "play": bool(self.path) or self.video is not None or turns}
+        p = self.ai_search_plugin()
+        if p is not None:
+            can["aisearch"] = True
+        return can, self.spin if turns else self.playing and (self.video is not None or self.slideshow)
+
+    def bar_button(self, key):
+        """A button of the bottom bar, done by the main loop: one that opens a window must not do so inside Tk's."""
+        self.inbox.put({"cmd": "bar", "key": key})
+
+    def _bar_pressed(self, key):
+        self.bar_next = 0.0
+        if key == "quit":
+            self.ask_quit()
+        elif key == "aisearch":
+            self.ai_search()
+        elif not self._player_state()[0].get(key):
+            return
+        elif key in ("prev", "next"):
+            self.step_file(-1 if key == "prev" else 1)
+        elif key in ("back", "fwd"):
+            self._key(core.VK_OEM_4 if key == "back" else core.VK_OEM_6)
+        elif self.video is None and not self.slideshow and self.turnable() is None:
+            self.set_slideshow(True)  # a picture: its folder plays
+        else:
+            self._key(core.VK_SPACE)
 
     def set_volume(self, v):
         """The viewer's own sound level (0-1), apart from Windows' volume; kept for next time."""
@@ -3978,6 +4021,8 @@ class App(core.Viewer):
         cmd = msg.get("cmd")
         if cmd == "choose":
             self.open_dialog()
+        elif cmd == "bar":
+            self._bar_pressed(msg["key"])
         elif cmd == "choose_layers":
             self.panels.add_layer_files()
         elif cmd == "scene":

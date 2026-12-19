@@ -22,7 +22,7 @@ The plugins beside this file are working examples:
 | `sam3d` | An action with a window of its own, that makes 3D models from the picture and opens them |
 | `world_gen` | Actions that start another program (Windows PowerShell, with `world.ps1`) and open the 3D world it writes |
 | `worldgen_ai` | Actions that run another app's own Python (WorldGen's, with `make_world.py`) for minutes, and open the Gaussian splats or mesh it saves |
-| `ollama_chat` | A chat window that stays open (Ollama, YouTube and picture searches) and opens what you pick with `ctx.show` while it does; its id puts an AI search button on the toolbar |
+| `ollama_chat` | A chat window that stays open (Ollama, YouTube and picture searches) and opens what you pick with `ctx.show` while it does; its id puts an AI search button in the bar under the picture |
 
 ## The smallest one
 
