@@ -6,6 +6,7 @@ Four ways to ask, picked above the conversation:
   YouTube         your words are a YouTube search
   Pictures        your words are a search of free pictures on the web
 Results are cards with a thumbnail: a click opens one in the viewer (ctx.show). A picture that was made opens at once.
+The microphone button writes what you say into the box, and answers can be read aloud (voice.py).
 The network work runs on threads; they hand what the window should do to it through a queue.
 """
 
@@ -24,6 +25,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import services as sv
+from . import voice
+from .bubbles import Bubbles
 
 TITLE = "AI search – Ollama"  # the viewer finds the window by this, to bring it to the front
 SD_WEBUI = "Stable Diffusion web UI"
@@ -35,6 +38,33 @@ HINTS = {"ask": "Ask anything, or say “show me…”, “make a picture of…�
          "make": "Describe the picture to make",
          "youtube": "Words to search YouTube for",
          "pictures": "Words to search free pictures for"}
+TIPS = {  # title, text, key
+    "model": ("Chat model", "The Ollama model that answers under Ask AI. Models that can see also get the picture on "
+              "screen, so you can ask about it.", ""),
+    "image_model": ("Pictures by", "What makes the pictures: a ComfyUI checkpoint or workflow, the Stable Diffusion web "
+                    "UI, or an Ollama image model. It has to be running.", ""),
+    "refresh": ("Look for models again", "Ask Ollama and ComfyUI again which models they have, after you added one or "
+                "started ComfyUI.", ""),
+    "ask": ("Ask AI", "Talk to the chat model. Ask it to make a picture, or to show or find something, and it does that "
+            "too.", ""),
+    "make": ("Make a picture", "Your words go straight to what is picked under Pictures by. The picture opens in the "
+             "viewer and is saved.", ""),
+    "youtube": ("YouTube", "Search YouTube with your words, without the chat model. Pick a video to play it in the "
+                "viewer.", ""),
+    "pictures": ("Pictures", "Search free pictures on the web with your words, without the chat model. Pick one to see "
+                 "it in the viewer.", ""),
+    "mic": ("Speak", "Say it instead of typing. Your words appear in the box, where you can correct them before you send "
+            "them. Press again to stop; it also stops after a few seconds of quiet. Windows' own speech recognition "
+            "does it on this PC.", "F2"),
+    "send": ("Send", "Send what is in the box, to what is picked above the conversation.",
+             "Enter (Shift+Enter: a new line)"),
+    "speak": ("Read answers aloud", "Windows reads each answer of the chat model to you. Switch it off to silence it. "
+              "\U0001F50A beside an answer reads just that one, and stops it. The voice and its speed are in the "
+              "plugin's settings.", "F3"),
+    "layers": ("As a new layer", "Put what you pick on top of what is on screen, instead of in its place.", ""),
+    "new": ("New chat", "Clear the conversation. The model forgets what was said.", ""),
+}
+SPEAKER = "\U0001F50A"  # reads the answer beside it
 DARK = {"bg": "#202020", "btn": "#2d2d2d", "btn_hi": "#3a3a3a", "on": "#0067c0", "fg": "#f0f0f0",
         "accent": "#4cc2ff", "field": "#2b2b2b", "on_fg": "#ffffff", "track": "#454545", "dim": "#a0a0a0",
         "bad": "#ff8a80", "theme": "dark"}
@@ -70,6 +100,10 @@ class Chat:
         self.images = []            # the PhotoImages on screen: tkinter forgets them otherwise
         self.busy = False
         self.closed = False
+        self.speaker = voice.Speaker(lambda key, error: self.later(lambda: self.spoken(error)))
+        self.listener = None        # while the microphone is on
+        self.send_after = False     # Send was pressed while it listened: send once the last phrase is in
+        self.answers = 0            # numbers the tags of the answers that can be read aloud
 
     # ---- the window ------------------------------------------------------------------------------------
     def run(self):
@@ -85,6 +119,8 @@ class Chat:
         top.option_add("*Font", ("Segoe UI", 10))
         top.protocol("WM_DELETE_WINDOW", self.close)
         top.bind("<Escape>", lambda e: self.close())
+        top.bind("<F2>", lambda e: self.listen())
+        top.bind("<F3>", lambda e: self.toggle_speak())
         self.style()
         self.build()
         self.place()
@@ -99,6 +135,9 @@ class Chat:
             changed = self.changes()  # while its widgets are still there
         finally:
             self.closed = True
+            self.speaker.stop()
+            if self.listener is not None:
+                self.listener.drop()
             for _ in range(4):
                 self.thumbs.put(None)
             try:
@@ -130,19 +169,27 @@ class Chat:
         s.configure("Vertical.TScrollbar", background=c["btn"], troughcolor=c["bg"], bordercolor=c["bg"],
                     arrowcolor=c["fg"], lightcolor=c["btn"], darkcolor=c["btn"])
 
-    def button(self, parent, text, command, **kw):
+    def button(self, parent, text, command, tip, **kw):
         c = self.c
-        b = tk.Button(parent, text=text, command=command, bg=c["btn"], fg=c["fg"], activebackground=c["btn_hi"],
+        b = tk.Button(parent, text=text, command=self.tips.wrap(command), bg=c["btn"], fg=c["fg"], activebackground=c["btn_hi"],
                       activeforeground=c["fg"], disabledforeground=c["dim"], relief="flat", bd=0,
                       padx=int(10 * self.px), pady=int(4 * self.px), cursor="hand2", **kw)
         b.bind("<Enter>", lambda e: b.configure(bg=c["btn_hi"]) if b["state"] != "disabled" and b.on is False else None)
         b.bind("<Leave>", lambda e: b.configure(bg=c["btn"]) if b.on is False else None)
         b.on = False
-        return b
+        return self.tips.add(b, tip)
+
+    def light(self, b, on):
+        """A button that is a switch, shown on or off."""
+        c = self.c
+        b.on = on
+        b.configure(bg=c["on"] if on else c["btn"], fg=c["on_fg"] if on else c["fg"],
+                    activebackground=c["on"] if on else c["btn_hi"], activeforeground=c["on_fg"] if on else c["fg"])
 
     def build(self):
         top, px, c = self.tk, self.px, self.c
         pad = int(10 * px)
+        self.tips = Bubbles(top, TIPS, px, c.get("theme", "dark"))
         top.columnconfigure(0, weight=1)
         top.rowconfigure(2, weight=1)
 
@@ -153,10 +200,12 @@ class Chat:
         tk.Label(head, text="Chat model", **lab).grid(row=0, column=0, sticky="w", padx=(0, pad))
         self.model = ttk.Combobox(head, state="readonly", values=[])
         self.model.grid(row=0, column=1, sticky="ew")
+        self.tips.add(self.model, "model")
         tk.Label(head, text="Pictures by", **lab).grid(row=1, column=0, sticky="w", padx=(0, pad), pady=(int(4 * px), 0))
         self.image_model = ttk.Combobox(head, state="readonly", values=[])
         self.image_model.grid(row=1, column=1, sticky="ew", pady=(int(4 * px), 0))
-        self.refresh = self.button(head, "↻", lambda: self.background(self.load_models, busy=False))
+        self.tips.add(self.image_model, "image_model")
+        self.refresh = self.button(head, "↻", lambda: self.background(self.load_models, busy=False), "refresh")
         self.refresh.grid(row=0, column=2, rowspan=2, sticky="ns", padx=(int(6 * px), 0))
 
         bar = tk.Frame(top, bg=c["bg"])
@@ -164,7 +213,7 @@ class Chat:
         self.mode = "ask"
         self.mode_buttons = {}
         for i, (key, text) in enumerate(MODES):
-            b = self.button(bar, text, lambda k=key: self.set_mode(k))
+            b = self.button(bar, text, lambda k=key: self.set_mode(k), key)
             b.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else int(4 * px), 0))
             bar.columnconfigure(i, weight=1)
             self.mode_buttons[key] = b
@@ -199,10 +248,12 @@ class Chat:
         self.entry.grid(row=0, column=0, sticky="ew")
         self.entry.bind("<Return>", self.enter)
         self.entry.bind("<KP_Enter>", self.enter)
-        self.send = self.button(foot, "Send", self.submit)
+        self.mic = self.button(foot, "\uE720", self.listen, "mic", font=("Segoe MDL2 Assets", 12))
+        self.mic.grid(row=0, column=1, sticky="ns", padx=(int(6 * px), 0))
+        self.send = self.button(foot, "Send", self.submit, "send")
         self.send.configure(bg=c["on"], fg=c["on_fg"], activebackground=c["on"])
         self.send.on = True
-        self.send.grid(row=0, column=1, sticky="ns", padx=(int(6 * px), 0))
+        self.send.grid(row=0, column=2, sticky="ns", padx=(int(6 * px), 0))
 
         low = tk.Frame(top, bg=c["bg"])
         low.grid(row=4, column=0, sticky="ew", padx=pad, pady=(int(6 * px), pad))
@@ -210,11 +261,27 @@ class Chat:
         self.status = tk.Label(low, text="", bg=c["bg"], fg=c["dim"], anchor="w")
         self.status.grid(row=0, column=0, sticky="ew")
         self.layers = tk.BooleanVar(value=self.p["open"] == "As a new layer")
-        tk.Checkbutton(low, text="As a new layer", variable=self.layers, bg=c["bg"], fg=c["fg"],
-                       selectcolor=c["field"], activebackground=c["bg"], activeforeground=c["fg"],
-                       bd=0, highlightthickness=0).grid(row=0, column=1, padx=(pad, 0))
-        self.button(low, "New chat", self.new_chat).grid(row=0, column=2, padx=(int(6 * px), 0))
+        self.speak = tk.BooleanVar(value=bool(self.p.get("speak")))
+        for i, (text, var, key, command) in enumerate((("Read aloud", self.speak, "speak", self.speak_changed),
+                                                       ("As a new layer", self.layers, "layers", None))):
+            b = tk.Checkbutton(low, text=text, variable=var, bg=c["bg"], fg=c["fg"], selectcolor=c["field"],
+                               activebackground=c["bg"], activeforeground=c["fg"], bd=0, highlightthickness=0)
+            b.configure(command=self.held_switch(b, command))
+            b.grid(row=0, column=1 + i, padx=(pad, 0))
+            self.tips.add(b, key)
+        self.button(low, "New chat", self.new_chat, "new").grid(row=0, column=3, padx=(int(6 * px), 0))
         self.set_mode("ask")
+
+    def held_switch(self, b, command):
+        """A tick box's command. A finger held on it only wanted its bubble: the tick goes back."""
+        def run():
+            held, self.tips.held = self.tips.held, False
+            self.tips.off()
+            if held:
+                b.toggle()
+            elif command:
+                command()
+        return run
 
     def place(self):
         """At the right of the viewer's window, in front of it."""
@@ -342,15 +409,15 @@ class Chat:
         opened = "As a new layer" if self.layers.get() else "In place of what is on screen"
         if opened != self.p["open"]:
             out["open"] = opened
+        if self.speak.get() != bool(self.p.get("speak")):
+            out["speak"] = self.speak.get()
         return out
 
     # ---- the conversation ------------------------------------------------------------------------------
     def set_mode(self, key):
         self.mode = key
-        c = self.c
         for k, b in self.mode_buttons.items():
-            b.on = k == key
-            b.configure(bg=c["on"] if b.on else c["btn"], fg=c["on_fg"] if b.on else c["fg"])
+            self.light(b, k == key)
         self.set_status(HINTS[key])
         self.entry.focus_set()
 
@@ -363,8 +430,98 @@ class Chat:
 
     def say(self, text, tag="ai", who=None):
         if who:
-            self.write(("\n" if self.text.index("end-1c") != "1.0" else "") + who + "\n", "who")
+            self.write(("\n" if self.text.index("end-1c") != "1.0" else "") + who, "who")
+            if tag == "ai" and voice.plain(text):
+                self.speak_mark(text)
+            self.write("\n", "who")
         self.write(text.strip() + "\n", tag)
+
+    def speak_mark(self, text):
+        """The loudspeaker beside an answer: a click reads it, another stops it."""
+        self.answers += 1
+        t, tag = self.text, "answer%d" % self.answers
+        self.write("   " + SPEAKER + " ", ("who", tag))
+        t.tag_bind(tag, "<Button-1>", lambda e: self.read(text, tag, again=True))
+        t.tag_bind(tag, "<Enter>", lambda e: (t.configure(cursor="hand2"), t.tag_configure(tag, foreground=self.c["accent"])))
+        t.tag_bind(tag, "<Leave>", lambda e: (t.configure(cursor="arrow"), t.tag_configure(tag, foreground=self.c["dim"])))
+
+    # ---- voice -----------------------------------------------------------------------------------------
+    def read(self, text, key, again=False):
+        """Read an answer aloud. again: it was clicked, so when it is being read it stops instead."""
+        if again and self.speaker.key == key:
+            self.speaker.stop()
+            return
+        if self.listener is not None:
+            if not again:
+                return  # the microphone would hear it
+            self.listener.stop()
+        try:
+            self.speaker.say(text, key, str(self.p.get("voice", "")), self.p.get("voice_rate", 0))
+        except OSError as e:
+            self.spoken(str(e))
+
+    def spoken(self, error):
+        if error:
+            self.say("It can't be read aloud: " + error, "bad")
+
+    def toggle_speak(self):
+        self.speak.set(not self.speak.get())
+        self.speak_changed()
+
+    def speak_changed(self):
+        if not self.speak.get():
+            self.speaker.stop()
+        self.set_status("Answers are read aloud" if self.speak.get() else "Answers are not read aloud")
+
+    def listen(self):
+        """The microphone button: on, or off after the phrase being said."""
+        if self.listener is not None:
+            self.listener.stop()
+            self.set_status("Finishing…")
+            return
+        self.speaker.stop()  # or it would hear the answer
+        self.send_after = False
+        try:
+            self.listener = voice.Listener(lambda m: self.later(lambda: self.hear(m)), str(self.p.get("language", "")))
+        except OSError as e:
+            self.say("Windows' speech recognition can't be started: %s" % e, "bad")
+            return
+        self.light(self.mic, True)
+        self.set_status("Starting the microphone…")
+        self.entry.focus_set()
+
+    def hear(self, m):
+        """What the microphone side says: the words so far, a finished phrase, or the end."""
+        if "ready" in m:
+            self.set_status("Listening (%s): speak now" % m["ready"])
+        elif "part" in m:
+            self.put(m["part"], False)
+        elif "text" in m:
+            self.put(m["text"], True)
+        else:
+            self.listener = None
+            self.put("", True)  # a phrase that was begun but not understood goes
+            self.light(self.mic, False)
+            self.set_status("")
+            if "error" in m:
+                self.say(m["error"], "bad")
+                self.send_after = False
+            elif self.send_after or (self.p.get("voice_send") and m["end"] == "quiet"):
+                self.send_after = False
+                self.submit()
+
+    def put(self, words, final):
+        """The phrase being said into the box at the cursor, in place of what was understood of it before."""
+        t = self.entry
+        spot = t.tag_ranges("heard")
+        if spot:
+            t.mark_set("insert", spot[0])
+            t.delete(spot[0], spot[-1])
+        if words:
+            before = t.get("insert-1c") if t.compare("insert", ">", "1.0") else ""
+            t.insert("insert", (" " if before and not before.isspace() else "") + words, () if final else "heard")
+            t.tag_configure("heard", foreground=self.c["dim"])
+            t.see("insert")
 
     def replay(self):
         """The conversation so far, when the window opens again."""
@@ -377,6 +534,7 @@ class Chat:
             self.say("Ask for a picture, a video or anything else. Pick a result to see it in the viewer.", "note")
 
     def new_chat(self):
+        self.speaker.stop()
         self.plugin.history = []
         t = self.text
         t.configure(state="normal")
@@ -392,9 +550,17 @@ class Chat:
         return "break"
 
     def submit(self):
-        text = self.entry.get("1.0", "end").strip()
-        if not text or self.busy:
+        if self.busy:
             return
+        if self.listener is not None:  # the last words are still on their way
+            self.send_after = True
+            self.listener.stop()
+            self.set_status("Finishing…")
+            return
+        text = self.entry.get("1.0", "end").strip()
+        if not text:
+            return
+        self.speaker.stop()
         self.entry.delete("1.0", "end")
         self.say(text, "you", "You")
         mode = self.mode
@@ -435,7 +601,7 @@ class Chat:
                "images": "searched pictures for"}.get(action) if query else None
         hist.append({"role": "assistant", "content": reply + (" [%s: %s]" % (did, query) if did else ""),
                      "shown": reply})
-        self.later(lambda: self.say(reply or "…", "ai", "AI · " + model))
+        self.later(lambda: self.answer(reply, model))
         if did is None:
             return
         if action == "make_image":
@@ -444,6 +610,11 @@ class Chat:
             self.find_videos(query)
         else:
             self.find_pictures(query)
+
+    def answer(self, reply, model):
+        self.say(reply or "…", "ai", "AI · " + model)
+        if self.speak.get() and voice.plain(reply):
+            self.read(reply, "answer%d" % self.answers)
 
     def encoded(self):
         """The picture on screen as a JPEG in base64, no bigger than the models look at."""
