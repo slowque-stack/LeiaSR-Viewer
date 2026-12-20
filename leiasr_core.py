@@ -315,6 +315,7 @@ uniform float k;      // half disparity per unit depth, in image widths
 uniform float zoom;   // how much the picture is enlarged: its edges are looked for in steps as big as without
 uniform float focus;  // depth value that sits on the screen plane
 uniform float hole;   // 1: nothing around the picture, so that a layer below shows there; 0: black
+uniform sampler2D span;  // the least and the greatest depth that can be met from each place, see SPAN
 varying vec2 uv;
 const int N = 64;
 
@@ -329,12 +330,19 @@ void main() {
         float reach = k * max(focus, 1.0 - focus) + 1e-6;
         float stp = 2.0 * reach * zoom / float(N);
         float x0 = p.x - reach;
-        float pd = texture2D(dep, vec2(x0, p.y)).r;
-        float pe = x0 + shift(pd) - p.x;
+        // Only where x plus one of the shifts around here makes p.x can there be anything to find: the same is
+        // found as in all N steps, and away from depth edges that takes only a few.
+        vec2 s = texture2D(span, p).rg;
+        s = vec2(shift(s.x), shift(s.y));
+        int from = max(1, int(floor((reach - max(s.x, s.y)) / stp)) - 1);
+        int to = min(N, int(ceil((reach - min(s.x, s.y)) / stp)) + 2);
+        float xa = x0 + stp * float(from - 1);
+        float pd = texture2D(dep, vec2(xa, p.y)).r;
+        float pe = xa + shift(pd) - p.x;
         float edge = 3.0 / float(textureSize(img, 0).x);
         float best = -1.0;
         float bx = p.x;
-        for (int i = 1; i <= N; i++) {
+        for (int i = from; i <= to; i++) {
             float cx = x0 + stp * float(i);
             float cd = texture2D(dep, vec2(cx, p.y)).r;
             float ce = cx + shift(cd) - p.x;
@@ -357,6 +365,30 @@ void main() {
         gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - hole);
     else
         gl_FragColor = vec4(textureGrad(img, p, gx, gy).rgb, 1.0);
+}
+"""
+
+# The least and the greatest depth that FRAG can meet when it looks from anywhere in a small tile of the picture.
+SPAN_SIZE = 240, 135
+SPAN = """
+#version 130
+uniform sampler2D dep;
+uniform vec2 tiles;
+uniform vec2 look;  // how far it looks to the left and to the right, in picture widths
+void main() {
+    ivec2 size = textureSize(dep, 0);
+    vec2 at = floor(gl_FragCoord.xy), full = vec2(size);
+    ivec2 a = ivec2(floor((at / tiles - vec2(look.x, 0.0)) * full)) - 2;
+    ivec2 b = ivec2(ceil(((at + 1.0) / tiles + vec2(look.y, 0.0)) * full)) + 2;
+    a = clamp(a, ivec2(0), size - 1);
+    b = clamp(b, ivec2(0), size - 1);
+    vec2 s = vec2(1.0, 0.0);
+    for (int y = a.y; y <= b.y; y++)
+        for (int x = a.x; x <= b.x; x++) {
+            float d = texelFetch(dep, ivec2(x, y), 0).r;
+            s = vec2(min(s.x, d), max(s.y, d));
+        }
+    gl_FragColor = vec4(s, 0.0, 1.0);
 }
 """
 
@@ -996,7 +1028,8 @@ class Viewer:
         self.make_textures()
         self.prog = compile_program(VERT, FRAG)
         self.loc = {n: GL.glGetUniformLocation(self.prog, n)
-                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "zoom", "focus", "hole")}
+                    for n in ("img", "dep", "rect", "mode", "sgn", "k", "zoom", "focus", "hole", "span")}
+        self.span = None  # the depths around each place, for _draw_eyes: made on first use
         self.scene_r = None  # the splat renderer and its framebuffer, made on first use
         self.model_r = None  # the 3D model renderer, likewise
         self.pano_r = None  # the panorama renderer, likewise
@@ -1271,12 +1304,46 @@ class Viewer:
         zoom = self.look.z if self.look is not None else 1.0  # the depth on the screen stays the same
         self._draw_eyes(eyes, self.mode == "depth", 0.5 * o["depth_strength"] / 100.0 / zoom, self.depth_tex, zoom)
 
+    def _draw_span(self, depth_tex, k, zoom):
+        """The least and the greatest depth around each place in the picture (SPAN) -> its texture."""
+        w, h = SPAN_SIZE
+        if self.span is None:
+            tex = new_texture(False, nearest=True)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RG16, w, h, 0, GL.GL_RG, GL.GL_UNSIGNED_SHORT, None)
+            fbo = GL.glGenFramebuffers(1)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+            GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, tex, 0)
+            prog = compile_program(VERT, SPAN)
+            self.span = prog, fbo, tex, [GL.glGetUniformLocation(prog, n) for n in ("dep", "tiles", "look")]
+        prog, fbo, tex, loc = self.span
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+        GL.glViewport(0, 0, w, h)
+        GL.glUseProgram(prog)
+        GL.glUniform1i(loc[0], 0)
+        GL.glUniform2f(loc[1], w, h)
+        reach = k * max(self.opts["depth_focus"], 1.0 - self.opts["depth_focus"]) + 1e-6  # as in FRAG
+        GL.glUniform2f(loc[2], reach, reach * (2.0 * zoom - 1.0))
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, depth_tex)
+        GL.glBegin(GL.GL_QUADS)
+        for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            GL.glVertex2f(x, y)
+        GL.glEnd()
+        return tex
+
     def _draw_eyes(self, eyes, depth, k, depth_tex, zoom=1.0):
         """Both eyes' views, [(texture, placement, left or right)], side by side into the texture to weave."""
+        depth = depth and any(sgn for _, _, sgn in eyes)  # in 2D nothing is shifted
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
         for cap in (GL.GL_BLEND, GL.GL_DEPTH_TEST, GL.GL_SCISSOR_TEST, GL.GL_CULL_FACE):
             GL.glDisable(cap)  # the weaver owns GL state between our passes
+        if depth:
+            span = self._draw_span(depth_tex, k, zoom)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
+            GL.glActiveTexture(GL.GL_TEXTURE2)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, span)
         GL.glUseProgram(self.prog)
+        GL.glUniform1i(self.loc["span"], 2)
         GL.glUniform1i(self.loc["img"], 0)
         GL.glUniform1i(self.loc["dep"], 1)
         GL.glUniform1i(self.loc["mode"], 1 if depth else 0)
@@ -1298,6 +1365,10 @@ class Viewer:
                 GL.glVertex2f(u * 2 - 1, v * 2 - 1)
             GL.glEnd()
         GL.glUseProgram(0)
+        if depth:
+            GL.glActiveTexture(GL.GL_TEXTURE2)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
 

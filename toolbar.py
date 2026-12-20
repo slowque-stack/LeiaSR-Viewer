@@ -10,6 +10,7 @@ and hit-tested here; touch arrives as mouse clicks.
 
 import ctypes
 import ctypes.wintypes as wt
+import functools
 import os
 import time
 
@@ -93,6 +94,7 @@ BUBBLE_COLORS = {
 }
 
 
+@functools.lru_cache(maxsize=64)
 def _font(names, size):
     from PIL import ImageFont
     fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
@@ -268,6 +270,8 @@ class Toolbar:
         self.image = None  # BGRA bytes of the last rendering
         self.size = (0, 0)
         self.sig = None  # what the last rendering showed; skip identical redraws
+        self.drawn = {}  # the buttons as they were drawn, for the next rendering: the title changes every second
+        self.drawn_for = None  # the scale and theme they are for
         self.status = ""
         self.bubble = Bubble(self)
         self.held_tip = False  # a touch hold showed the bubble: the lift does not press the button
@@ -425,17 +429,27 @@ class Toolbar:
         icon_f = _font(("SegoeIcons.ttf", "segmdl2.ttf"), int(22 * s))
         label_f = _font(("segoeui.ttf", "arial.ttf"), int(12 * s))
         r = int(6 * s)
+        if self.drawn_for != (s, self.app.theme) or len(self.drawn) > 300:
+            self.drawn, self.drawn_for = {}, (s, self.app.theme)
         for i, b in enumerate(self.buttons):
             x0, y0, x1, y1 = b.rect
             enabled, toggled = b.enabled(), b.toggled()
             fill = on if toggled else btn_hi if (i in (self.pressed, self.hover) and enabled) else btn
             if i == self.pressed and enabled and toggled:
                 fill = tuple(max(0, c - 30) for c in on)
-            dr.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), r, fill=fill)
             col = (255, 255, 255) if toggled else fg if enabled else dim
-            cx = (x0 + x1) // 2
-            dr.text((cx, y0 + int(23 * s)), b.icon(), font=icon_f, fill=col, anchor="mm")
-            dr.text((cx, y1 - int(13 * s)), b.text(), font=label_f, fill=col, anchor="mm")
+            icon, text, bw, bh = b.icon(), b.text(), x1 - x0, y1 - y0
+            key = icon, text, fill, col, bw, bh
+            if key not in self.drawn:
+                side = max(0, int(label_f.getlength(text)) - bw) // 2 + 2  # a long label sticks out
+                part = Image.new("RGB", (bw + 2 * side, bh), bg)
+                d = ImageDraw.Draw(part)
+                d.rounded_rectangle((side, 0, side + bw - 1, bh - 1), r, fill=fill)
+                d.text((side + bw // 2, int(23 * s)), icon, font=icon_f, fill=col, anchor="mm")
+                d.text((side + bw // 2, bh - int(13 * s)), text, font=label_f, fill=col, anchor="mm")
+                self.drawn[key] = part, side
+            part, side = self.drawn[key]
+            im.paste(part, (x0 - side, y0))
         # status line: what the title bar says (hidden in fullscreen)
         text = self._status_text()
         f = _font(("segoeui.ttf", "arial.ttf"), int(13 * s))

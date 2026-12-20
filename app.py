@@ -61,14 +61,16 @@ def _pick_gpu():
     """SHARP scenes need a fast GPU to draw about a million splats per eye. On a PC whose 3D monitor
     hangs off the integrated GPU (Intel) while an NVIDIA card does the heavy work, OpenGL would run on
     the integrated one; this asks NVIDIA's driver for its GPU instead, and Windows shows the frames on
-    the monitor. "opengl_gpu" in settings.json: "auto" (when SHARP is set up), "nvidia" or "default"."""
+    the monitor. Getting them there takes about 18 ms for a 4K window, whatever is in it: more than a frame at
+    60 Hz, so it is only worth it for scenes. "opengl_gpu" in settings.json: "auto" (when the viewer starts with
+    SHARP scenes turned on), "nvidia" or "default"."""
     try:
         with open(SETTINGS, encoding="utf-8") as f:
             s = json.load(f)
     except (OSError, ValueError):
         s = {}
     choice = s.get("opengl_gpu", "auto")
-    if choice == "nvidia" or (choice == "auto" and scene.find_config(s)):
+    if choice == "nvidia" or (choice == "auto" and s.get("sharp_scene") and scene.find_config(s)):
         os.environ.setdefault("SHIM_MCCOMPAT", "0x800000001")  # NVIDIA Optimus: prefer the NVIDIA GPU
 
 
@@ -244,7 +246,7 @@ TOOLBAR_TIPS = {
     "proj": ("Panorama view", "How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for "
              "the next one.", "V"),
     "nav": ("Navigation tools", "Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that "
-            "leans it, and Move, Zoom, Zoom zone and Reset. A picture that is zoomed in has the buttons only. They fade "
+            "leans it, and Move, Zoom, Zoom zone and Reset. An ordinary picture or video has the buttons only. They fade "
             "away when you don't use them. Kept for next time.",
             "X"),
     "inside": ("Inside / outside", "Stand inside the 3D model and look around, or see it from outside and turn it. Scenes "

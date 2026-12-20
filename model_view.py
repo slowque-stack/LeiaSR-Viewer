@@ -1570,9 +1570,9 @@ class ModelRenderer:
                 GL.glBlitFramebuffer(0, 0, w, h, *size, GL.GL_COLOR_BUFFER_BIT, GL.GL_NEAREST if dst == fbos[1] else GL.GL_LINEAR)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
 
-    def draw_eye(self, view, f, eye, w, h):
+    def draw_eye(self, view, f, eye, w, h, depth=True):
         """One eye's view into the plain framebuffer, which is returned with the near and far distance.
-        f: view.frame()."""
+        f: view.frame(). depth: its depths too, which integrated graphics take longer for than for the drawing."""
         model = view.model
         self._draw_map(view)
         fbos = self._target(w, h)
@@ -1621,7 +1621,8 @@ class ModelRenderer:
         GL.glUseProgram(0)
         GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, fbos[0])
         GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbos[1])
-        GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT, GL.GL_NEAREST)
+        GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT | (GL.GL_DEPTH_BUFFER_BIT if depth else 0),
+                             GL.GL_NEAREST)
         return fbos[1], near, far
 
     def draw(self, view, eyes, fbo, eye_w, eye_h, scale, aspect, opts):
@@ -1636,7 +1637,7 @@ class ModelRenderer:
         w, h = max(16, int(eye_w * scale)), max(16, int(eye_h * scale))
         for i, e in enumerate(eyes):
             if i == 0 or tuple(e) != tuple(eyes[0]):
-                src, _, _ = self.draw_eye(view, f, e, w, h)
+                src, _, _ = self.draw_eye(view, f, e, w, h, depth=False)
             GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src)
             GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo)
             GL.glBlitFramebuffer(0, 0, w, h, i * eye_w, 0, (i + 1) * eye_w, eye_h, GL.GL_COLOR_BUFFER_BIT, GL.GL_LINEAR)
@@ -1650,7 +1651,7 @@ class ModelRenderer:
         f, splats = view.frame(w / h, opts), view.model.splats
         if splats is not None:
             self.splat_r.prepare(splats, f, now)
-        fbo, near, far = self.draw_eye(view, f, eye, w, h)
+        fbo, near, far = self.draw_eye(view, f, eye, w, h, depth)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
         GL.glPixelStorei(GL.GL_PACK_ALIGNMENT, 1)
         img = np.frombuffer(GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, outputType=bytes),

@@ -152,11 +152,9 @@ class Navigator:
 
     # ---- showing ---------------------------------------------------------------------------
     def view(self):
-        """What the tools work on: a 3D model, a panorama, or a picture once it is zoomed in."""
-        v = self.app.turnable()
-        if v is None and self.app.zoomable() is not None and (self.app.look.on() or self.app.zone is not None):
-            v = self.app.look
-        return v
+        """What the tools work on: a 3D model, a panorama, or an ordinary picture or video, zoomed in or not (the
+        Navigation button is on for those, so the tools have to show when it is pressed)."""
+        return self.app.zoomable()
 
     def flat(self):
         """An ordinary picture, with the buttons only."""
