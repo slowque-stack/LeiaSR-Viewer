@@ -269,6 +269,11 @@ class Look:
         c.bind("<B1-Motion>", drag)
         for key, d in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1)):
             c.bind(key, lambda e, d=d: to(at[0] + d * step))
+
+        def put(v):  # moved from elsewhere, without command
+            at[0] = min(high, max(low, v))
+            draw()
+        c.put = put
         return c
 
     def tree(self, box, **kw):

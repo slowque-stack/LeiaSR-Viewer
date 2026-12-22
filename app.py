@@ -3709,7 +3709,28 @@ class App(core.Viewer):
     def play_layers(self, on):
         for y in self.each():
             self.playing = on
+            if self.animated():
+                self.model.playing = on
         self._title()
+        self.dirty = True
+
+    def animation(self, what, value=None):
+        """The active layer's animation, from the Layers window: play (on or off), step (frames), clip (+1 / -1), seek
+        (seconds)."""
+        m = self.model
+        if not self.animated():
+            return
+        if what == "play":
+            m.playing = (not m.playing) if value is None else bool(value)
+        elif what == "step":
+            m.step(value)
+        elif what == "clip":
+            m.next_clip(value)
+            self.show_note("animation: " + m.clip_name())
+        elif what == "seek":
+            m.seek(value)
+        self._title()
+        self.dirty = True
 
     def stacked(self):
         """Whether the picture is put together from layers, and isn't just one file."""

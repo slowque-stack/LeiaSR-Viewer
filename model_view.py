@@ -351,6 +351,13 @@ class View:
             self.clip_t = (self.clip_t + frames / 30.0) % a.clips[self.clip][1]
             a.pose(self.model, self.clip, self.clip_t)
 
+    def seek(self, secs):
+        """Goes to this time in the take, keeping it playing or paused."""
+        a = self.model.animation
+        if a is not None:
+            self.clip_t = min(max(secs, 0.0), a.clips[self.clip][1]) % a.clips[self.clip][1]
+            a.pose(self.model, self.clip, self.clip_t)
+
     def next_clip(self, step=1):
         """The next take in the file, from its start."""
         a = self.model.animation
@@ -613,9 +620,43 @@ def window(aspect, opts):
         return MARGIN * aspect, MARGIN
     return MARGIN, MARGIN / aspect
 
+# An animated part (anim.py): pos and nrm are as the file has them, and each vertex goes with up to four bones, whose
+# matrices (three rows each) are in the bones texture. Drawn without, skinned is 0 and they are where they are.
+SKIN = """
+layout(location = 4) in vec4 joints;
+layout(location = 5) in vec4 weights;
+uniform int skinned;
+uniform sampler2D bones;
+void bend(out vec4 r0, out vec4 r1, out vec4 r2) {
+    r0 = vec4(0.0); r1 = vec4(0.0); r2 = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        float w = weights[i];
+        if (w == 0.0) continue;
+        int k = int(joints[i] + 0.5) * 3;
+        r0 += w * texelFetch(bones, ivec2(k, 0), 0);
+        r1 += w * texelFetch(bones, ivec2(k + 1, 0), 0);
+        r2 += w * texelFetch(bones, ivec2(k + 2, 0), 0);
+    }
+}
+vec3 bentPos(vec3 p) {
+    if (skinned == 0) return p;
+    vec4 r0, r1, r2;
+    bend(r0, r1, r2);
+    vec4 q = vec4(p, 1.0);
+    return vec3(dot(r0, q), dot(r1, q), dot(r2, q));
+}
+vec3 bentNrm(vec3 n) {
+    if (skinned == 0) return n;
+    vec4 r0, r1, r2;
+    bend(r0, r1, r2);
+    return vec3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
+}
+"""
+
 
 VERT = """
 #version 330
+//SKIN
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 nrm;
 layout(location = 2) in vec2 uv;
@@ -635,8 +676,8 @@ out vec2 T;
 out vec4 C;
 
 void main() {
-    P = rot * (pos - pivot) * scale + vec3(0.0, 0.0, shift) - eye;
-    N = rot * nrm;
+    P = rot * (bentPos(pos) - pivot) * scale + vec3(0.0, 0.0, shift) - eye;
+    N = rot * bentNrm(nrm);
     T = mat2(uvm.xy, uvm.zw) * uv + uvo;
     C = col;
     gl_Position = proj * vec4(P, 1.0);
@@ -727,6 +768,7 @@ float lit(vec3 at, vec3 flat_) {  // flat_: the surface's own direction there
 """
 SHADE_VERT = """
 #version 330
+//SKIN
 layout(location = 0) in vec3 pos;
 layout(location = 2) in vec2 uv;
 layout(location = 3) in vec4 col;
@@ -738,10 +780,11 @@ out vec2 T;
 out float A;
 out vec3 Q;  // seen from the lamp
 void main() {
-    Q = (toLamp * vec4(pos, 1.0)).xyz;
+    vec3 at = bentPos(pos);
+    Q = (toLamp * vec4(at, 1.0)).xyz;
     T = mat2(uvm.xy, uvm.zw) * uv + uvo;
     A = col.a;
-    gl_Position = toMap * vec4(pos, 1.0);
+    gl_Position = toMap * vec4(at, 1.0);
     gl_PointSize = clamp(pointPx / max(gl_Position.w, 1e-4), 1.5, 256.0);
 }
 """
@@ -1016,10 +1059,11 @@ _AXIS_COLORS = np.array([[0.90, 0.36, 0.36], [0.48, 0.76, 0.36], [0.36, 0.58, 0.
 _UNIFORMS = ["rot", "scale", "pivot", "eye", "shift", "proj", "uvm", "uvo", "pointPx", "base", "metalRough", "emissive",
              "normalScale", "cutoff", "alphaMode", "shading", "isPoint", "hasBase", "hasNormal", "hasMR", "hasEmissive",
              "hasAO", "tBase", "tNormal", "tMR", "tEmissive", "tAO", "up", "key", "keyColor", "fill", "box", "around", "eyeAt",
-             "offset", "lamp", "lampAt", "reach"]
+             "offset", "lamp", "lampAt", "reach", "skinned", "bones"]
 _SHADOW = ["shadows", "toLight", "tShade", "tNear", "spread", "texel", "cShade", "cNear"]
 LAMP_SIZE = 0.11  # of half the picture's height
-_MAP = ["toMap", "toLamp", "uvm", "uvo", "pointPx", "alpha", "cutoff", "hasBase", "tBase"]
+_MAP = ["toMap", "toLamp", "uvm", "uvo", "pointPx", "alpha", "cutoff", "hasBase", "tBase", "skinned", "bones"]
+BONES_UNIT = 9  # the texture unit of the bones (5 to 8 are the shadows')
 # The six sides of the lamp's map: where each looks, and which way is up there
 _SIDES = [((1, 0, 0), (0, -1, 0)), ((-1, 0, 0), (0, -1, 0)), ((0, 1, 0), (0, 0, 1)), ((0, -1, 0), (0, 0, -1)),
           ((0, 0, 1), (0, -1, 0)), ((0, 0, -1), (0, -1, 0))]
@@ -1034,15 +1078,16 @@ class ModelRenderer:
         global GL
         from OpenGL import GL
         from leiasr_core import compile_program
-        self.prog = compile_program(VERT, FRAG)
+        self.prog = compile_program(VERT.replace("//SKIN", SKIN), FRAG)
         self.loc = {n: GL.glGetUniformLocation(self.prog, n) for n in _UNIFORMS + _SHADOW}
         self.back = compile_program(BACK_VERT, BACK_FRAG)
         self.floor = compile_program(GROUND_VERT, GROUND_FRAG)
         self.floor_loc = {n: GL.glGetUniformLocation(self.floor, n) for n in
                           ("rot", "scale", "at", "reach", "shift", "eye", "proj", "cell", "front", "phase", "origin",
                            "colX", "colZ", "sgn", "middle", "dark", "fade", *_SHADOW)}
-        self.shade = compile_program(SHADE_VERT, SHADE_FRAG)
-        self.shade_all = compile_program(SHADE_VERT, SHADE_FRAG.replace("//DEPTH", "gl_FragDepth = min(length(Q), 1.0);"))
+        shade_vert = SHADE_VERT.replace("//SKIN", SKIN)
+        self.shade = compile_program(shade_vert, SHADE_FRAG)
+        self.shade_all = compile_program(shade_vert, SHADE_FRAG.replace("//DEPTH", "gl_FragDepth = min(length(Q), 1.0);"))
         self.shade_loc, self.all_loc = ({n: GL.glGetUniformLocation(p, n) for n in _MAP} for p in (self.shade, self.shade_all))
         self.lamp = compile_program(LAMP_VERT, LAMP_FRAG)
         self.lamp_loc = {n: GL.glGetUniformLocation(self.lamp, n) for n in ("proj", "at", "size", "color", "alpha")}
@@ -1068,15 +1113,35 @@ class ModelRenderer:
 
     # ---- models on the graphics card -----------------------------------------------------
     def _resend(self, model):
-        """An animated model was put in another pose: its moved points and normals go to the graphics card again."""
-        for p in model.animation.parts:
-            for at, a in ((0, p.pos), (1, p.nrm)):
-                b = getattr(p, "moving", {}).get(at)
-                if b is not None and a is not None:
-                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, b)
-                    GL.glBufferSubData(GL.GL_ARRAY_BUFFER, 0, a.nbytes, a)
-        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        """An animated model was put in another pose: its rigs' matrices go to the graphics card."""
+        for r in model.animation.rigs:
+            pal = r["palette"]
+            if pal is None or r.get("tex") is None:
+                continue
+            GL.glBindTexture(GL.GL_TEXTURE_2D, r["tex"])
+            GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, 3 * len(pal), 1, GL.GL_RGBA, GL.GL_FLOAT, pal)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         model.sent = model.posed
+
+    @staticmethod
+    def _bend(L, p):
+        """The bones a part is bent with as it is drawn, if it moves."""
+        r = getattr(p, "rig", None)
+        tex = r.get("tex") if r is not None and p.extra else None
+        GL.glUniform1i(L["skinned"], tex is not None)
+        if tex is not None:
+            GL.glUniform1i(L["bones"], BONES_UNIT)
+            GL.glActiveTexture(GL.GL_TEXTURE0 + BONES_UNIT)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+        return tex is not None
+
+    @staticmethod
+    def _unbend(L):
+        GL.glUniform1i(L["skinned"], 0)
+        GL.glActiveTexture(GL.GL_TEXTURE0 + BONES_UNIT)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
 
     def upload(self, model):
         if model.splats is not None:
@@ -1118,20 +1183,35 @@ class ModelRenderer:
             p.vao = vao
             GL.glBindVertexArray(vao)
             moves = model.animation is not None and p in model.animation.parts
-            p.moving = {}  # attribute -> its buffer, for the parts an animation moves
-            for at, a, kind, norm in ((0, p.pos, GL.GL_FLOAT, False), (1, p.nrm, GL.GL_FLOAT, False),
-                                      (2, p.uv, GL.GL_FLOAT, False), (3, p.col, GL.GL_UNSIGNED_BYTE, True)):
+            pos, nrm, more = p.pos, p.nrm, ()
+            if moves:  # at rest, bent by the graphics card
+                e = p.extra
+                pos = np.ascontiguousarray(e["rest"], np.float32)
+                nrm = None if p.nrm is None else np.ascontiguousarray(e["rnrm"], np.float32)
+                more = ((4, np.ascontiguousarray(e["joints"], np.float32), GL.GL_FLOAT, False),
+                        (5, np.ascontiguousarray(e["weights"], np.float32), GL.GL_FLOAT, False))
+            for at, a, kind, norm in ((0, pos, GL.GL_FLOAT, False), (1, nrm, GL.GL_FLOAT, False),
+                                      (2, p.uv, GL.GL_FLOAT, False), (3, p.col, GL.GL_UNSIGNED_BYTE, True), *more):
                 if a is None:
                     continue
-                b = buffer(GL.GL_ARRAY_BUFFER, a, moves and at < 2)
-                if moves and at < 2:
-                    p.moving[at] = b
+                buffer(GL.GL_ARRAY_BUFFER, a)
                 GL.glEnableVertexAttribArray(at)
                 GL.glVertexAttribPointer(at, a.shape[1], kind, norm, 0, ctypes.c_void_p(0))
             if not p.points:
                 buffer(GL.GL_ELEMENT_ARRAY_BUFFER, p.idx)
         GL.glBindVertexArray(0)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        for r in model.animation.rigs if model.animation is not None else ():  # each rig's matrices, a texture
+            r["tex"] = GL.glGenTextures(1)
+            texs.append(r["tex"])
+            GL.glBindTexture(GL.GL_TEXTURE_2D, r["tex"])
+            for k in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, k, GL.GL_NEAREST)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA32F, 3 * (len(r["bones"]) + 1), 1, 0, GL.GL_RGBA, GL.GL_FLOAT, None)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        if model.animation is not None:
+            model.sent = -1
+            self._resend(model)
         if GL.glGetError() == GL.GL_OUT_OF_MEMORY:
             raise MemoryError("the model is too big for the graphics card's memory")
 
@@ -1382,7 +1462,7 @@ class ModelRenderer:
             a = p.mat
             if a.alpha == "blend":  # glass
                 continue
-            if self.by_lamp and self._beside(p, look @ own):
+            if self.by_lamp and not p.extra and self._beside(p, look @ own):
                 continue
             tex = p.draw_tex.get("base") if a.alpha == "mask" and p.uv is not None else None
             GL.glUniform4f(L["uvm"], *a.uv[:4])
@@ -1391,6 +1471,7 @@ class ModelRenderer:
             GL.glUniform1f(L["cutoff"], a.cutoff if a.alpha == "mask" else -1.0)
             GL.glUniform1i(L["hasBase"], tex is not None)
             GL.glBindTexture(GL.GL_TEXTURE_2D, tex or 0)
+            bent = self._bend(L, p)
             GL.glBindVertexArray(p.vao)
             if p.col is None:
                 GL.glVertexAttrib4f(3, 1.0, 1.0, 1.0, 1.0)
@@ -1400,6 +1481,8 @@ class ModelRenderer:
                 GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
             else:
                 GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+            if bent:
+                self._unbend(L)
 
     @staticmethod
     def _beside(p, m):
@@ -1511,6 +1594,7 @@ class ModelRenderer:
                 if tex is not None:
                     GL.glActiveTexture(GL.GL_TEXTURE0 + i)
                     GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+            bent = self._bend(L, p)
             GL.glBindVertexArray(p.vao)
             if p.nrm is None:
                 GL.glVertexAttrib3f(1, 0.0, 0.0, 0.0)
@@ -1522,6 +1606,8 @@ class ModelRenderer:
                 GL.glDrawArrays(GL.GL_POINTS, 0, len(p.pos))
             else:
                 GL.glDrawElements(GL.GL_TRIANGLES, len(p.idx), GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+            if bent:
+                self._unbend(L)
 
     def _start(self, fbo, w, h):
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)

@@ -657,19 +657,30 @@ def load_gltf(path, status):
         world = {i: np.eye(4) for i in range(len(nodes))}
 
     parts = []
+    mover = None
+    if g.list("animations") and nodes:
+        import anim
+        mover = anim.GltfAnimation(g, nodes, g.notes)
+        mover = mover if mover.clips else None
     drawn = [i for i in sorted(world) if "mesh" in nodes[i]]
     for done, i in enumerate(drawn):
         if done % 50 == 0:
             status("reading the model %d%%…" % (100 * done // len(drawn)))
         n = nodes[i]
         mesh = g.list("meshes")[n["mesh"]]
-        joints = None
+        joints = rig = None
         if "skin" in n:  # a figure with a skeleton, in the pose it was saved in
             skin = g.list("skins")[n["skin"]]
             joints = np.stack([world.get(j, np.eye(4)) for j in skin["joints"]])
+            ibm = np.tile(np.eye(4), (len(joints), 1, 1))
             if "inverseBindMatrices" in skin:
-                ibm = np.asarray(g.accessor(skin["inverseBindMatrices"]), float).reshape(-1, 4, 4).transpose(0, 2, 1)
-                joints = joints @ ibm[:len(joints)]
+                got = np.asarray(g.accessor(skin["inverseBindMatrices"]), float).reshape(-1, 4, 4).transpose(0, 2, 1)
+                ibm[:len(got)] = got[:len(joints)]
+            joints = joints @ ibm
+            if mover is not None:
+                rig = mover.rig(i, np.eye(4), [j for j in skin["joints"]], ibm)
+        elif mover is not None:
+            rig = mover.rig(i, np.eye(4))
         weights = n.get("weights", mesh.get("weights")) or []
         for pr in mesh["primitives"]:
             mode = pr.get("mode", 4)
@@ -677,13 +688,24 @@ def load_gltf(path, status):
                 if "its lines aren't shown" not in g.notes:
                     g.notes.append("its lines aren't shown")
                 continue
-            part = _gltf_part(g, pr, mode, world[i], joints, weights)
+            part = _gltf_part(g, pr, mode, world[i], joints, weights, rig)
             if part is not None:
                 parts.append(part)
-    return Model(path, parts, "y", g.notes)
+    model = Model(path, parts, "y", g.notes)
+    if mover is not None:
+        mover.join()
+        mover.parts = [p for p in model.parts if getattr(p, "rig", None) is not None and p.extra and not p.points]
+        if mover.parts:
+            model.animation, model.kind = mover, "animated"
+            model.notes = [n for n in model.notes if n != "its animation isn't played"]
+            status("measuring the animation…")
+            mover.fit(model)
+        else:
+            mover.rigs = []
+    return model
 
 
-def _gltf_part(g, pr, mode, m, joints, weights):
+def _gltf_part(g, pr, mode, m, joints, weights, rig=None):
     at = pr["attributes"]
     if "POSITION" not in at:
         return None
@@ -695,9 +717,18 @@ def _gltf_part(g, pr, mode, m, joints, weights):
                 pos = pos + w * g.accessor(target["POSITION"])
             if nrm is not None and "NORMAL" in target:
                 nrm = nrm + w * g.accessor(target["NORMAL"])
+    rest = None
+    if rig is not None and mode != 0:  # it moves: keep it as the file has it, and which bones move each vertex
+        import anim
+        rest = (pos.copy(), nrm.copy() if nrm is not None else np.zeros_like(pos), None, None)
     if joints is not None and "JOINTS_0" in at and "WEIGHTS_0" in at:
         ws = [np.asarray(g.accessor(at[k]), float) for k in ("WEIGHTS_0", "WEIGHTS_1") if k in at]
         js = [np.minimum(g.accessor(at[k]).astype(int), len(joints) - 1) for k in ("JOINTS_0", "JOINTS_1") if k in at]
+        if rest is not None and rig["bones"]:
+            w4 = ws[0]
+            if w4.dtype.kind in "iu":
+                w4 = w4 / float(np.iinfo(w4.dtype).max)
+            rest = rest[:2] + anim.normalized(js[0].astype(np.float32), np.asarray(w4, np.float32)[:, :4], len(rig["bones"]))
         total = sum(w.sum(1) for w in ws)
         p2, n2 = np.zeros_like(pos), np.zeros_like(pos)
         for w4, j4 in zip(ws, js):
@@ -731,6 +762,10 @@ def _gltf_part(g, pr, mode, m, joints, weights):
             col[:, 3] = (np.clip(c[:, 3], 0, 1) * 255 + 0.5).astype(np.uint8)
     if mode == 0:
         return Part(pos, None, nrm, uv, col, mat, points=True)
+    extra = None
+    if rest is not None:
+        import anim
+        extra = anim.Animation.extra(rig, rest[0], rest[1], *(rest[2:] if rest[2] is not None else ()))
     idx = g.accessor(pr["indices"])[:, 0].astype(np.int64) if "indices" in pr else np.arange(len(pos))
     if mode == 5 and len(idx) > 2:  # strip
         t = np.stack([idx[:-2], idx[1:-1], idx[2:]], 1)
@@ -738,7 +773,9 @@ def _gltf_part(g, pr, mode, m, joints, weights):
         idx = t.reshape(-1)
     elif mode == 6 and len(idx) > 2:  # fan
         idx = np.stack([np.full(len(idx) - 2, idx[0]), idx[1:-1], idx[2:]], 1).reshape(-1)
-    return Part(pos, idx, nrm, uv, col, mat)
+    part = Part(pos, idx, nrm, uv, col, mat, extra=extra)
+    part.rig = rig if extra is not None else None
+    return part
 
 
 # ---- OBJ -----------------------------------------------------------------------------------

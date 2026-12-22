@@ -19,6 +19,8 @@ class Solid:
 
     def __init__(self, name, model, up, size, at, opacity=1.0):
         self.name, self.model, self.up, self.size, self.at, self.opacity = name, model, up, size, at, opacity
+        if getattr(model, "animation", None) is not None:  # saved as it stands now: the graphics card has the pose
+            model.animation.bake(model)
 
 
 class Card:

@@ -5,7 +5,7 @@ An FBX file is a tree of nodes, each with a name, a few values and the nodes in 
 Models (the places, each with its own turn, size and parents), the Geometry (the points and polygons), the
 Materials, Textures and Videos (the pictures, sometimes kept inside the file); Connections says what goes
 with what. Meshes are shown as the file keeps them, which for figures with a skeleton is the pose they
-were made in. Animations of Models and skeletons are played (see Animation); NURBS and blend shapes aren't shown.
+were made in. Animations of Models and skeletons are played (see FbxAnimation and anim.py); NURBS and blend shapes aren't shown.
 
 Every count and index comes from the file, so each is checked before it is used, and compressed arrays
 are never let grow past the size the file says they have.
@@ -19,6 +19,7 @@ import zlib
 
 import numpy as np
 
+import anim
 from model3d import (DEFAULT, Material, Model, ModelError, Part, _decode, _inside, _smooth_normals, _to_linear,
                      _triangulate, _unit)
 
@@ -491,9 +492,9 @@ def _layer(geo, name, values, index, width, vert, poly, corners):
     return vals, np.where(bad, 0, at)
 
 
-def _mesh_parts(scene, geo, world, mats, loose, rig=None):
+def _mesh_parts(scene, geo, world, mats, loose, rig=None, skin=None):
     """One Geometry seen through one Model -> Parts, one for each material. rig: how it moves, if it does (see
-    Animation.add): its parts then keep their points as the file has them, and the bones that move each."""
+    anim.Animation.rig): its parts then keep their points as the file has them, and the bones that move each."""
     pos = geo.array("Vertices")
     pvi = geo.array("PolygonVertexIndex", np.int64)
     if pos is None or pvi is None or len(pos) < 3 or len(pvi) < 3:
@@ -579,9 +580,8 @@ def _mesh_parts(scene, geo, world, mats, loose, rig=None):
             col = (np.clip(np.nan_to_num(cv), 0, 1) * 255 + 0.5).astype(np.uint8)
         extra = None
         if rig is not None:
-            extra = {"rest": pos[v], "rnrm": normals[0][normals[1][c]] if normals is not None else local[v]}
-            if rig["skin"] is not None:
-                extra["joints"], extra["weights"] = rig["skin"][0][v], rig["skin"][1][v]
+            rn = normals[0][normals[1][c]] if normals is not None else local[v]
+            extra = anim.Animation.extra(rig, pos[v], rn, *((skin[0][v], skin[1][v]) if skin is not None else ()))
         part = Part(p_world[v], idx.reshape(-1), nrm, uv, col, m, creased=normals is None and rig is None, extra=extra)
         part.rig = rig
         parts.append(part)
@@ -590,7 +590,6 @@ def _mesh_parts(scene, geo, world, mats, loose, rig=None):
 
 # ---- animation -----------------------------------------------------------------------------
 TICKS = 46186158000  # FBX time units in a second
-MOST_BONES = 4  # bones that move one vertex; the weakest others are dropped
 _CHANNELS = ("Lcl Translation", "Lcl Rotation", "Lcl Scaling")
 
 
@@ -613,7 +612,7 @@ def _bind(scene, key):
 
 
 def _skin(scene, gk, ncp, mesh_key):
-    """The skeleton that bends a Geometry: (bone of each control point (n, MOST_BONES), their weights, the bones'
+    """The skeleton that bends a Geometry: (bones of each control point (n, MOST_BONES), their weights, the bones'
     Model ids, for each bone its matrix from the mesh's points to the bone's at rest), or None. The clusters' own
     Transform should be where the mesh was then, but some exporters write the bone's inverse there: the BindPose is
     the same in both kinds of file."""
@@ -639,38 +638,26 @@ def _skin(scene, gk, ncp, mesh_key):
         bones.append(bone)
         if ix is not None and w is not None:
             n = min(len(ix), len(w))
-            ok = (ix[:n] >= 0) & (ix[:n] < ncp) & np.isfinite(w[:n]) & (w[:n] > 0)
-            cps.append(ix[:n][ok])
-            ws.append(w[:n][ok])
-            bs.append(np.full(ok.sum(), len(bones) - 1))
+            cps.append(ix[:n])
+            ws.append(w[:n])
+            bs.append(np.full(n, len(bones) - 1))
     if not bones:
         return None
-    joints = np.full((ncp, MOST_BONES), len(bones), np.int32)  # one past the last: the mesh's own place
-    weights = np.zeros((ncp, MOST_BONES), np.float32)
-    if cps:
-        cp, b, w = np.concatenate(cps), np.concatenate(bs), np.concatenate(ws)
-        order = np.lexsort((-w, cp))
-        cp, b, w = cp[order], b[order], w[order]
-        first = np.searchsorted(cp, cp)  # where each control point's list starts
-        rank = np.arange(len(cp)) - first
-        keep = rank < MOST_BONES
-        joints[cp[keep], rank[keep]] = b[keep]
-        weights[cp[keep], rank[keep]] = w[keep]
-    total = weights.sum(1, keepdims=True)
-    weights = np.where(total > 1e-6, weights / np.maximum(total, 1e-6), 0.0).astype(np.float32)
-    weights[total[:, 0] <= 1e-6, 0] = 1.0  # in no bone's grip: it goes with the mesh
+    cat = (lambda a, dt: np.concatenate(a) if a else np.zeros(0, dt))
+    joints, weights = anim.strongest(ncp, cat(cps, np.int64), cat(bs, np.int64), cat(ws, float), len(bones))
     return joints, weights, bones, np.stack(offsets)
 
 
-class Animation:
-    """The takes in a file (clips), and what they move. pose(model, clip, seconds) puts the model in that pose."""
+class FbxAnimation(anim.Animation):
+    """The takes (AnimationStacks) in an FBX file: for each Model, curves of its translation, rotation and scale,
+    each axis on its own, followed in straight lines between their keys (most files have one a frame), or held where
+    a key says so."""
 
     def __init__(self, scene, unit):
-        self.scene, self.unit = scene, unit
-        self.clips = []  # (name, seconds long, {Model id: {channel: [(key times in s, values, steps), ...] x3}})
-        self.rigs = []
-        self.parts = []
+        super().__init__(unit)
+        self.scene = scene
         self.static = {}  # Model id -> its properties, read once
+        self.ups = {}
         for sk, so in scene.objects.items():
             if so.name != "AnimationStack":
                 continue
@@ -712,31 +699,15 @@ class Animation:
                 name = _short(so.props[1] if len(so.props) > 1 else so.props[0]) or "Take %d" % (len(self.clips) + 1)
                 self.clips.append((name, max((hi - lo) / TICKS, 1e-3), moves))
 
-    def moving(self):
-        """The Models that move in any clip, with all that hang on them."""
-        if not hasattr(self, "_moving"):
-            keys = set(k for _, _, moves in self.clips for k in moves)
-            out = set()
-            for k in [k for k, o in self.scene.objects.items() if o.name == "Model"]:
-                seen, at = set(), k
-                while at is not None and at not in seen:
-                    if at in keys:
-                        out.add(k)
-                        break
-                    seen.add(at)
-                    at = next((p for p, _ in self.scene.parents.get(at, ()) if self.scene.kind(p) == "Model"), None)
-            self._moving = out
-        return self._moving
+    def nodes(self):
+        return [k for k, o in self.scene.objects.items() if o.name == "Model"]
 
-    def rig(self, model_key, geometric, skin):
-        """How one mesh moves -> the rig for _mesh_parts, or None if it stands still."""
-        if skin is None and model_key not in self.moving():
-            return None
-        r = {"node": model_key, "geo": geometric, "skin": skin}
-        self.rigs.append(r)
-        return r
+    def parent(self, key):
+        if key not in self.ups:
+            self.ups[key] = next((p for p, _ in self.scene.parents.get(key, ()) if self.scene.kind(p) == "Model"), None)
+        return self.ups[key]
 
-    def _local(self, key, moves, t):
+    def local(self, key, moves, t):
         p = self.static.get(key)
         if p is None:
             p = self.static[key] = _props(self.scene.objects.get(key))
@@ -758,70 +729,6 @@ class Animation:
                         have[i] = a
                 p[ch] = list(have)
         return _local(p)
-
-    def pose(self, model, clip, t):
-        """Moves the parts that move into their place at t seconds into the clip, looping."""
-        name, length, moves = self.clips[clip % len(self.clips)]
-        t = t % length
-        sc, worlds = self.scene, {}
-
-        def world(key, depth=0):
-            if key in worlds:
-                return worlds[key]
-            up = next((p for p, _ in sc.parents.get(key, ()) if sc.kind(p) == "Model"), None) if depth < 256 else None
-            w = (world(up, depth + 1) if up is not None else np.eye(4)) @ self._local(key, moves, t)
-            worlds[key] = w
-            return w
-
-        mid = np.asarray(model.center, float)
-        for p in self.parts:
-            r = p.rig
-            rest, rn = p.extra["rest"], p.extra["rnrm"]
-            own = self.unit @ (world(r["node"]) if r["node"] is not None else np.eye(4)) @ r["geo"]
-            if r["skin"] is None:
-                a = own[:3, :3]
-                pos = rest @ a.T + own[:3, 3]
-                nrm = rn @ np.stack([np.cross(a[1], a[2]), np.cross(a[2], a[0]), np.cross(a[0], a[1])]).T
-            else:
-                _, _, bones, offsets = r["skin"]
-                mats = np.concatenate([np.stack([self.unit @ world(b) for b in bones]) @ offsets, own[None]])[:, :3, :]
-                j, w = p.extra["joints"], p.extra["weights"]
-                blend = np.einsum("nk,nkij->nij", w, mats[j])
-                pos = np.einsum("nij,nj->ni", blend[:, :, :3], rest) + blend[:, :, 3]
-                nrm = np.einsum("nij,nj->ni", blend[:, :, :3], rn)
-            p.pos[:len(pos)] = np.nan_to_num(pos - mid, posinf=0.0, neginf=0.0)  # a damaged take: no holes in the GPU's data
-            if p.nrm is not None:
-                p.nrm[:len(nrm)] = _unit(np.nan_to_num(nrm))
-        model.posed += 1
-
-    def fit(self, model, samples=12):
-        """Measure the model over all its clips, so that it fits the screen however it moves, and start at the first pose."""
-        old = np.asarray(model.center, float)
-        lo, hi, pts = np.full(3, np.inf), np.full(3, -np.inf), []
-        still = [p for p in model.parts if p not in self.parts]
-        for p in still:
-            used = p.pos if p.points else p.pos[p.idx]
-            lo, hi = np.minimum(lo, used.min(0) + old), np.maximum(hi, used.max(0) + old)
-            pts.append(used[::max(1, len(used) // 2000)] + old)
-        for c, (_, length, _) in enumerate(self.clips[:16]):
-            for k in range(samples):
-                self.pose(model, c, length * k / samples)
-                for p in self.parts:
-                    lo, hi = np.minimum(lo, p.pos.min(0) + old), np.maximum(hi, p.pos.max(0) + old)
-                    pts.append(p.pos[::max(1, len(p.pos) // 500)] + old)
-        mid = (lo + hi) / 2.0
-        shift = (old - mid).astype(np.float32)
-        for p in still:
-            p.pos += shift
-            p.center = p.center + shift
-        pts = np.concatenate(pts) - mid
-        model.center, model.box = mid, np.maximum((hi - lo) / 2.0, 1e-6)
-        r = float(np.sqrt((pts ** 2).sum(1).max()))
-        model.radius = r if np.isfinite(r) and r > 0.0 else 1.0
-        model.sample = model.sample + shift
-        self.pose(model, 0, 0.0)
-        for p in self.parts:
-            p.center = (p.pos.min(0) + p.pos.max(0)) / 2.0
 
 
 def load_fbx(path, status):
@@ -847,9 +754,10 @@ def load_fbx(path, status):
 
     status("building the model…")
     parts, done = [], 0
-    anim = Animation(scene, unit)
-    if not anim.clips:
-        anim = None
+    mover = FbxAnimation(scene, unit)
+    mover.join()
+    if not mover.clips:
+        mover = None
     geos = [k for k, o in scene.objects.items() if o.name in ("Geometry",) or isinstance(k, tuple)]
     if any(_text(o.props[2] if len(o.props) > 2 else "") in ("NurbsCurve", "Nurbs", "NurbsSurface", "Line")
            for o in scene.objects.values() if o.name == "Geometry"):
@@ -865,7 +773,7 @@ def load_fbx(path, status):
             if done % 20 == 0:
                 status("building the model %d%%…" % (100 * done // max(len(geos), 1)))
             done += 1
-            rig = None
+            rig = skin = None
             if mk is None:
                 world, mats, loose = unit, [], []
             else:
@@ -874,19 +782,21 @@ def load_fbx(path, status):
                 kids = scene.children.get(mk, ())
                 mats = [c for c, _ in kids if scene.kind(c) == "Material"]
                 loose = [c for c, _ in kids if scene.kind(c) == "Texture"]
-                if anim is not None:
+                if mover is not None:
                     v = geo.array("Vertices")
-                    rig = anim.rig(mk, g, _skin(scene, gk, len(v) // 3 if v is not None else 0, mk))
-            parts += _mesh_parts(scene, geo, world, mats, loose, rig)
+                    skin = _skin(scene, gk, len(v) // 3 if v is not None else 0, mk)
+                    rig = mover.rig(mk, g, *(skin[2:] if skin is not None else ()))
+                    skin = skin if rig is not None else None
+            parts += _mesh_parts(scene, geo, world, mats, loose, rig, skin)
     if not parts:
         raise ModelError("there is nothing to show in it: no meshes" + (" (FBX %d is too old)" % version if version < 6000 else ""))
     model = Model(path, parts, up, notes)
-    if anim is not None and anim.rigs:
-        anim.parts = [p for p in model.parts if getattr(p, "rig", None) is not None and p.extra and not p.points]
-    if anim is not None and anim.parts:
-        model.animation, model.kind = anim, "animated"
+    if mover is not None and mover.rigs:
+        mover.parts = [p for p in model.parts if getattr(p, "rig", None) is not None and p.extra and not p.points]
+    if mover is not None and mover.parts:
+        model.animation, model.kind = mover, "animated"
         status("measuring the animation…")
-        anim.fit(model)
+        mover.fit(model)
     elif any(o.name == "AnimationCurve" for o in scene.objects.values()):
         model.notes.append("its animations can't be played")
     return model

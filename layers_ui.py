@@ -43,8 +43,17 @@ TIPS = {  # title, text, key
     "scene": ("Save scene", "Save all layers with their places, the light and your view, to open them again later; or as a 3D file (GLB) for other "
               "programs.", "Ctrl+S in the 3D window"),
     "link": ("Add address", "Open a web or stream address in a layer of its own. A path, or camera: and the camera's name, works too.", "Enter"),
-    "play": ("Play all", "Let all videos play on.", ""),
-    "pause": ("Pause all", "Stop all videos where they are.", ""),
+    "play": ("Play all", "Let all videos and animated 3D models play on.", ""),
+    "pause": ("Pause all", "Stop all videos and animated 3D models where they are.", ""),
+    "a_play": ("Play / pause", "Play the animation of the 3D model picked in the list, or stop it where it is. It loops.",
+               "Space in the 3D window"),
+    "a_back": ("Frame back", "Pause, and go one frame (a thirtieth of a second) back.", ", in the 3D window"),
+    "a_on": ("Frame on", "Pause, and go one frame (a thirtieth of a second) on.", ". in the 3D window"),
+    "a_prev": ("Previous animation", "When the file holds more than one animation (take): the one before, from its start.",
+               "[ in the 3D window"),
+    "a_next": ("Next animation", "When the file holds more than one animation (take): the next one, from its start.",
+               "] in the 3D window"),
+    "a_time": ("Time", "Where the animation is. Drag to go to another moment.", "Left and Right, when the slider is picked"),
 }
 
 
@@ -148,8 +157,27 @@ class LayersWindow:
             text.grid(row=0, column=3 * i + 2)
             self.turners.append([box, text, None, None])
 
+        b = self.anim_row = ui.frame(f)  # only for an animated 3D model
+        b.grid(row=6, column=0, sticky="ew", pady=(gap, 0))
+        b.columnconfigure(6, weight=1)
+        ui.label(b, "Animation").grid(row=0, column=0, columnspan=7, sticky="w")
+        self.anim_name = ui.label(b, "", ui.dim)
+        self.anim_name.grid(row=0, column=0, columnspan=8, sticky="e")
+        for i, (text, cmd, tip) in enumerate((("⏮", lambda: self.app.animation("clip", -1), "a_prev"),
+                                              ("◀", lambda: self.app.animation("step", -1), "a_back"),
+                                              ("Play", lambda: self.app.animation("play"), "a_play"),
+                                              ("▶", lambda: self.app.animation("step", 1), "a_on"),
+                                              ("⏭", lambda: self.app.animation("clip", 1), "a_next"))):
+            self.buttons[tip] = self.button(b, text, cmd, tip, width=6 if tip == "a_play" else 3)
+            self.buttons[tip].grid(row=1, column=i, padx=(0, int(4 * px)), pady=(int(4 * px), 0))
+        self.time_holder = ui.frame(b)
+        self.time_holder.grid(row=1, column=6, sticky="ew", padx=(gap, 0), pady=(int(4 * px), 0))
+        self.time_text = ui.label(b, "0.0 s", width=11, anchor="e")
+        self.time_text.grid(row=1, column=7, pady=(int(4 * px), 0))
+        self.timer = self.timer_for = None
+
         b = ui.frame(f)
-        b.grid(row=6, column=0, sticky="w", pady=(gap, 0))
+        b.grid(row=7, column=0, sticky="w", pady=(gap, 0))
         for i, what in enumerate((("Add files…", self.add_files, "files"), ("Empty layer", self.app.add_layer, "new"),
                                               ("Remove", self.remove, "remove"), ("Save scene…", self.app.save_scene, "scene"),
                                               ("Move up", lambda: self.move(1), "up"), ("Move down", lambda: self.move(-1), "down"),
@@ -160,7 +188,7 @@ class LayersWindow:
             self.buttons[tip].grid(row=row, column=col, padx=(0, int(4 * px)), pady=(0, int(4 * px)))
 
         b = ui.frame(f)
-        b.grid(row=7, column=0, sticky="ew", pady=(int(4 * px), 0))
+        b.grid(row=8, column=0, sticky="ew", pady=(int(4 * px), 0))
         b.columnconfigure(1, weight=1)
         ui.label(b, "Address").grid(row=0, column=0, padx=(0, gap))
         e = ui.entry(b, self.link)
@@ -209,7 +237,7 @@ class LayersWindow:
         if self.visible():
             self.follow_theme()
             self.refresh()
-            self.poll_job = self.top.after(300, self.poll)
+            self.poll_job = self.top.after(100 if self.app.animated() and self.app.model.playing else 300, self.poll)
 
     @staticmethod
     def state(y):
@@ -221,6 +249,8 @@ class LayersWindow:
             return "downloading"
         if not y.slide_ready:
             return "loading…"
+        if y.mode == "model" and y.model is not None and y.model.model.animation is not None:
+            return "animated" if y.model.playing else "animation paused"
         kind = "3D model" if y.mode == "model" else "live" if y.live else "picture" if y.video is None else \
             "video" if y.playing else "paused"
         return kind + (", sound" if y.sounds() else "")
@@ -281,6 +311,7 @@ class LayersWindow:
                 t[2].pack(fill="x", expand=True)
                 t[1].configure(text="%d°" % round(v))
                 t[3] = y.id, round(v)
+        self.refresh_animation()
         n = len(app.layers)
         full = "There are %d layers, which is the most. Remove one first." % layers.MAX if n >= layers.MAX and not y.blank() else ""
         lock = "This layer is locked." if y.locked and not y.blank() else ""
@@ -295,6 +326,49 @@ class LayersWindow:
             if self.tips.off_why.get(key) != why:
                 self.tips.off_why[key] = why
                 self.buttons[key].configure(state="disabled" if why else "normal", cursor="" if why else "hand2")
+
+    def refresh_animation(self):
+        """The Animation row: shown for an animated 3D model, its time following the animation."""
+        app = self.app
+        if not app.animated():
+            if self.anim_row.winfo_manager():
+                self.anim_row.grid_remove()
+                self.timer_for = None
+            return
+        if not self.anim_row.winfo_manager():
+            self.anim_row.grid()
+        m = app.model
+        a = m.model.animation
+        name, length, _ = a.clips[m.clip]
+        key = (app.active.id, m.clip, len(a.clips))
+        if self.timer_for != key:
+            if self.timer is not None:
+                self.timer.destroy()
+            self.timer_for = key
+            self.timer = self.tips.add(self.ui.slider(self.time_holder, 0.0, length, 1 / 30.0, m.clip_t, self.seek), "a_time")
+            self.timer.pack(fill="x")
+            many = "" if len(a.clips) > 1 else "The file holds only this animation."
+            for k in ("a_prev", "a_next"):
+                if self.tips.off_why.get(k) != many:
+                    self.tips.off_why[k] = many
+                    self.buttons[k].configure(state="disabled" if many else "normal", cursor="" if many else "hand2")
+        else:
+            self.timer.put(m.clip_t)
+        label = "Pause" if m.playing else "Play"
+        if self.buttons["a_play"]["text"] != label:
+            self.buttons["a_play"].configure(text=label)
+        text = "%.1f / %.1f s" % (m.clip_t, length)
+        if self.time_text["text"] != text:
+            self.time_text.configure(text=text)
+        title = name + (" (%d of %d)" % (m.clip + 1, len(a.clips)) if len(a.clips) > 1 else "")
+        if self.anim_name["text"] != title:
+            self.anim_name.configure(text=title)
+
+    def seek(self, v):
+        self.app.animation("seek", v)
+        m = self.app.model
+        self.time_text.configure(text="%.1f / %.1f s" % (m.clip_t, m.model.animation.clips[m.clip][1]))
+        return m.clip_t
 
     # ---- changes ----
     def select(self):

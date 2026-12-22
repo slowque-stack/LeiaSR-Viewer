@@ -462,9 +462,9 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <section id="kinds" data-index="point clouds; point size; Gaussian splats; textures; animations; Draco">
 <h3>What is shown of each kind</h3>
 <ul>
-<li><strong>GLB and glTF 2.0:</strong> colours, textures, normal maps, metal and roughness, glow, and cut-out or see-through parts. Animations aren't played; figures stand in their saved pose. Files compressed with Draco or Meshopt can't be read, and KTX2 textures aren't shown.</li>
+<li><strong>GLB and glTF 2.0:</strong> colours, textures, normal maps, metal and roughness, glow, and cut-out or see-through parts. Animations play, as for FBX below; shape changes (morph targets) don't. Files compressed with Draco or Meshopt can't be read, and KTX2 textures aren't shown.</li>
 <li><strong>OBJ:</strong> with its <code>.mtl</code> file and textures, or colours in the file. <strong>STL:</strong> text and binary.</li>
-<li><strong>FBX:</strong> binary and text, with colours and textures, also those packed in the file. Animations play, looping: characters with a skeleton and objects that move. <kbd>Space</kbd> or <strong>Play</strong> pauses and plays, <kbd>Shift+Space</kbd> turns the model round instead, <kbd>,</kbd> and <kbd>.</kbd> step a frame, and <kbd>[</kbd> <kbd>]</kbd> go to the previous or next animation.</li>
+<li><strong>FBX:</strong> binary and text, with colours and textures, also those packed in the file. Animations play, looping: characters with a skeleton and objects that move. <kbd>Space</kbd> or <strong>Play</strong> pauses and plays, <kbd>Shift+Space</kbd> turns the model round instead, <kbd>,</kbd> and <kbd>.</kbd> step a frame, and <kbd>[</kbd> <kbd>]</kbd> go to the previous or next animation. The <a href="#layers">Layers</a> window has the same controls under <strong>Animation</strong>, with a time slider to go to any moment. <strong>Save scene</strong> saves the pose on screen.</li>
 <li><strong>PLY:</strong> surfaces and point clouds. For point clouds, <kbd>[</kbd> and <kbd>]</kbd> make the points smaller or bigger.</li>
 <li><strong>Gaussian splats</strong> in PLY (also SuperSplat's compressed kind), SPLAT, KSPLAT and SPZ. A scene of 10 million splats takes about 7 seconds to open and needs about 2.5 GB of memory meanwhile.</li>
 </ul>
@@ -591,7 +591,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td>Drag with the middle button</td><td>Turns and tilts it</td></tr>
 <tr><td>Turn the wheel with <kbd>Ctrl</kbd> held too</td><td>Size</td></tr>
 </table></div>
-<p>The Layers window has sliders for all of it: <strong>Size</strong>, <strong>Depth</strong> or <strong>Height</strong>, <strong>Turn</strong>, <strong>Tilt</strong> and <strong>Lean</strong>.</p>
+<p>The Layers window has sliders for all of it: <strong>Size</strong>, <strong>Depth</strong> or <strong>Height</strong>, <strong>Turn</strong>, <strong>Tilt</strong> and <strong>Lean</strong>. For an animated 3D model it also has an <strong>Animation</strong> row: play or pause, a frame back or on, the previous or next animation, and a slider for the time. <strong>Play all</strong> and <strong>Pause all</strong> work on animations too.</p>
 <p>A photo or video turns like a card. Leaning far, or seen from behind, it is shown flat, because its two views would no longer lie beside each other. Depth doesn't change which layer covers which: that is their order in the list, unless the picture is <a href="#layerlink">linked to a 3D model</a>. A panorama, or a model without the ground, has no card to turn: there, turning changes how you look at it.</p>
 <p>To see two files side by side, make both smaller and drag them apart. Outside the window a layer is cut off.</p>
 </section>
