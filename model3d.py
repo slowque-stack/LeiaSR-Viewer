@@ -1,6 +1,6 @@
 """
 Reading 3D models: GLB / glTF 2.0, OBJ (with its .mtl), STL and PLY (meshes, point clouds and
-Gaussian splats), with NumPy only. SPLAT, KSPLAT and SPZ splats are read by splat_files.py.
+Gaussian splats), with NumPy only. SPLAT, KSPLAT and SPZ splats are read by splat_files.py, FBX by fbx_file.py.
 
 load(path) returns a Model: triangles and points in the model's own axes, moved so that its centre
 is at 0, with their materials and decoded textures, ready for model_view.ModelRenderer.
@@ -130,7 +130,7 @@ class Model:
 
 def load(path, status=lambda text: None):
     ext = os.path.splitext(path)[1].lower()
-    fn = {".glb": load_gltf, ".gltf": load_gltf, ".obj": load_obj, ".stl": load_stl, ".ply": load_ply,
+    fn = {".glb": load_gltf, ".gltf": load_gltf, ".obj": load_obj, ".stl": load_stl, ".ply": load_ply, ".fbx": _fbx_file,
           ".splat": _splat_file, ".ksplat": _splat_file, ".spz": _splat_file}.get(ext)
     if fn is None:
         raise ModelError("not a 3D model this viewer knows")
@@ -144,6 +144,11 @@ def load(path, status=lambda text: None):
         raise ModelError("it is too big for this PC's memory")
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, RecursionError) as e:
         raise ModelError("the file is damaged or not a real %s file (%s)" % (ext[1:].upper(), e)) from e
+
+
+def _fbx_file(path, status):
+    import fbx_file
+    return fbx_file.load_fbx(path, status)
 
 
 def _splat_file(path, status):

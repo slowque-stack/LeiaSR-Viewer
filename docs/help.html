@@ -144,14 +144,14 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li>Reopen a file from the <a href="#history">history</a> (<kbd>Ctrl+H</kbd>) or the <a href="#playlist">play list</a> (<kbd>Ctrl+L</kbd>).</li>
 <li>In File Explorer, use <em>Open with</em> and choose LeiaSR Viewer, or start it from the <a href="#cli">command line</a>.</li>
 </ul>
-<section id="formats" data-index="file formats; supported files; JPEG; PNG; MPO; JPS; MP4; MKV; GLB; glTF; OBJ; STL; PLY; SPLAT; KSPLAT; SPZ">
+<section id="formats" data-index="file formats; supported files; JPEG; PNG; MPO; JPS; MP4; MKV; GLB; glTF; OBJ; FBX; STL; PLY; SPLAT; KSPLAT; SPZ">
 <h3>Files it can open</h3>
 <div class="wide"><table>
 <tr><th>Kind</th><th>File types</th></tr>
 <tr><td>Pictures</td><td>JPG, JPEG, PNG, WebP, BMP, TIF, TIFF, JXR, GIF (first picture only), TGA, QOI</td></tr>
 <tr><td>Stereo pictures</td><td>MPO, JPS, PNS, and any of the picture types above holding two views</td></tr>
 <tr><td>Videos</td><td>MP4, MKV, MOV, AVI, WebM, M4V, WMV, TS, M2TS, MTS, MPG, MPEG, FLV</td></tr>
-<tr><td>3D models</td><td>GLB, glTF, OBJ, STL, PLY</td></tr>
+<tr><td>3D models</td><td>GLB, glTF, OBJ, FBX, STL, PLY</td></tr>
 <tr><td>Gaussian splats</td><td>PLY, SPLAT, KSPLAT, SPZ</td></tr>
 <tr><td>Play lists</td><td>M3U8, M3U</td></tr>
 </table></div>
@@ -464,6 +464,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <ul>
 <li><strong>GLB and glTF 2.0:</strong> colours, textures, normal maps, metal and roughness, glow, and cut-out or see-through parts. Animations aren't played; figures stand in their saved pose. Files compressed with Draco or Meshopt can't be read, and KTX2 textures aren't shown.</li>
 <li><strong>OBJ:</strong> with its <code>.mtl</code> file and textures, or colours in the file. <strong>STL:</strong> text and binary.</li>
+<li><strong>FBX:</strong> binary and text, with colours and textures, also those packed in the file. Figures stand in the pose they were made in; animations aren't played.</li>
 <li><strong>PLY:</strong> surfaces and point clouds. For point clouds, <kbd>[</kbd> and <kbd>]</kbd> make the points smaller or bigger.</li>
 <li><strong>Gaussian splats</strong> in PLY (also SuperSplat's compressed kind), SPLAT, KSPLAT and SPZ. A scene of 10 million splats takes about 7 seconds to open and needs about 2.5 GB of memory meanwhile.</li>
 </ul>
@@ -936,7 +937,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <div class="wide"><table>
 <!-- buttons: made by docs/make_help.py from app.py -->
 <tr><th>Button</th><th>What it does</th><th>Key</th></tr>
-<tr><td><i class="g" aria-hidden="true">&#xE8E5;</i>Open</td><td>Open a picture, video or 3D model (GLB, glTF, OBJ, STL, PLY, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ files). You can also drop files or a folder on the window.</td><td>O</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE8E5;</i>Open</td><td>Open a picture, video or 3D model (GLB, glTF, OBJ, FBX, STL, PLY, and Gaussian splats in PLY, SPLAT, KSPLAT and SPZ files). You can also drop files or a folder on the window.</td><td>O</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE774;</i>Link / live</td><td>Open a picture or video from a link, a live stream (RTSP, RTMP, SRT, UDP, HLS, MJPEG), a camera, or scan a picture. The link box is the address box under the picture; a link you just copied is filled in. Pasting a link with Ctrl+V opens it too.</td><td>Ctrl+U</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE81C;</i>History</td><td>The files you opened lately, newest first: tap one to open it again. Clear history at the end of the list empties it.</td><td>Ctrl+H</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE786;</i>Slideshow</td><td>Play this folder as a slideshow. Pictures stay for the time on the next button; videos play through once. Tap again to stop.</td><td>F5</td></tr>
