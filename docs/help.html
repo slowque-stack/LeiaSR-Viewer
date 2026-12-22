@@ -630,13 +630,13 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <ul>
 <li><strong>Scene for this viewer</strong>: a small file. Your pictures, videos and models stay where they are, and the scene knows where that is. If you move the scene, move its files along.</li>
 <li><strong>Scene with its files packed in</strong>: all files are copied into the scene, with the textures of 3D models. Use this to take it to another PC with the viewer or to keep it safe. It is as big as all its files together.</li>
-<li><strong>3D file for other programs (GLB)</strong>: see <a href="#glb">below</a>.</li>
+<li><strong>3D file for other programs (GLB, OBJ, PLY)</strong> or <strong>for 3D printing and CAD (STL)</strong>: see <a href="#glb">below</a>.</li>
 </ul></li>
 </ol>
 <p>Open a scene like any other file: with <kbd>O</kbd>, by dropping it on the window, or from the history. It takes the place of everything that is open, also of locked layers. Links and cameras in a scene are opened again. If a file is missing, the rest opens and the viewer tells you which it was.</p>
 <p class="note">Save again after you change something: the viewer doesn't do that by itself, and doesn't ask when you close it. A scene with a pasted or scanned picture always gets its files packed in, because the viewer keeps those only for a day.</p>
-<section id="glb" data-index="GLB, saving as; exporting to Blender; other 3D programs; glTF">
-<h3>For other programs: GLB</h3>
+<section id="glb" data-index="GLB, saving as; exporting to Blender; other 3D programs; glTF; OBJ, saving as; STL, saving as; PLY, saving as; 3D printing">
+<h3>For other programs: GLB, OBJ, STL and PLY</h3>
 <p>GLB is the 3D format that most other programs can open, such as Blender, 3D viewers and web pages. You can turn the scene there and walk around in it. This viewer opens the file too, as one 3D model.</p>
 <div class="wide"><table>
 <tr><th>In the file</th><th>Not in the file</th></tr>
@@ -648,6 +648,12 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 </table></div>
 <p>The viewer says which layers it left out. Photos stand where they look right from where you are now; from another side you see that they are cards. With <strong>File places</strong> as the ground, the models keep the sizes they have in their files.</p>
 <p class="note">In Blender, the light is far too weak unless you set <strong>Lighting Mode</strong> to <strong>Unitless</strong> in the import window.</p>
+<p>For programs that don't read GLB, pick another type. They hold the models where they stand, as one file, but no light or camera:</p>
+<ul>
+<li><strong>OBJ:</strong> with materials and textures, saved beside it as a <code>.mtl</code> file and pictures named after it. Photos are cards, as in GLB.</li>
+<li><strong>STL:</strong> only the shape, in millimetres with Z up, for slicers and CAD programs: a model 10 cm tall in the scene is 100 mm tall in the slicer. With <strong>Ground</strong>, every model is set to about 2 m across; with <strong>File places</strong> it keeps the size in its file, counted in metres. Photos and point clouds are left out.</li>
+<li><strong>PLY:</strong> a colour for every point, taken from the texture where there is one. Point clouds stay point clouds. Photos are left out.</li>
+</ul>
 </section>
 </section>
 
@@ -974,7 +980,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xE81D;</i>Ground, File places, No ground</td><td>The ground all 3D models share, with the origin where its red line crosses the other. Tap to step through: every model stands on it, the first at the origin; models are where their files have them, at their true sizes beside each other; no ground, each model by itself.</td><td>G</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE706;</i>Light</td><td>Open or close the Light window: from where the light comes, how bright and warm it is, and the shadows 3D models throw. There you can also make it a lamp to put anywhere, also inside a model. Hold Ctrl and drag on the picture to move it.</td><td>L, for 3D models</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE792;</i>Save as</td><td>Save this file in another 3D format: side-by-side, top-bottom, anaglyph, image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.</td><td>E</td></tr>
-<tr><td><i class="g" aria-hidden="true">&#xE74E;</i>Save scene</td><td>Save all layers with their places, the light and your view in a scene file, and open that later as any other file. Pick GLB in the list of types to save the scene as a 3D file for other programs.</td><td>Ctrl+S</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE74E;</i>Save scene</td><td>Save all layers with their places, the light and your view in a scene file, and open that later as any other file. Pick GLB, OBJ, STL or PLY in the list of types to save the scene as a 3D file for other programs.</td><td>Ctrl+S</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7C8;</i>Record, Stop rec</td><td>Record what you see, in 3D: side-by-side, top-bottom, anaglyph and more, to a video file or to a live stream (RTMP, SRT, UDP). Press again to stop.</td><td>R</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8F1;</i>Batch</td><td>Convert many files or whole folders to another 3D format, in a separate window.</td><td>B</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7C4;</i>On top</td><td>Keep the viewer above other windows, even when you work in another program. Tap again to turn it off. Kept for next time.</td><td>A</td></tr>

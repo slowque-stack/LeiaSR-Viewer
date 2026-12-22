@@ -326,7 +326,7 @@ TOOLBAR_TIPS = {
     "save": ("Save as", "Save this file in another 3D format: side-by-side, top-bottom, anaglyph, "
              "image | depth, MPO, JPS, left/right files or 2D. Uses the settings you see now.", "E"),
     "savescene": ("Save scene", "Save all layers with their places, the light and your view in a scene file, and open that later as "
-                  "any other file. Pick GLB in the list of types to save the scene as a 3D file for other programs.", "Ctrl+S"),
+                  "any other file. Pick GLB, OBJ, STL or PLY in the list of types to save the scene as a 3D file for other programs.", "Ctrl+S"),
     "batch": ("Batch convert", "Convert many files or whole folders to another 3D format, in a separate "
               "window.", "B"),
     "full": ("Full screen", "Switch between full screen and a window. Double-tapping the picture does "
@@ -350,6 +350,13 @@ AI_SEARCH_PLUGIN = "ollama_chat"
 AI_SEARCH_TITLE = "AI search \u2013 Ollama"
 # Buttons the bottom bar has, which shows with the toolbar: the toolbar has them only while the bar, in a narrow window,
 # leaves them out
+# Save scene: the scene for this viewer, packed or not, then 3D files for other programs (see glb_out.py and mesh_out.py)
+SCENE_TYPES = [(scenefile.EXT, "Scene for this viewer (the files stay where they are)"),
+               (scenefile.EXT, "Scene with its files packed in, for another PC"),
+               (".glb", "3D file for other programs: GLB, with materials, light and camera"),
+               (".obj", "3D file for other programs: OBJ, with its .mtl and textures"),
+               (".stl", "3D file for 3D printing and CAD: STL, the shape only, in millimetres"),
+               (".ply", "3D file for other programs: PLY, with vertex colours")]
 BAR_HAS = ("prev", "next", "play", "back", "fwd", "mute", "flat", "zone", "full", "aisearch", "quit")
 # The short toolbar: the buttons used most while watching, by key, in groups, without those above
 TOOLBAR_MINI = [["url"], ["model", "light", "plugins"], ["undo", "redo", "clear"], ["copy", "paste", "save"],
@@ -3169,21 +3176,19 @@ class App(core.Viewer):
             return
         first = self.scene_name or self.scene_layers()[0].path or os.path.join(self.settings.get("last_dir") or "", "scene")
         folder = self.settings.get("scene_dir") or os.path.dirname(first)
-        pick = [min(2, max(0, int(self.settings.get("scene_type", 0) or 0)))]
+        pick = [min(len(SCENE_TYPES) - 1, max(0, int(self.settings.get("scene_type", 0) or 0)))]
         self.choosing = True
         try:
-            out = self.panels.modal(dialogs.save_file, None, "Save the scene", [
-                ("Scene for this viewer (the files stay where they are)", "*" + scenefile.EXT),
-                ("Scene with its files packed in, for another PC", "*" + scenefile.EXT),
-                ("3D file for other programs (GLB)", "*.glb")], folder if os.path.isdir(folder) else None,
+            out = self.panels.modal(dialogs.save_file, None, "Save the scene",
+                [(text, "*" + ext) for ext, text in SCENE_TYPES], folder if os.path.isdir(folder) else None,
                 os.path.splitext(os.path.basename(first))[0], None, pick)
         finally:
             self.choosing = False
         if not out:
             return
         stem, ext = os.path.splitext(out)
-        want = ".glb" if pick[0] == 2 else scenefile.EXT
-        path = out if ext.lower() == want else (stem if ext.lower() in (".glb", scenefile.EXT) else out) + want
+        want = SCENE_TYPES[pick[0]][0]
+        path = out if ext.lower() == want else (stem if ext.lower() in [e for e, _ in SCENE_TYPES] else out) + want
         if path != out and os.path.exists(path) and theme.message(
                 self.hwnd, "%s is there already. Replace it?" % os.path.basename(path), APP_NAME, 0x4 | 0x30 | 0x100) != 6:
             return
@@ -3191,13 +3196,15 @@ class App(core.Viewer):
         self.write_scene(path, pick[0] == 1)
 
     def write_scene(self, path, packed=False):
-        """path: a .leiascene, or a .glb for other programs."""
-        glb, name, after = path.lower().endswith(".glb"), os.path.basename(path), ""
+        """path: a .leiascene, or a .glb, .obj, .stl or .ply for other programs."""
+        name, after = os.path.basename(path), ""
+        kind = os.path.splitext(path)[1].lower()
+        other = kind in [e for e, _ in SCENE_TYPES[2:]]  # a 3D file for other programs
         if any(y.path and os.path.normcase(os.path.abspath(y.path)) == os.path.normcase(os.path.abspath(path)) for y in self.layers):
             message_box("Choose another name: that file is part of the scene.")
             return
         try:
-            if glb:
+            if other:
                 items, light, camera, left = self.scene_solids()
                 if not items:
                     message_box("There is nothing to put in a 3D file: it can hold 3D models and pictures, but not %s." % (
@@ -3225,9 +3232,15 @@ class App(core.Viewer):
 
         def work():
             try:
-                if glb:
+                if kind == ".glb":
                     import glb_out
                     glb_out.write(path, items, light, camera, progress, lambda: not self.running)
+                elif other:
+                    import mesh_out
+                    skipped = dict(left, **mesh_out.write(path, items, progress, lambda: not self.running))
+                    if skipped:
+                        note("saved %s, without %s" % (name, ", ".join("%s (%s)" % i for i in skipped.items())), 12)
+                        return
                 else:
                     scenefile.write(path, data, files, packed, progress, lambda: not self.running)
                 note("saved %s%s" % (name, after), 12 if after else 6)
@@ -3235,7 +3248,7 @@ class App(core.Viewer):
                 if self.running:
                     traceback.print_exc()
                     self.inbox.put({"cmd": "scene_error", "text": "Could not save %s:\n\n%s" % (name, e)})
-        if not glb:
+        if not other:
             self.scene_name = path
             self._remember(os.path.abspath(path))
         self.scene_busy = threading.Thread(target=work, daemon=True)

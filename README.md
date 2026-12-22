@@ -378,10 +378,15 @@ The Layers window has sliders for **Size**, **Depth** or **Height**, **Turn**, *
 | Scene for this viewer (`.leiascene`) | A small JSON file with the places of the files, relative to the scene and absolute |
 | Scene with its files packed in (`.leiascene`) | The same as a ZIP with the files in it, textures too, for another PC |
 | 3D file for other programs (`.glb`) | Binary glTF 2.0, for Blender, 3D viewers and web pages |
+| 3D file for other programs (`.obj`) | OBJ with its `.mtl` and textures beside it, for older modelling programs |
+| 3D file for 3D printing and CAD (`.stl`) | Binary STL: only the shape, in millimetres with Z up |
+| 3D file for other programs (`.ply`) | Binary PLY with a colour for every point, for point-cloud and mesh tools |
 
 Open a scene like any file: `O`, drop it, the history, or `"LeiaSR Viewer.exe" scene.leiascene`. It takes the place of everything that is open. If a file is missing, the rest opens and the viewer says which one it was. Packed scenes are unpacked in `%APPDATA%\LeiaSR Viewer\unpacked`, where those not opened for two weeks are cleared. The viewer doesn't save a scene by itself.
 
 **GLB.** It has the 3D models with their materials where they stand, photos as flat cards (the left view of a 3D photo, the current frame of a video), the light, and a camera that sees the scene as you do. Gaussian splats, panoramas and hidden layers are left out, and the viewer names them. Other programs make their own shadows. In Blender, set *Lighting Mode* to *Unitless* when importing, or the light is far too weak.
+
+**OBJ, STL and PLY.** The models stand where they are in the scene, as one file, without the light and camera. OBJ keeps the materials and textures (saved as `name_1.jpg` and so on beside it) and has photos as cards. STL has only the triangles, in millimetres with Z up, as slicers and CAD programs expect: a model 10 cm tall in the scene is 100 mm tall in the slicer. With **Ground**, every model is set to about 2 m across; with **File places** it keeps the size in its file, counted in metres (GLB and FBX are). PLY gives every point a colour, taken from the texture where there is one; point clouds stay point clouds. STL and PLY leave out photos, and STL point clouds.
 
 ## Plugins
 
