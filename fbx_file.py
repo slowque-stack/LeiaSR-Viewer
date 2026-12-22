@@ -686,7 +686,10 @@ class FbxAnimation(anim.Animation):
                         step = (np.repeat(flags, np.clip(counts, 0, None))[:len(t)] & 0x02) != 0  # constant: no change until the next key
                         step = step if step.any() else None
                     lo, hi = min(lo, t[0]), max(hi, t[-1])
-                    axes.append((t / TICKS, v.astype(np.float64), step))
+                    v = v.astype(np.float64)
+                    if target[1] == "Lcl Rotation":  # 179° then -179° is a step of 2°, not a turn the other way round
+                        v = np.unwrap(v, period=360.0)
+                    axes.append((t / TICKS, v, step))
                 if any(isinstance(a, tuple) for a in axes):
                     moves.setdefault(target[0], {})[target[1]] = axes
             if moves:

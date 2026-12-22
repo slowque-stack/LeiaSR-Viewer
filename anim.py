@@ -15,6 +15,7 @@ import numpy as np
 from model3d import _unit
 
 MOST_BONES = 4  # bones that move one vertex; the weakest others are dropped
+SEAM = 0.3  # seconds: a take whose end isn't its start goes over into its start in this long, so it loops without a jump
 
 
 def strongest(n, vertex, bone, weight, rest_bone):
@@ -52,6 +53,7 @@ class Animation:
         self.parts = []  # the model's parts that move
         self.baked = True
         self._moving = None
+        self.seams = {}  # clip -> whether its end is its start
 
     # ---- for the readers --------------------------------------------------------------------
     def nodes(self):
@@ -121,15 +123,41 @@ class Animation:
     def pose(self, model, clip, t):
         """Each rig's matrices at t seconds into the clip, looping: its bones', then its own; from its points to the model's
         place as drawn (its middle at 0). The model's parts get there when the graphics card draws them, or when baked."""
-        name, length, moves = self.clips[clip % len(self.clips)]
+        clip = clip % len(self.clips)
+        name, length, moves = self.clips[clip]
         t = t % length
+        fade = min(SEAM, 0.25 * length)
+        k = (t - (length - fade)) / fade if fade > 0.0 and t > length - fade else 0.0
+        if k > 0.0 and self.seams.get(clip) is None:
+            self.seams[clip] = self._seamless(model, clip)
+        if k > 0.0 and not self.seams[clip]:
+            k = k * k * (3.0 - 2.0 * k)  # eased in and out
+            local = lambda key: _blend(self.local(key, moves, t), self.local(key, moves, 0.0), k)
+        else:
+            local = lambda key: self.local(key, moves, t)
+        self._palettes(model, local)
+        self.baked = False
+        model.posed += 1
+
+    def _seamless(self, model, clip):
+        """Whether the clip ends where it starts, so that looping it shows no jump."""
+        name, length, moves = self.clips[clip]
+        ends = []
+        for t in (length - 1e-6, 0.0):
+            self._palettes(model, lambda key: self.local(key, moves, t))
+            ends.append([r["palette"].copy() for r in self.rigs])
+        reach = max(float(getattr(model, "radius", 1.0)), 1e-6)
+        return all(np.abs(a[:, :, 3] - b[:, :, 3]).max() < 0.01 * reach and np.abs(a[:, :, :3] - b[:, :, :3]).max() < 0.02
+                   for a, b in zip(*ends) if len(a))
+
+    def _palettes(self, model, local):
         worlds = {}
 
         def world(key, depth=0):
             if key in worlds:
                 return worlds[key]
             up = self.parent(key) if depth < 256 else None
-            w = (world(up, depth + 1) if up is not None else np.eye(4)) @ self.local(key, moves, t)
+            w = (world(up, depth + 1) if up is not None else np.eye(4)) @ local(key)
             worlds[key] = w
             return w
 
@@ -142,8 +170,6 @@ class Animation:
             mats = (np.stack(mats) @ r["offsets"] if mats else np.zeros((0, 4, 4)))
             pal = np.concatenate([mats, own[None]])[:, :3, :]
             r["palette"] = np.ascontiguousarray(np.nan_to_num(pal, posinf=0.0, neginf=0.0), np.float32)
-        self.baked = False
-        model.posed += 1
 
     def bake(self, model):
         """The moving parts' pos and nrm in the pose last worked out, on the CPU."""
@@ -191,6 +217,47 @@ class Animation:
         self.bake(model)
         for p in self.parts:
             p.center = (p.pos.min(0) + p.pos.max(0)) / 2.0
+
+
+def _quat(r):
+    """A rotation matrix -> its quaternion (x, y, z, w)."""
+    t = np.trace(r)
+    if t > 0.0:
+        s = 2.0 * np.sqrt(t + 1.0)
+        q = [(r[2, 1] - r[1, 2]) / s, (r[0, 2] - r[2, 0]) / s, (r[1, 0] - r[0, 1]) / s, 0.25 * s]
+    else:
+        i = int(np.argmax(np.diag(r)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * np.sqrt(max(1.0 + r[i, i] - r[j, j] - r[k, k], 1e-12))
+        q = [0.0, 0.0, 0.0, (r[k, j] - r[j, k]) / s]
+        q[i], q[j], q[k] = 0.25 * s, (r[j, i] + r[i, j]) / s, (r[k, i] + r[i, k]) / s
+    return _unit(np.array(q, float))
+
+
+def _rot(q):
+    x, y, z, w = _unit(np.asarray(q, float))
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def _blend(a, b, k):
+    """Between two placements of a node (move, turn and size; no shear): k of the way from a to b."""
+    if k <= 0.0:
+        return a
+    sa, sb = np.linalg.norm(a[:3, :3], axis=0), np.linalg.norm(b[:3, :3], axis=0)
+    if not (sa > 1e-9).all() or not (sb > 1e-9).all():
+        return b if k >= 0.5 else a
+    ra, rb = a[:3, :3] / sa, b[:3, :3] / sb
+    flip = np.linalg.det(ra) < 0  # mirrored: turn the mirror out and back in
+    if flip != (np.linalg.det(rb) < 0):
+        return b if k >= 0.5 else a
+    if flip:
+        sa, sb, ra, rb = -sa, -sb, -ra, -rb
+    out = np.eye(4)
+    out[:3, :3] = _rot(_slerp(_quat(ra), _quat(rb), k)) * (sa + (sb - sa) * k)[None]
+    out[:3, 3] = a[:3, 3] + (b[:3, 3] - a[:3, 3]) * k
+    return out
 
 
 # ---- glTF ------------------------------------------------------------------------------------
