@@ -93,6 +93,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
 | Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I`, `G`, `L` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside, ground, light (see [3D models](#3d-models)) |
+| `Space`, `Shift+Space`, `,` `.`, `[` `]` | Animated 3D models: play / pause, turntable, a frame back / on, previous / next animation |
 | `V`, `Y`, and drag, wheel, `Home`, `X`, `Z` | Panoramas: the next view, the source format, and look around, zoom, reset, navigation tools, zoom to a zone (see [Panoramas](#panoramas)) |
 | `F1` | The list of keys on the screen |
 | `Ctrl+F1` | The full help, in the web browser |
@@ -182,7 +183,7 @@ What is shown:
 
 - **GLB / glTF 2.0**: colours, textures, normal maps, metal and roughness, glow, cut-out and see-through materials. Figures with a skeleton stand in the pose they were saved in; animations aren't played. Files compressed with Draco or Meshopt can't be read yet, and KTX2 textures aren't shown.
 - **OBJ**: with its `.mtl` file and textures, or vertex colours.
-- **FBX**: binary and text, versions 6 and 7, with colours, textures (also those packed in the file), vertex colours and the file's own up axis and units. Figures with a skeleton stand in the pose they were made in; animations, NURBS and blend shapes aren't shown.
+- **FBX**: binary and text, versions 6 and 7, with colours, textures (also those packed in the file), vertex colours and the file's own up axis and units. **Animations play**: characters with a skeleton and objects that move, turn or grow, looping, from the moment the file opens. `Space` (or **Play** in the bottom bar) pauses and plays, `Shift+Space` turns the model round instead, `,` and `.` step a frame, and `[` `]` go to the previous or next animation when the file holds several. The model is sized so that it fits however it moves. NURBS and blend shapes aren't shown.
 - **STL**: text and binary, with Z up.
 - **PLY**: meshes and point clouds, with their colours or texture.
 - **Gaussian splats** in PLY files, as 3D Gaussian Splatting and most tools since write them, and in the smaller SPLAT, KSPLAT, SPZ (versions 1 to 4) and compressed PLY (SuperSplat) files: real splats, with the colours that change with the direction you look from. They are sorted again as you turn, so near ones always cover far ones. A scene of 10 million splats takes about 7 s to open and 2.5 GB of memory while it does. A capture of a thing opens with that thing filling the screen and its surroundings behind it.

@@ -202,6 +202,7 @@ HELP_LINES = [
     ("Zoom", "Z drag a rectangle around a zone,  + / \u2212,  Ctrl+wheel;  then drag, wheel,  Home whole picture"),
     ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
                   "I inside / outside,  G ground,  L light,  Shift+L lamp here"),
+    ("Animated models", "Space play / pause,  Shift+Space turntable,  , . frame,  [ ] previous / next animation"),
     ("Fit", "F  (contain / cover / stretch)"),
     ("2D / 3D", "3  show the picture flat, or in 3D again"),
     ("Video", "Space pause,  , . frame,  [ ] \u00b110 s,  Home restart,  M mute"),
@@ -229,7 +230,7 @@ TOOLBAR_TIPS = {
                "videos play through once. Tap again to stop.", "F5"),
     "interval": ("Slideshow time", "How long each picture stays on screen in a slideshow. "
                  "Tap to step through 3, 5, 10, 20, 30 and 60 seconds.", "+ / − during a slideshow"),
-    "play": ("Play / pause", "Pause or resume the video, or the slideshow. For a 3D model: turn it round slowly, or stop.",
+    "play": ("Play / pause", "Pause or resume the video, or the slideshow. For a 3D model: play its animation, or turn it round slowly if it has none.",
              "Space"),
     "z-": ("Zoom out", "Make the picture or the 3D model smaller; inside a scene, walk back. Hold to keep going.",
            "−, or the mouse wheel (for pictures, with Ctrl or once zoomed in)"),
@@ -750,6 +751,9 @@ class App(core.Viewer):
         def turns():  # Space and Play work the turntable
             return can_turn() and self.video is None and not self.slideshow
 
+        def plays():  # or play an animated model
+            return self.animated()
+
         def interval():
             steps = [s for s in SLIDE_SECONDS if s >= 3]
             nxt = [s for s in steps if s > self.slide_secs]
@@ -785,8 +789,9 @@ class App(core.Viewer):
              B("undo", "\uE7A7", "Undo", self.undo, lambda: self.undos.can()),
              B("redo", "\uE7A6", "Redo", lambda: self.undo(False), lambda: self.undos.can(False)),
              B("clear", "\uE75C", "Clear", self.clear_canvas, lambda: bool(self.scene_layers()))],
-            [B("play", lambda: "\uE769" if (self.spin if turns() else self.playing) else "\uE768",
-               lambda: ("Stop" if self.spin else "Turn") if turns() else "Pause" if self.playing else "Play",
+            [B("play", lambda: "\uE769" if (self.model.playing if plays() else self.spin if turns() else self.playing) else "\uE768",
+               lambda: ("Pause" if self.model.playing else "Play") if plays() else ("Stop" if self.spin else "Turn") if turns()
+               else "Pause" if self.playing else "Play",
                lambda: key(core.VK_SPACE), lambda: self.video is not None or self.slideshow or can_turn()),
              B("back", "\uEB9E", "−10 s", lambda: key(core.VK_OEM_4), has_video, repeat=True),
              B("fwd", "\uEB9D", "+10 s", lambda: key(core.VK_OEM_6), has_video, repeat=True),
@@ -856,6 +861,10 @@ class App(core.Viewer):
     def _aspect(self):
         cw, ch = self.client_size()
         return cw / ch
+
+    def animated(self):
+        """Whether the layer shows a 3D model that has an animation."""
+        return self.mode == "model" and self.model is not None and self.model.model.animation is not None
 
     def turnable(self):
         """What the mouse and the navigation tools turn: the 3D model or the panorama on screen, or None."""
@@ -1001,7 +1010,15 @@ class App(core.Viewer):
         if m is None or ctrl:
             return False
         if vk == core.VK_SPACE and not self.slideshow:
-            self.spin = not self.spin
+            if self.animated() and not shift:  # Space plays the animation, Shift+Space turns it round
+                m.playing = not m.playing
+            else:
+                self.spin = not self.spin
+        elif vk in (core.VK_OEM_4, core.VK_OEM_6) and self.animated() and not m.model.points:
+            m.next_clip(1 if vk == core.VK_OEM_6 else -1)
+            self.show_note("animation: " + m.clip_name())
+        elif vk in (core.VK_OEM_COMMA, core.VK_OEM_PERIOD) and self.animated():  # a frame at a time, paused
+            m.step(-1 if vk == core.VK_OEM_COMMA else 1)
         elif vk == core.VK_HOME:
             self.reset_model()
         elif vk == ord("X"):
@@ -1740,6 +1757,8 @@ class App(core.Viewer):
             status += " | zoom \u00d7%.1f" % self.look.z
         if self.slideshow:
             status += " | slideshow %d s%s" % (self.slide_secs, "" if self.playing else " paused")
+        if self.animated():
+            status += " | %s%s" % (self.model.clip_name(), "" if self.model.playing else " paused")
         if self.export_status:
             status += " | " + self.export_status
         if self.note:
@@ -2434,6 +2453,8 @@ class App(core.Viewer):
         p = self.ai_search_plugin()
         if p is not None:
             can["aisearch"] = True
+        if turns and self.animated():
+            return can, self.model.playing
         return can, self.spin if turns else self.playing and (self.video is not None or self.slideshow)
 
     def bar_button(self, key):
@@ -2846,6 +2867,8 @@ class App(core.Viewer):
             turned.spin(min(dt, 0.1))
             self.dirty = True
         if turned is not None and turned.glide_on(min(dt, 0.1)):
+            self.dirty = True
+        if self.animated() and self.model.animate(min(dt, 0.1)):
             self.dirty = True
         if self.look.on() and self.zoomable() is self.look:
             stereo = self.mode == "stereo" and not self.flat

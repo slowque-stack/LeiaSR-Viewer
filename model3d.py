@@ -54,12 +54,15 @@ class Material:
 
 class Part:
     """Triangles (or points) with one material. nrm, uv and col may be None; col is sRGB + opacity, uint8.
-    creased: the normals were made here by averaging, so sharp edges must not be smoothed over."""
+    creased: the normals were made here by averaging, so sharp edges must not be smoothed over.
+    extra: more numbers for each vertex, kept with it (an animation's rest positions and bone weights); a part
+    that has them is never joined with another."""
 
-    def __init__(self, pos, idx=None, nrm=None, uv=None, col=None, mat=None, points=False, creased=False):
+    def __init__(self, pos, idx=None, nrm=None, uv=None, col=None, mat=None, points=False, creased=False, extra=None):
         self.pos, self.idx, self.nrm, self.uv, self.col = pos, idx, nrm, uv, col
         self.mat = mat or DEFAULT
         self.points, self.creased = points, creased
+        self.extra = extra or {}
         self.center = np.zeros(3)
 
 
@@ -97,6 +100,8 @@ class Model:
         self.points = sum(len(p.pos) for p in self.parts if p.points)
         self.uploaded = None  # GL objects, made by ModelRenderer.upload
         self.sample = self._sample()
+        self.animation = None  # what moves in it, if anything: see fbx_file.Animation
+        self.posed = self.sent = 0  # poses it was put in, and the last one the graphics card has
 
     def _sample(self, n=40000):
         """Some of its points, to measure how far away what you see is when you stand in it."""
@@ -196,7 +201,7 @@ def _finish(parts):
         if p.mat.alpha == "blend" and blends <= MAX_DRAWS:
             out.append(p)
         else:
-            key = (id(p.mat), p.points, p.creased, p.nrm is None, p.uv is None, p.col is None)
+            key = (id(p.mat), p.points, p.creased, p.nrm is None, p.uv is None, p.col is None, id(p) if p.extra else None)
             groups.setdefault(key, []).append(p)
     for ps in groups.values():
         a = ps[0]
@@ -324,6 +329,8 @@ def _crease(p, sharp=0.766, most=3000000):
         v = getattr(p, k)
         if v is not None:
             setattr(p, k, np.concatenate([v, v[old]]))
+    for k, v in p.extra.items():
+        p.extra[k] = np.concatenate([v, v[old]])
     p.creased = False
 
 

@@ -64,6 +64,8 @@ class View:
         self.inside = model.inside
         self.point_scale = 1.0
         self.gliding = None  # on the way to another view: [from, to, how far along in seconds]
+        # an animated model plays as soon as it is open: which clip, how far into it, and whether it goes on
+        self.clip, self.clip_t, self.playing = 0, 0.0, model.animation is not None
         self.shown = aspect, {}  # the window's shape and the settings it was last drawn with
         self.reset(aspect)
 
@@ -230,7 +232,7 @@ class View:
     def key(self):
         """Changes whenever the picture does."""
         return (id(self.model), self.up, self.inside, self.yaw, self.pitch, self.roll, self.zoom,
-                self.away, tuple(self.pivot), self.range, self.point_scale, self.place and self.place.key)
+                self.away, tuple(self.pivot), self.range, self.point_scale, self.place and self.place.key, self.model.posed)
 
     def rotation(self):
         y, p, r = math.radians(self.yaw), math.radians(self.pitch), math.radians(self.roll)
@@ -326,6 +328,42 @@ class View:
         if t >= 1.0 and self.away is not None and self.after is None:
             self._go_back()
         return True
+
+    def animate(self, secs):
+        """Plays the model's animation on by secs. True if it moved."""
+        a = self.model.animation
+        if a is None or not self.playing or secs <= 0.0:
+            return False
+        self.clip_t = (self.clip_t + secs) % a.clips[self.clip][1]
+        try:
+            a.pose(self.model, self.clip, self.clip_t)
+        except Exception as e:  # numbers in the file that can't be used: it stands still
+            print("[LeiaSR] the animation stopped: %s" % e, flush=True)
+            self.playing = False
+            return False
+        return True
+
+    def step(self, frames):
+        """Pauses, and goes this many frames (of 30 a second) on or back."""
+        a = self.model.animation
+        if a is not None:
+            self.playing = False
+            self.clip_t = (self.clip_t + frames / 30.0) % a.clips[self.clip][1]
+            a.pose(self.model, self.clip, self.clip_t)
+
+    def next_clip(self, step=1):
+        """The next take in the file, from its start."""
+        a = self.model.animation
+        if a is not None:
+            self.clip, self.clip_t = (self.clip + step) % len(a.clips), 0.0
+            a.pose(self.model, self.clip, 0.0)
+
+    def clip_name(self):
+        a = self.model.animation
+        if a is None:
+            return ""
+        name, length, _ = a.clips[self.clip]
+        return "%s%s, %.1f s" % (name, " (%d/%d)" % (self.clip + 1, len(a.clips)) if len(a.clips) > 1 else "", length)
 
     def spin(self, secs):
         self.turn(SPIN_SPEED * secs * (0.4 if self.inside else 1.0))
@@ -1029,6 +1067,17 @@ class ModelRenderer:
         self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
 
     # ---- models on the graphics card -----------------------------------------------------
+    def _resend(self, model):
+        """An animated model was put in another pose: its moved points and normals go to the graphics card again."""
+        for p in model.animation.parts:
+            for at, a in ((0, p.pos), (1, p.nrm)):
+                b = getattr(p, "moving", {}).get(at)
+                if b is not None and a is not None:
+                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, b)
+                    GL.glBufferSubData(GL.GL_ARRAY_BUFFER, 0, a.nbytes, a)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        model.sent = model.posed
+
     def upload(self, model):
         if model.splats is not None:
             rs = self.splat_rs
@@ -1040,15 +1089,19 @@ class ModelRenderer:
             self.splat_r.upload(model.splats)
             return
         if model.uploaded:
+            if model.animation is not None and model.sent != model.posed:
+                self._resend(model)
             return
         bufs, texs, vaos, made = [], [], [], {}
         model.uploaded = (bufs, texs, vaos)  # first, so release() frees what was made if this fails
+        model.sent = model.posed
 
-        def buffer(target, a):
+        def buffer(target, a, moves=False):
             b = GL.glGenBuffers(1)
             bufs.append(b)
             GL.glBindBuffer(target, b)
-            GL.glBufferData(target, a.nbytes, a, GL.GL_STATIC_DRAW)
+            GL.glBufferData(target, a.nbytes, a, GL.GL_DYNAMIC_DRAW if moves else GL.GL_STATIC_DRAW)
+            return b
 
         GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
         while GL.glGetError():  # left by the weaver or earlier drawing: not this model's
@@ -1064,11 +1117,15 @@ class ModelRenderer:
             vaos.append(vao)
             p.vao = vao
             GL.glBindVertexArray(vao)
+            moves = model.animation is not None and p in model.animation.parts
+            p.moving = {}  # attribute -> its buffer, for the parts an animation moves
             for at, a, kind, norm in ((0, p.pos, GL.GL_FLOAT, False), (1, p.nrm, GL.GL_FLOAT, False),
                                       (2, p.uv, GL.GL_FLOAT, False), (3, p.col, GL.GL_UNSIGNED_BYTE, True)):
                 if a is None:
                     continue
-                buffer(GL.GL_ARRAY_BUFFER, a)
+                b = buffer(GL.GL_ARRAY_BUFFER, a, moves and at < 2)
+                if moves and at < 2:
+                    p.moving[at] = b
                 GL.glEnableVertexAttribArray(at)
                 GL.glVertexAttribPointer(at, a.shape[1], kind, norm, 0, ctypes.c_void_p(0))
             if not p.points:
@@ -1255,7 +1312,7 @@ class ModelRenderer:
         if not stands or view.place is None and not (lamp and view.spot is not None):
             return
         self.by_lamp, body, at = lamp, view.body, light.s["at"]
-        key = [(id(v.model), p.key, v.point_scale) for v, p in stands], at if lamp else (
+        key = [(id(v.model), p.key, v.point_scale, v.model.posed) for v, p in stands], at if lamp else (
             tuple(light.way()), tuple(body.center), body.radius)
         if lamp in self.maps and lamp in self.drawn and self.drawn[lamp][0] == key:
             self.to_map = self.drawn[lamp][1]
