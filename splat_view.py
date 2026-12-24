@@ -354,10 +354,11 @@ class SplatRenderer:
         self.upload(splats)
         self._prepare(f, now)
 
-    def draw(self, f, eye, w, h, depth=False):
-        """Into the bound framebuffer, over what is there. depth: 1 / distance instead of the colours."""
+    def draw(self, f, eye, w, h, depth=False, at=(0, 0)):
+        """Into the bound framebuffer, over what is there. depth: 1 / distance instead of the colours. at: where the
+        picture's lower left corner is in it."""
         L = self.loc
-        GL.glViewport(0, 0, w, h)
+        GL.glViewport(*at, w, h)
         GL.glUseProgram(self.prog)
         GL.glBindVertexArray(self.vao)
         for unit, (name, u) in enumerate((("a", "tA"), ("b", "tB"), ("c", "tC"), ("order", "tOrder"))):

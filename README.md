@@ -92,7 +92,7 @@ To find out what a button does, rest the mouse on it, or touch and hold it with 
 | `3` | 2D / 3D: show the picture flat, or in 3D again |
 | `F12` | Snapshot: the frame on screen to the clipboard |
 | `Space`, `,` `.`, `[` `]`, `Home`, `M` | Video: pause, step frame, ±10 s, restart, mute |
-| Drag, right-drag, wheel, `Space`, `Home`, `X`, `Z`, `U`, `I`, `G`, `L` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, zoom to a zone, up axis, inside / outside, ground, light (see [3D models](#3d-models)) |
+| Drag, right-drag, wheel, `Space`, `Home`, `X`, `C`, `Z`, `U`, `I`, `G`, `L` | 3D models: turn, move, zoom, turntable, reset the view, navigation tools, go to a place, zoom to a zone, up axis, inside / outside, ground, light (see [3D models](#3d-models)) |
 | `Space`, `Shift+Space`, `,` `.`, `[` `]` | Animated 3D models: play / pause, turntable, a frame back / on, previous / next animation |
 | `V`, `Y`, and drag, wheel, `Home`, `X`, `Z` | Panoramas: the next view, the source format, and look around, zoom, reset, navigation tools, zoom to a zone (see [Panoramas](#panoramas)) |
 | `F1` | The list of keys on the screen |
@@ -133,12 +133,14 @@ Open a `.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, `.splat`, `.ksplat` or `
 
 | | |
 |---|---|
-| Drag, or one finger; `←` / `→` (`Shift`: 45°) | Turn it |
-| Right-drag, middle-drag or `Shift`+drag | Move it. It then turns around what is in the middle of the screen |
-| Mouse wheel, `+` / `-`, or **Zoom −** / **Zoom +** on the toolbar | Zoom. Far enough in, you go through what is in front, to the middle of the model |
+| Drag, or one finger; `←` / `→` (`Shift`: 45°) | Turn it: around its middle, or once you are zoomed in, around the place you grabbed |
+| Right-drag, middle-drag or `Shift`+drag | Move it: the place you grabbed stays under the mouse |
+| `W` `A` `S` `D`, `E` / `Q` while a mouse button is down | Go ahead, left, back, right, up and down (see Steering below) |
+| Mouse wheel, `+` / `-`, or **Zoom −** / **Zoom +** on the toolbar | Zoom. The wheel zooms to what is under the mouse, the keys and buttons to the middle. Far enough in, you go through what is in front |
 | `Space`, or **Turn** on the toolbar | Turntable: it turns round slowly by itself |
 | `Home`, or **Reset view** | Show the whole model again |
 | `X`, or **Navigation** on the toolbar | Show / hide the navigation tools beside the model (below) |
+| `C`, or **Go to** beside the model or on the toolbar | Point at a place and click to go there; a line in 3D shows the way (below) |
 | `Z`, or **Zoom zone** beside the model | Zoom to a zone: drag a rectangle around what should fill the window |
 | `U`, or **Up** | Which axis points up: Y, Z, −Y or −Z, for a model that lies on its side or stands on its head |
 | `G`, or **Ground** | The ground all models share: standing on it, at their files' places, or none (below) |
@@ -148,6 +150,15 @@ Open a `.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, `.splat`, `.ksplat` or `
 | `I`, or **Inside / Outside** | Stand inside the model and look around, or see it from outside |
 | `[` / `]` | Point clouds: smaller / bigger points |
 | `↑` / `↓`, `PgUp` / `PgDn`, `K`, `3`, `S` | 3D strength, which depth sits on the screen, look-around, 2D / 3D, swap eyes, as for depth maps |
+
+**Steering.** One drag can do everything. Keep the mouse button down and:
+
+- hold `Shift`, or the right button too, to move, and `Ctrl`, or the middle button too, to zoom (drag up to come closer). Let go of it and you turn again.
+- hold `W` `A` `S` `D` or the arrow keys to go ahead, left, back and right, and `E` / `Q` (also `R` / `F`, `PgUp` / `PgDn`) to go up and down. `Shift` is four times as fast, `Ctrl` four times as slow, and the wheel sets the speed. Inside a scene you walk level with the floor, whichever way you look. Without a mouse button down these keys do what they always do.
+- hold `Alt` to turn in steps of 45°.
+- press `Esc` to take the whole drag back.
+
+From outside, a ring shows the place the model turns around or that you hold, faintly when something is in front of it. If you grab the background, that is the middle. Zooming out until all of the model is in view brings it back to the middle. This follows [Mouselook Navigation](https://github.com/dairin0d/mouselook-navigation), an add-on for Blender by dairin0d and moth3r; its code isn't used.
 
 **Ground and origin.** All 3D models share one ground plane and one origin, drawn as faint lines with the two axes through the origin in colour. `G` steps through three ways, and the viewer remembers the one you picked:
 
@@ -167,6 +178,7 @@ Models on the ground are turned, moved and zoomed together and share their 3D se
 - **The ring** around it leans the view left or right, for a scan that isn't level. It catches at level and at every quarter turn.
 - **Move** and **Zoom**: hold and drag. Drag **Zoom** up to come closer.
 - **Zoom zone** (`Z`): drag a rectangle on the picture and that part fills the window. The model then turns around it; inside a scene, you turn and walk towards it. `Esc` or another tap leaves it.
+- **Go to** (`C`): point at a place in the model. A dashed line in 3D runs to it, with a ring that lies on the surface there. Click, or tap with a finger, and you glide there, looking the same way and at the same zoom. From outside, that place comes to the middle and the model then turns around it. Inside a scene the line starts at your feet: click on the floor to walk there with your eyes as high as before, or on a wall or a thing to walk up to it. Go to stays on for the next click, and dragging still turns the view. `Esc`, `C` or another tap on the button ends it. The line isn't in copies, recordings or saved pictures.
 - **Reset** goes back to the view the model opened with.
 
 They fade away after 5 seconds without use, and come back when you move the mouse or touch the picture. With the toolbar pinned they stay.
@@ -177,7 +189,7 @@ They fade away after 5 seconds without use, and come back when you move the mous
 
 Since the wheel zooms, go through a folder of models with `N` / `P`. At a 3D strength of about 5.5 % the depth is life-size on a 27" monitor seen from 60 cm; the usual 3 % is easier on the eyes.
 
-**Inside a scene.** Splat scenes made from a photo or a panorama, and PLY meshes made from a panorama, open upright with you standing where the camera was, because from outside they are only a shell. Drag to look around, turn the wheel to walk forward and back, and drag with the right button to step sideways, up and down. `Space` looks around slowly, and `Home` brings you back to the start. The depth follows what is in front of you: 3D strength is spread between the near and the far things in view. `I` switches between inside and outside for any model, such as a room or a car's interior. Walk far from where the camera stood and you see holes and smears, since the scene has nothing there.
+**Inside a scene.** Splat scenes made from a photo or a panorama, and PLY meshes made from a panorama, open upright with you standing where the camera was, because from outside they are only a shell. Drag to look around, turn the wheel to walk towards what is under the mouse and back, or hold `W` `A` `S` `D` while you drag to walk, and drag with the right button to step sideways, up and down. `Space` looks around slowly, and `Home` brings you back to the start. The depth follows what is in front of you: 3D strength is spread between the near and the far things in view. `I` switches between inside and outside for any model, such as a room or a car's interior. Walk far from where the camera stood and you see holes and smears, since the scene has nothing there.
 
 What is shown:
 

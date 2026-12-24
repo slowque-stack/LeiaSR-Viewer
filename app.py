@@ -136,6 +136,11 @@ shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 WM_DROPFILES, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE = 0x0233, 0x0203, 0x0202, 0x0200, 0x0003
 WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP = 0x0201, 0x0204, 0x0205, 0x0207, 0x0208
 WM_CAPTURECHANGED = 0x0215
+DOWN_OF = {WM_LBUTTONUP: WM_LBUTTONDOWN, WM_RBUTTONUP: WM_RBUTTONDOWN, WM_MBUTTONUP: WM_MBUTTONDOWN}
+# held with a mouse button down on a 3D model: left, right, down, up, back, ahead
+FLY = [(ord("A"), core.VK_LEFT), (ord("D"), core.VK_RIGHT), (ord("Q"), ord("F"), core.VK_NEXT),
+       (ord("E"), ord("R"), core.VK_PRIOR), (ord("S"), core.VK_DOWN), (ord("W"), core.VK_UP)]
+FLY_KEYS = {vk for keys in FLY for vk in keys}
 user32.SetCapture.argtypes = [wt.HWND]
 TAP_TIMER = 7
 shell32.DragAcceptFiles.argtypes = [wt.HWND, wt.BOOL]
@@ -199,8 +204,11 @@ HELP_LINES = [
     ("3D scene (Apple SHARP)", "G  for 2D photos,  K head-tracked look-around on / off"),
     ("Panoramas", "V view: normal, wide, planet, tunnel, map,  Y source format,  drag look around,  wheel zoom,  [ ] width"),
     ("Navigation tools", "X show / hide the ball and buttons beside 3D models and panoramas"),
+    ("Go to", "C, then click a place in a 3D model: a line shows the way, and you go there at the same zoom,  Esc ends it"),
     ("Zoom", "Z drag a rectangle around a zone,  + / \u2212,  Ctrl+wheel;  then drag, wheel,  Home whole picture"),
-    ("3D models", "Drag turn,  right-drag move,  wheel zoom,  Space turntable,  Home reset,  U up axis,  "
+    ("Steering 3D models", "While dragging: W A S D go, E / Q up / down, Shift fast, Ctrl slow;  or Shift move, Ctrl zoom, "
+                           "Alt 45\u00b0 steps;  Esc takes it back"),
+    ("3D models", "Drag turn,  right-drag move,  wheel zoom to the mouse,  Space turntable,  Home reset,  U up axis,  "
                   "I inside / outside,  G ground,  L light,  Shift+L lamp here"),
     ("Animated models", "Space play / pause,  Shift+Space turntable,  , . frame,  [ ] previous / next animation"),
     ("Fit", "F  (contain / cover / stretch)"),
@@ -239,6 +247,9 @@ TOOLBAR_TIPS = {
            "+, or the mouse wheel (for pictures, with Ctrl or once zoomed in)"),
     "zone": ("Zoom zone", "Press it, then drag a rectangle on the picture: that part fills the window. Works for "
              "pictures and videos, in 2D and 3D, for panoramas and for 3D models.", "Z"),
+    "goto": ("Go to", "Press it, then point at a place in the 3D model: a line in 3D shows the way there. Click to go; the zoom stays as "
+             "it is. From outside, the model then turns around that place; inside, you walk there. Dragging still turns the view. "
+             "Press it again to stop.", "C, for 3D models"),
     "home": ("Reset view", "Show the whole picture or 3D model again, as when it was opened. Drag the model to turn it; drag with "
              "the right mouse button to move it.", "Home (for videos, this button)"),
     "pano": ("Panorama", "How this file holds a panorama: equirectangular (360° or VR180), cubemap, EAC, pyramid, barrel, "
@@ -247,7 +258,7 @@ TOOLBAR_TIPS = {
     "proj": ("Panorama view", "How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for "
              "the next one.", "V"),
     "nav": ("Navigation tools", "Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that "
-            "leans it, and Move, Zoom, Zoom zone and Reset. An ordinary picture or video has the buttons only. They fade "
+            "leans it, and Move, Zoom, Zoom zone and Reset, with Go to for 3D models. An ordinary picture or video has the buttons only. They fade "
             "away when you don't use them. Kept for next time.",
             "X"),
     "inside": ("Inside / outside", "Stand inside the 3D model and look around, or see it from outside and turn it. Scenes "
@@ -368,7 +379,7 @@ TOOLBAR_WHY_OFF = {
     "prev": "Open a file first.", "next": "Open a file first.",
     "play": "For videos, slideshows, 3D models and panoramas.",
     "z-": "Open a file first.", "z+": "Open a file first.", "zone": "Open a file first.", "home": "Open a file first.",
-    "nav": "Open a file first.", "inside": "For 3D models.",
+    "nav": "Open a file first.", "goto": "For 3D models.", "inside": "For 3D models.",
     "proj": "For panoramas.", "pano": "For pictures and videos.", "up": "For 3D models.", "ground": "For 3D models.", "light": "For 3D models.", "back": "For videos.", "fwd": "For videos.",
     "mute": "For videos with sound.", "undo": "There is nothing to take back.", "redo": "Nothing was taken back.",
     "clear": "Nothing is open.",
@@ -570,7 +581,15 @@ class App(core.Viewer):
         self.look_id = None  # the file it is for
         self.wheel_free = 0.0  # zoomed all the way out with the wheel: until then it doesn't go to the next file
         self.zone = None  # zoom to a zone: () picked, (x0, y0, x1, y1) being drawn, in pixels
+        self.going = False  # Go to: a click on a 3D model goes to that place
+        self.guide = None   # the way there, as drawn: [layer, (from, to, normal), on the way]
+        self.guide_key = self.floor_key = None  # what it was found for
+        self.floor = None   # inside: how far below your eyes the floor is
         self.mouse_at = None
+        self.grip = None  # what the mouse has hold of while a 3D model is steered, see _take_hold()
+        self.button, self.extra = 0, set()  # the mouse button that began the drag, and others pressed since
+        self.flown, self.fly_free, self.fly_speed = set(), 0.0, 1.0  # keys held to fly; until when they do nothing else
+        self.wheel_spot = None  # what the wheel zooms in to: (x, y, time, camera, place, normal)
         self.drag = None  # a 3D model being turned or moved: [what, last x, last y, moved far enough]
         self.plugins = plugin_host.Manager(settings, APP_DIR, DATA_DIR,
                                            lambda text: self.inbox.put({"cmd": "plugin_note", "text": text}))
@@ -823,6 +842,7 @@ class App(core.Viewer):
             [B("z-", "\uE71F", "Zoom −", lambda: self.zoom_model(1 / 1.1), can_zoom, repeat=True),
              B("z+", "\uE8A3", "Zoom +", lambda: self.zoom_model(1.1), can_zoom, repeat=True),
              B("zone", "\uE7A8", "Zoom zone", self.pick_zone, can_zoom, lambda: self.zone is not None),
+             B("goto", "\uE816", "Go to", self.arm_goto, has_model, lambda: self.going),
              B("home", "\uE80F", "Reset view", self.reset_model, can_zoom),
              B("nav", "\uE7AD", "Navigation", self.toggle_nav, can_zoom, lambda: self.nav is not None and self.nav.on),
              B("pano", "\uE909", "Panorama", lambda: self.pano_menu(self._button_anchor("pano")), is_flat,
@@ -985,6 +1005,288 @@ class App(core.Viewer):
                 return  # beside the layer
             self.change_views(lambda v: v.glide(lambda: v.zoom_to(*part, cw / ch, self.opts)))
 
+    # ---- steering a 3D model with the mouse -------------------------------------------------
+    # The ways of dairin0d's Mouselook Navigation for Blender, written anew for this viewer: what you grab stays under the
+    # mouse, one drag can turn, move, zoom and fly by turns, and Esc takes all of it back.
+    def steers(self):
+        """Whether a drag on the picture is steering a 3D model now."""
+        return self.drag is not None and self.drag[0] in ("turn", "move") and self.active.mode == "model" and \
+            self.active.model is not None and not self.active.card_args
+
+    def _steering(self):
+        """What the drag does now: turn, move or zoom."""
+        if WM_RBUTTONDOWN in self.extra:
+            return "move"
+        if self.extra:
+            return "zoom"
+        if not self.flown:  # with those, Shift and Ctrl are for the speed
+            if user32.GetKeyState(VK_CONTROL) < 0:
+                return "zoom"
+            if user32.GetKeyState(core.VK_SHIFT) < 0:
+                return "move"
+        return "turn" if self.button == WM_LBUTTONDOWN else "move"
+
+    def _take_hold(self, x, y):
+        """Remember what is at this place in the window, and how everything is looked at, for Esc."""
+        a = self.active
+        with self.on(a):
+            spot = self._place_seen(x, y)
+        self.grip = {"layer": a, "body": a.model.body, "spot": spot or (None, None), "what": None, "pins": {}, "raw": {},
+                     "views": [(y.model, {k: getattr(y.model, k) for k in y.model.CAMERA}) for y in self.layers
+                               if y.mode == "model" and y.model is not None]}
+
+    def _held_by(self, v):
+        """(place, normal) the mouse has hold of, for this view; Nones if it isn't on this one's model."""
+        return self.grip["spot"] if self.grip and getattr(v, "body", None) is self.grip["body"] else (None, None)
+
+    def _steer(self, x0, y0, x, y):
+        """The mouse went from one place in the window to another, in pixels."""
+        if self.grip is None:
+            self._take_hold(x0, y0)
+        g, what, (cw, ch) = self.grip, self._steering(), self.client_size()
+        if what != g["what"]:
+            g["what"], g["pins"], g["raw"] = what, {}, {}
+        (u0, v0), (u1, v1) = (self.in_layer(px / cw, py / ch) for px, py in ((x0, y0), (x, y)))
+        snap = user32.GetKeyState(0x12) < 0
+
+        def go(v):
+            opts, (place, normal) = self.opts, self._held_by(v)
+            if not hasattr(v, "pin"):  # a panorama or a picture linked to it
+                if what == "zoom":
+                    v.zoom_by(math.exp(3.0 * (y0 - y) / ch))
+                elif what == "turn":
+                    v.drag((x - x0) / ch, (y - y0) / ch, cw / ch)
+                return
+            if what == "zoom":
+                v.zoom_at(math.exp(3.0 * (y0 - y) / ch), place, normal, opts)
+                return
+            pin = None
+            if place is not None and (what == "move" or v.around()):
+                pin = g["pins"].get(id(v)) or v.hold(place, opts)
+            if what == "turn":
+                v.yaw, v.pitch = g["raw"].get(id(v), (v.yaw, v.pitch))
+                v.drag((x - x0) / ch, (y - y0) / ch, cw / ch, opts)
+                g["raw"][id(v)] = v.yaw, v.pitch
+                if snap:  # catches at every eighth of a turn
+                    v.yaw, v.pitch = (45.0 * round(a / 45.0) for a in (v.yaw, v.pitch))
+                if pin:
+                    v.pin(place, pin, opts)
+            elif pin:
+                v.gliding = None
+                hw, hh = model_view.window(cw / ch, opts)
+                pin = pin[0] + 2.0 * (u1 - u0) * hw / v.dist(), pin[1] - 2.0 * (v1 - v0) * hh / v.dist(), pin[2]
+                v.pin(place, pin, opts, True)
+            else:
+                hw, hh = model_view.window(cw / ch, opts)
+                v.move(2.0 * (u1 - u0) * hw, -2.0 * (v1 - v0) * hh, opts)
+            g["pins"][id(v)] = pin
+        self.change_views(go, turn=what == "turn")
+        self.dirty = True
+
+    def fly_step(self, dt):
+        """Every frame: the keys held while a mouse button is down on a 3D model."""
+        if self.drag is None or not self.steers():
+            if self.grip is not None and self.drag is None:
+                self._let_go()
+            return
+        way = [sum(vk in self.flown for vk in FLY[k + 1]) - sum(vk in self.flown for vk in FLY[k]) for k in (0, 2, 4)]
+        way = [min(1, max(-1, w)) for w in way]
+        if not any(way):
+            return
+        if self.grip is None:
+            self._take_hold(*self.drag[1:3])
+        self.drag[3] = True  # not a tap any more
+        fast = user32.GetKeyState(core.VK_SHIFT) < 0, user32.GetKeyState(VK_CONTROL) < 0
+        secs = min(dt, 0.1) * self.fly_speed * 4.0 ** (fast[0] - fast[1])
+        self.change_views(lambda v: v.fly(*way, secs, *self._held_by(v), self.opts) if hasattr(v, "fly") else None)
+        self.grip["pins"] = {}
+        self.dirty = True
+
+    def _let_go(self):
+        if self.flown:
+            self.fly_free = time.perf_counter() + 0.6  # let go of the mouse a little before the keys
+        self.grip = None
+        self.extra.clear()
+
+    def _steer_back(self):
+        """Esc while the button is down: everything as it was before the drag."""
+        if self.grip is not None:
+            for v, was in self.grip["views"]:
+                v.__dict__.update(was)
+            for y in self.layers:
+                y.dirty = y.dirty or y.mode == "model"
+        self.drag = ["done", 0, 0, True]  # until the button is up
+        self._let_go()
+        self.flown.add(core.VK_ESCAPE)  # until it is up it does nothing else, such as quit
+
+    def _fly_key(self, vk):
+        """True if the key is for the drag, and not what it does otherwise."""
+        if self.steers():
+            if vk == core.VK_ESCAPE:
+                self._steer_back()
+                return True
+            if vk in FLY_KEYS:
+                self.flown.add(vk)
+                return True
+        return vk in self.flown or vk in FLY_KEYS and time.perf_counter() < self.fly_free
+
+    def _wheel_model(self, factor, x, y):
+        """The wheel over a 3D model: to what is under the mouse."""
+        m, now, s = self.active.model, time.perf_counter(), self.wheel_spot
+        seen = lambda: (id(m), m.yaw, m.pitch, m.roll, m.zoom, m.away, tuple(m.pivot))
+        if s is None or now - s[2] > 0.8 or max(abs(x - s[0]), abs(y - s[1])) > 3 or s[3] != seen():
+            with self.on(self.active):
+                s = (x, y, now, None, *(self._place_seen(x, y) or (None, None)))
+        ahead = [False]
+
+        def go(v):
+            if not hasattr(v, "zoom_at"):
+                v.zoom_by(factor)
+                return
+            on = getattr(v, "body", None) is m.body
+            more = v.zoom_at(factor, *(s[4:] if on else (None, None)), self.opts)
+            if v is m:
+                ahead[0] = more
+        self.change_views(go)
+        self.wheel_spot = (x, y, now, seen(), *s[4:]) if ahead[0] else None
+        if self.grip is not None:
+            self.grip["pins"] = {}
+        self._title()
+
+    def _cross(self):
+        """While a model is steered from outside, the place it turns around or that is held: as Go to's ring."""
+        if self.grip is None or not self.steers() or not self.drag[3] or self.active is not self.grip["layer"]:
+            return False
+        m, (place, normal) = self.active.model, self.grip["spot"]
+        if m.inside:
+            return False
+        if self.grip["what"] == "turn" and not m.around():
+            place, normal = m.pivot, m.rotation()[2]
+        if place is None:
+            place, normal = m.pivot, m.rotation()[2]
+        if self.guide is None or self.guide[2] or not (np.array_equal(self.guide[1][1], place) and
+                                                       np.array_equal(self.guide[1][2], normal)):
+            self._set_guide([self.active, (place, place, normal), False])
+        return True
+
+    # ---- Go to: click a place in a 3D model (C) -----------------------------------------------
+    def arm_goto(self):
+        """From now on a click on a 3D model goes there. Again: not any more."""
+        if not self.going and (self.mode != "model" or self.model is None):
+            self.show_note("Go to is for 3D models")
+            return
+        self.going = not self.going
+        self._set_zone(None)
+        self.guide_key = None
+        if self.glass is not None:
+            self.glass.say("Click a place to go there. Dragging still turns the view. Esc ends it." if self.going else "", 8.0)
+        self.nav.poke()
+        self._title()
+
+    def goes(self):
+        """Whether a click goes to a place now."""
+        return self.going and self.zone is None and self.active.mode == "model" and self.active.model is not None and \
+            not self.active.card_args
+
+    def _place_seen(self, x, y):
+        """The surface of the current layer's model at a place in the window, in pixels: (place, normal) or None."""
+        one, (cw, ch) = self.cur, self.client_size()
+        u, v = one.place_at(x / cw, y / ch, cw / ch)
+        if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
+            return None
+        m = one.model
+        eyes = [(0.0, 0.0, m.dist())] if self.flat else m.eyes(one.scene_eyes, cw / ch, one.opts)
+        views = [o.model for o in self.layers if o.grounded and o.visible and o.model is not None] if one.grounded else [m]
+        return self.model_renderer().pick(m, views, u, v, np.mean(eyes, 0), cw / ch, one.opts, self.world if one.grounded else None)
+
+    def _floor_below(self):
+        """The current layer's: how far below your eyes the floor is; None from outside, or if there is none."""
+        m = self.cur.model
+        if not m.inside:
+            return None
+        key = id(m.model), m.up, tuple(m.pivot)
+        if key != self.floor_key:
+            self.floor = self.model_renderer().floor_below(m, self._aspect(), self.cur.opts)
+            self.floor_key = key
+        return self.floor
+
+    def _way_to(self, spot):
+        """From where you are to that place, as the line shows it: from your feet, or from what is in the middle of the picture."""
+        m = self.cur.model
+        if m.inside:
+            up = m.upright()[1]
+            below = max(float((m.pivot - spot[0]) @ up), 0.05 * m.body.radius)
+            return (m.pivot - up * (self._floor_below() or below), *spot)
+        cw, ch = self.client_size()
+        px, py = self.cur.point(0.5, 0.5, cw / ch)[:2]
+        mid = self._place_seen(px * cw, py * ch)
+        return (m.pivot.copy() if mid is None else mid[0], *spot)
+
+    def _set_guide(self, guide):
+        if guide is None and self.guide is None:
+            return
+        self.guide = guide
+        for y in self.layers:
+            if y.mode == "model":
+                y.dirty = True
+
+    def go_to(self, x, y):
+        """Go to what is at this place in the window."""
+        with self.on(self.active):
+            spot = self._place_seen(x, y)
+            way = self._way_to(spot) if spot is not None else None
+        if spot is None:
+            self.glass.say("Nothing there to go to: click on the model.", 3.0)  # a note would bring the toolbar over it
+            return
+        a = self.active.model
+
+        def go(v):
+            if not hasattr(v, "go_to"):
+                return  # a picture linked to it
+            there = spot if v is a or v.body is a.body else self._place_seen(x, y)
+            if there is not None:
+                drop = self._floor_below()
+                v.glide(lambda: v.go_to(*there, drop, self.cur.opts), model_view.TRAVEL)
+        self.change_views(go)
+        if a.gliding:  # not if the layer is locked
+            self._set_guide([self.active, way, True])
+
+    def _mouse_in_picture(self):
+        """Where the mouse is over the picture itself, in pixels, or None."""
+        p = wt.POINT()
+        user32.GetCursorPos(ctypes.byref(p))
+        if waiting._u.WindowFromPoint(p) != self.hwnd:
+            return None
+        user32.ScreenToClient(self.hwnd, ctypes.byref(p))
+        cw, ch = self.client_size()
+        return (p.x, p.y) if 0 <= p.x < cw and 0 <= p.y < ch else None
+
+    def goto_step(self):
+        """Every frame: the line follows the mouse, and stays while you are on the way."""
+        if self._cross():
+            self.guide_key = None
+            return
+        if self.guide is not None and self.guide[2]:
+            y = self.guide[0]
+            if y is self.active and y.mode == "model" and y.model is not None and y.model.gliding:
+                return
+            self._set_guide(None)
+            self.guide_key = None
+        at = self._mouse_in_picture() if self.goes() and not (self.drag and self.drag[3]) else None
+        if at is None:
+            self._set_guide(None)
+            self.guide_key = None
+            return
+        y = self.active
+        m = y.model
+        key = at, y.id, id(m.model), m.up, m.inside, m.camera(), m.model.posed, self.client_size(), y.frame(), self.flat, self.ground_key
+        if key == self.guide_key:
+            return
+        self.guide_key = key
+        with self.on(y):
+            spot = self._place_seen(*at)
+            self._set_guide(None if spot is None else [y, self._way_to(spot), False])
+
     def draw_over(self, w, h):
         """The rectangle of a zone being drawn."""
         if not self.zone:
@@ -1027,6 +1329,8 @@ class App(core.Viewer):
             self.arm_zone()
         elif vk == core.VK_ESCAPE and self.zone is not None:
             self.arm_zone()
+        elif vk == ord("C") or vk == core.VK_ESCAPE and self.going:
+            self.arm_goto()
         elif vk in (core.VK_LEFT, core.VK_RIGHT):
             self.turn_views((-1 if vk == core.VK_LEFT else 1) * (45 if shift else 5))
         elif vk in (VK_OEM_PLUS, VK_ADD, VK_OEM_MINUS, VK_SUBTRACT) and not self.slideshow:
@@ -1038,7 +1342,7 @@ class App(core.Viewer):
         elif vk == ord("I"):
             self.world.leave(m)
             m.set_inside(not m.inside, self._aspect())
-            self.show_note("inside: drag to look around, wheel to walk" if m.inside else "from outside: drag to turn it")
+            self.show_note("inside: drag to look around, wheel or W A S D while dragging to walk" if m.inside else "from outside: drag to turn it")
         elif vk in (core.VK_OEM_4, core.VK_OEM_6) and m.model.points:
             m.point_scale = min(8.0, max(0.125, m.point_scale * (1.25 if vk == core.VK_OEM_6 else 0.8)))
         elif vk == ord("L") and shift:
@@ -1324,8 +1628,20 @@ class App(core.Viewer):
         """Dragging a 3D model, or looking around in a panorama: the left button (or a finger) turns it, the right
         or middle one, or Shift with the left, moves it. True when the message needs nothing more."""
         x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value
+        if self.steers() or self.drag is not None and self.drag[0] == "done":
+            if msg in DOWN_OF.values():  # another button too: it moves or zooms while that is down
+                if msg != self.button:
+                    self.extra.add(msg)
+                return True
+            if msg in DOWN_OF and DOWN_OF[msg] != self.button:
+                self.extra.discard(DOWN_OF[msg])
+                return True
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
             alt = user32.GetKeyState(0x12) < 0
+            if self.drag is None:
+                self.button, self.grip = msg, None
+                self.extra.clear()
+                self.flown.clear()
             if self.drag is None and msg == WM_LBUTTONDOWN and self.zone is None and not alt and self.on_lamp(x, y):
                 self.drag = ["lamp", x, y, False]
                 user32.SetCapture(self.hwnd)
@@ -1373,6 +1689,8 @@ class App(core.Viewer):
             self.drag = None
         elif msg == WM_MOUSEMOVE:
             what, x0, y0, far = self.drag
+            if what == "done":
+                return True
             if not far and max(abs(x - x0), abs(y - y0)) < 5 * self.toolbar.scale():
                 return True  # it may still be a tap
             self.drag = [what, x, y, True]
@@ -1408,6 +1726,9 @@ class App(core.Viewer):
                 if self.zone:
                     self.zone = (*self.zone[:2], x, y)
                 return True
+            if self.steers():
+                self._steer(x0, y0, x, y)
+                return True
             cw, ch = self.client_size()
             if v is self.look:
                 self.pan_model(x - x0, y - y0)
@@ -1422,8 +1743,12 @@ class App(core.Viewer):
         elif msg in (WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP):
             (what, _, _, far), self.drag = self.drag, None
             user32.ReleaseCapture()
+            self._let_go()
             if what == "zone":
                 self._end_zone()
+                return True
+            if what == "turn" and not far and self.goes():
+                self.go_to(x, y)
                 return True
             return far  # a tap goes on to show or hide the toolbar
         return False
@@ -1455,8 +1780,8 @@ class App(core.Viewer):
         return {"frames": [frame], "mode": self.mode, "par": tuple(o["par"])}, opts
 
     def clean_pair(self, height):
-        """The picture as it is, without the lamp's sign."""
-        if not self.lamp_shown():
+        """The picture as it is, without the lamp's sign and the line of Go to."""
+        if not self.lamp_shown() and self.guide is None:
             return self.screen_pair(height)
         self.no_lamp = True
         try:
@@ -1548,6 +1873,15 @@ class App(core.Viewer):
         if msg == toolbar.WM_SETCURSOR and self.zone is not None and (lp & 0xFFFF) == 1:  # HTCLIENT
             user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(32515)))  # IDC_CROSS
             return 1
+        if msg == toolbar.WM_SETCURSOR and (lp & 0xFFFF) == 1 and self.goes():
+            user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(32515)))
+            return 1
+        if msg == WM_LBUTTONDBLCLK and self.goes():
+            msg = WM_LBUTTONDOWN  # two places clicked quickly, not full screen
+        if msg == 0x0101:  # WM_KEYUP
+            self.flown.discard(wp)
+        if self.active.mode == "model" and (msg in (0x0206, 0x0209) or msg == WM_LBUTTONDBLCLK and self.steers()):
+            msg -= 2  # the second of two quick presses is a press like any other
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONUP,
                    WM_MBUTTONUP, WM_CAPTURECHANGED) and self._model_mouse(msg, wp, lp):
             return 0
@@ -1597,7 +1931,12 @@ class App(core.Viewer):
                     self.active.mode == "model" and self.lamp_spot():
                 self.push_lamp(1.1 ** (delta / 120.0))
                 return 0
-            if self.turnable() is not None:
+            if self.steers() and self.flown:  # as you fly, the wheel is the speed
+                self.fly_speed = min(8.0, max(0.125, self.fly_speed * 1.25 ** (delta / 120.0)))
+                self.glass.say("Speed \u00d7%.2g" % self.fly_speed, 1.5)
+            elif self.active.mode == "model" and self.active.model is not None and not self.active.card_args:
+                self._wheel_model(1.15 ** (delta / 120.0), p.x, p.y)
+            elif self.turnable() is not None:
                 self.zoom_model(1.15 ** (delta / 120.0))
             elif self.zoomable() is not None and (self.look.on() or wp & 0x0008):  # with Ctrl; a pinch comes so too
                 p = wt.POINT(ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short(lp >> 16 & 0xFFFF).value)
@@ -1613,6 +1952,8 @@ class App(core.Viewer):
         return super()._proc(hwnd, msg, wp, lp)
 
     def _key(self, vk):
+        if self._fly_key(vk):
+            return
         ctrl = user32.GetKeyState(VK_CONTROL) < 0
         if ctrl and vk == ord("S"):
             self.save_scene()
@@ -2848,6 +3189,8 @@ class App(core.Viewer):
         self.sync()
         for y in self.each():
             self._move(dt)
+        self.fly_step(dt)
+        self.goto_step()
         if self.nav:
             self.nav.tick(now)
             self.tabs.tick(now)
@@ -3911,10 +4254,15 @@ class App(core.Viewer):
             r.casters = [y.model]
             r.mark_lamp = self.lamp_shown() and y is self.lamp_layer()
         r.lit = self.world
+        if self.guide is not None and not self.no_lamp and self.recorder is None:
+            to = self.guide[0]  # on the ground: in the last model drawn, so that no other covers it
+            if to.grounded and to in on:
+                to = next((o for o in reversed(on) if o.model.model.splats is None), to)
+            r.guide = self.guide[1] if y is to else None
         try:
             super().composite_model()
         finally:
-            r.world = r.lit = None
+            r.world = r.lit = r.guide = None
             r.mark_lamp = False
             r.before, r.casters, r.sheets = [], [], []
 

@@ -26,11 +26,12 @@ FADE = 0.3  # seconds to fade away
 BALL, RING, RING_IN = 56.0, 74.0, 60.0  # radii of the axis ball and of the ring around it, at 100 % scaling
 PAD, BTN_W, BTN_H, GAP = 4.0, 72.0, 50.0, 4.0
 WIDTH = 2 * (RING + PAD)
-HEIGHT = WIDTH + 2 * (BTN_H + GAP)
+HEIGHT = WIDTH + 3 * (BTN_H + GAP)  # with all buttons
 AXES = [("X", (235, 72, 88)), ("Y", (118, 190, 40)), ("Z", (64, 140, 250))]
 
 BUTTONS = [("move", "\uE7C2", "Move"), ("zoom", "\uE8A3", "Zoom"), ("zone", "\uE7A8", "Zoom zone"),
            ("reset", "\uE80F", "Reset")]
+GOTO = ("goto", "\uE816", "Go to")  # for 3D models only: as wide as two, below the others
 TIPS = {
     "ball": ("Turn", "Drag the ball to turn the model. Tap X, Y or Z to see it from that side, and tap again to see it "
              "from the opposite side. Inside a scene, tap to look that way.", ""),
@@ -41,6 +42,8 @@ TIPS = {
     "zoom": ("Zoom", "Hold and drag up to come closer, down to go back.", "mouse wheel, + / −"),
     "zone": ("Zoom to a zone", "Tap, then drag a rectangle on the picture: that part fills the window, and the model "
              "then turns around it. Tap again to leave it.", "Z"),
+    "goto": ("Go to", "Tap, then point at a place in the model: a line in 3D shows the way. Click to go there, at the same "
+             "zoom. Dragging still turns the view. Tap again to stop.", "C"),
     "reset": ("Reset view", "Show the whole model again, as when it was opened.", "Home"),
 }
 
@@ -160,6 +163,13 @@ class Navigator:
         """An ordinary picture, with the buttons only."""
         return not hasattr(self.view(), "rotation")
 
+    def buttons(self):
+        return BUTTONS + [GOTO] if hasattr(self.view(), "go_to") else BUTTONS
+
+    def height(self):
+        """At 100 % scaling, of what is shown now."""
+        return (0 if self.flat() else WIDTH) + (len(self.buttons()) + 1) // 2 * (BTN_H + GAP)
+
     def poke(self):
         """The picture is being used: show the tools, and start the time until they fade again."""
         self.last_use = time.perf_counter()
@@ -217,11 +227,11 @@ class Navigator:
         cw, ch = self.app.client_size()
         self.s = s = max(0.4, min(self.app.toolbar.scale(), ch / (1.6 * HEIGHT), cw / (4.0 * WIDTH)))
         rot = None if self.flat() else v.axes()
-        zone = self.app.zone is not None
+        zone = (self.app.zone is not None, self.app.going)  # which of the buttons are lit
         sig = (s, self.app.theme, rot is not None and rot.round(3).tobytes(), round(v.roll, 1), self.hover, self.held, zone, getattr(v, "proj", None))
         o = wt.POINT(0, 0)
         user32.ClientToScreen(self.app.hwnd, ctypes.byref(o))
-        w, h = int(round(WIDTH * s)), int(round((HEIGHT if rot is not None else HEIGHT - WIDTH) * s))
+        w, h = int(round(WIDTH * s)), int(round(self.height() * s))
         x, y = cw - w - int(10 * s), max(0, (ch - h) // 2)
         bar = self.app.toolbar
         if bar.visible and x < (cw + bar.size[0]) // 2:  # below a toolbar that reaches this far
@@ -321,7 +331,7 @@ class Navigator:
         """The buttons' part of the picture; they change less often than the ball."""
         from PIL import Image, ImageDraw
         proj = getattr(self.view(), "proj", None)
-        key = (w, h, top, busy if isinstance(busy, str) else None, zone, btn, proj)
+        key = (w, h, top, busy if isinstance(busy, str) else None, zone, btn, proj, len(self.buttons()))
         if self.btn_key == key:
             return self.btn_img
         s = self.s
@@ -329,11 +339,11 @@ class Navigator:
         d = ImageDraw.Draw(im)
         icon_f = self._font(("SegoeIcons.ttf", "segmdl2.ttf"), max(8, int(18 * s)))
         label_f = self._font(("segoeui.ttf", "arial.ttf"), max(7, int(11.5 * s)))
-        for name, glyph, label in BUTTONS:
+        for name, glyph, label in self.buttons():
             if proj and name == "move":
                 glyph, label = "\uE7B3", PANO_LABELS[proj]
             x0, y0, x1, y1 = self._rect(name)
-            lit = name == "zone" and zone
+            lit = name == "zone" and zone[0] or name == "goto" and zone[1]
             y0, y1 = y0 - top, y1 - top
             d.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), 6 * s, fill=(*(on if lit else btn_hi if busy == name else btn),
                                                                       225))
@@ -345,13 +355,13 @@ class Navigator:
 
     # ---- input -----------------------------------------------------------------------------
     def _rect(self, name):
-        i = [b[0] for b in BUTTONS].index(name)
+        i = [b[0] for b in (*BUTTONS, GOTO)].index(name)
         x = (WIDTH - 2 * BTN_W - GAP) / 2 + (i % 2) * (BTN_W + GAP)
         y = (0 if self.flat() else WIDTH) + GAP / 2 + (i // 2) * (BTN_H + GAP)
-        return tuple(int(round(v * self.s)) for v in (x, y, x + BTN_W, y + BTN_H))
+        return tuple(int(round(v * self.s)) for v in (x, y, x + (2 * BTN_W + GAP if name == "goto" else BTN_W), y + BTN_H))
 
     def _hit(self, x, y):
-        for name, _, _ in BUTTONS:
+        for name, _, _ in self.buttons():
             x0, y0, x1, y1 = self._rect(name)
             if x0 <= x < x1 and y0 <= y < y1:
                 return name
@@ -377,7 +387,7 @@ class Navigator:
         r = wt.RECT()
         user32.GetWindowRect(self.hwnd, ctypes.byref(r))
         s = self.app.toolbar.scale()
-        y = r.top + (self._rect(part)[1] if part in [b[0] for b in BUTTONS] else int(20 * self.s))
+        y = r.top + (self._rect(part)[1] if part in [b[0] for b in self.buttons()] else int(20 * self.s))
         self.bubble.show(tips[part], (r.left - int(195 * s), y), s, self.app.theme)
 
     def _hovering(self, part):
@@ -437,6 +447,8 @@ class Navigator:
             app.reset_model()
         elif what == "zone":
             app.arm_zone()
+        elif what == "goto":
+            app.arm_goto()
         elif what == "move" and hasattr(v, "proj"):
             app.next_proj()
         elif what == "move":

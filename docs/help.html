@@ -383,8 +383,9 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <div class="wide"><table>
 <tr><th>To do this</th><th>Use</th></tr>
 <tr><td>Turn it</td><td>Drag, or <kbd>←</kbd> <kbd>→</kbd> (with <kbd>Shift</kbd>, 45° at a time)</td></tr>
-<tr><td>Move it</td><td>Drag with the right or middle mouse button, or <kbd>Shift</kbd> and drag. It then turns around what is in the middle of the screen</td></tr>
-<tr><td>Zoom</td><td>Mouse wheel, <kbd>+</kbd> <kbd>-</kbd>, or <strong>Zoom</strong> on the toolbar. Far enough in, you go through the front to the middle of the model</td></tr>
+<tr><td>Move it</td><td>Drag with the right or middle mouse button, or <kbd>Shift</kbd> and drag. The place you grabbed stays under the mouse</td></tr>
+<tr><td>Fly or walk</td><td>Hold <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> while you drag, see <a href="#steer">Steering</a></td></tr>
+<tr><td>Zoom</td><td>Mouse wheel, <kbd>+</kbd> <kbd>-</kbd>, or <strong>Zoom</strong> on the toolbar. The wheel zooms to what is under the mouse. Far enough in, you go through the front</td></tr>
 <tr><td>Zoom to a part</td><td><kbd>Z</kbd>, then drag a rectangle around it</td></tr>
 <tr><td>Let it turn by itself</td><td><kbd>Space</kbd>, or <strong>Turn</strong></td></tr>
 <tr><td>See all of it again</td><td><kbd>Home</kbd>, or <strong>Reset view</strong></td></tr>
@@ -397,7 +398,19 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td>Change the 3D</td><td><kbd>↑</kbd> <kbd>↓</kbd> for strength, <kbd>PgUp</kbd> <kbd>PgDn</kbd> for which depth lies on the screen</td></tr>
 </table></div>
 <p>At a 3D strength of about 5.5% the depth is life-size on a 27-inch monitor seen from 60 cm. The usual 3% is easier on the eyes.</p>
-<section id="nav" data-index="navigation tools; X Y Z ball; ring; Zoom zone; leaning the view">
+<section id="steer" data-index="steering a 3D model; flying; walking with W A S D; turning around a place; taking a drag back">
+<h3>Steering with the mouse</h3>
+<p>Once you are zoomed in, a model turns around the place you grabbed; while all of it is in view, around its middle. From outside, a ring shows that place. Keep the mouse button down and one drag can do everything:</p>
+<ul>
+<li><strong>Move</strong>: hold <kbd>Shift</kbd>, or the right button too.</li>
+<li><strong>Zoom</strong>: hold <kbd>Ctrl</kbd>, or the middle button too, and drag up to come closer.</li>
+<li><strong>Fly or walk</strong>: hold <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or the arrow keys, and <kbd>E</kbd> <kbd>Q</kbd> for up and down. <kbd>Shift</kbd> is faster, <kbd>Ctrl</kbd> slower, and the wheel sets the speed. <a href="#inside">Inside</a>, you walk level with the floor. Without a mouse button down, these keys do what they always do.</li>
+<li><strong>Turn in steps of 45°</strong>: hold <kbd>Alt</kbd>.</li>
+<li><strong>Take it back</strong>: press <kbd>Esc</kbd> before you let go of the button.</li>
+</ul>
+<p>Zooming out until all of the model is in view brings it back to the middle.</p>
+</section>
+<section id="nav" data-index="navigation tools; X Y Z ball; ring; Zoom zone; Go to; going to a place in a 3D model; leaning the view">
 <h3>Navigation tools</h3>
 <p>These are at the right edge of the picture, for models and panoramas, and with the buttons only for ordinary pictures and videos. <kbd>X</kbd>, or <strong>Navigation</strong>, shows or hides them.</p>
 <ul>
@@ -405,6 +418,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <li><strong>The ring</strong> around it leans the view left or right. It catches at level and at each quarter turn.</li>
 <li><strong>Move</strong> and <strong>Zoom</strong>: hold and drag. Drag Zoom up to come closer.</li>
 <li><strong>Zoom zone</strong> (<kbd>Z</kbd>): drag a rectangle, and that part fills the window. <kbd>Esc</kbd> leaves it.</li>
+<li><strong>Go to</strong> (<kbd>C</kbd>), for 3D models: point at a place, and a dashed line in 3D shows the way there. Click or tap to go, looking the same way and at the same zoom. From outside, the model then turns around that place. <a href="#inside">Inside</a>, you walk there: click the floor to stand there, or a wall or a thing to walk up to it. It stays on for the next click, and dragging still turns the view. <kbd>Esc</kbd> ends it.</li>
 <li><strong>Reset</strong> goes back to how it opened.</li>
 </ul>
 <p>They fade away after 5 seconds without use and come back when you move the mouse or touch the picture. With the toolbar pinned they stay.</p>
@@ -885,7 +899,7 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><kbd>Z</kbd></td><td><a href="#zoom">Zoom zone</a>: drag a rectangle around what should fill the window</td></tr>
 <tr><td><kbd>+</kbd> <kbd>-</kbd>, <kbd>Ctrl</kbd> and wheel</td><td><a href="#zoom">Zoom</a></td></tr>
 <tr><td><kbd>Home</kbd></td><td>The whole picture again (not for videos)</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>End Zoom zone or the slideshow; otherwise quit, after asking. The window's X and <kbd>Alt</kbd>+<kbd>F4</kbd> ask too</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>End Zoom zone, Go to or the slideshow; otherwise quit, after asking. The window's X and <kbd>Alt</kbd>+<kbd>F4</kbd> ask too</td></tr>
 </table></div>
 </section>
 <section id="keys-3d">
@@ -923,11 +937,14 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><th>Key</th><th>What it does</th></tr>
 <tr><td>Drag, <kbd>←</kbd> <kbd>→</kbd></td><td>Turn, or look around (<kbd>Shift</kbd>: 45°)</td></tr>
 <tr><td>Right-drag, <kbd>Shift</kbd>+drag</td><td>Move</td></tr>
-<tr><td>Wheel, <kbd>+</kbd> <kbd>-</kbd></td><td>Zoom, or walk inside a scene</td></tr>
+<tr><td>Wheel, <kbd>+</kbd> <kbd>-</kbd></td><td>Zoom, or walk inside a scene. For models the wheel goes to what is under the mouse</td></tr>
+<tr><td>Drag and <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>E</kbd> <kbd>Q</kbd></td><td>Models: <a href="#steer">fly or walk</a> while the mouse button is down</td></tr>
+<tr><td>Drag and <kbd>Esc</kbd></td><td>Models: take the drag back</td></tr>
 <tr><td><kbd>Space</kbd></td><td>Turn round by itself (not for videos)</td></tr>
 <tr><td><kbd>Home</kbd></td><td>Reset the view (not for videos)</td></tr>
 <tr><td><kbd>X</kbd></td><td><a href="#nav">Navigation tools</a></td></tr>
 <tr><td><kbd>Z</kbd></td><td>Zoom to a zone</td></tr>
+<tr><td><kbd>C</kbd></td><td>Models: <a href="#nav">go to a place</a> you click</td></tr>
 <tr><td><kbd>I</kbd></td><td>Models: <a href="#inside">inside or outside</a></td></tr>
 <tr><td><kbd>U</kbd></td><td>Models: <a href="#up">which way is up</a></td></tr>
 <tr><td><kbd>V</kbd></td><td>Panoramas: <a href="#views">the next view</a></td></tr>
@@ -971,8 +988,9 @@ figcaption{font-size:14px;color:var(--soft);margin-top:7px}
 <tr><td><i class="g" aria-hidden="true">&#xEA86;</i>Plugins</td><td>Extra processing for pictures and videos, such as upscaling, sharpening or cutting out the subject: turn plugins on, set them up, and install more. Lit while they are used.</td><td>J,  W with / without</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE71F;</i>Zoom −</td><td>Make the picture or the 3D model smaller; inside a scene, walk back. Hold to keep going.</td><td>−, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE8A3;</i>Zoom +</td><td>Make the picture or the 3D model bigger; inside a scene, walk forward. Hold to keep going. Drag a picture that is zoomed in to see another part.</td><td>+, or the mouse wheel (for pictures, with Ctrl or once zoomed in)</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE816;</i>Go to</td><td>Press it, then point at a place in the 3D model: a line in 3D shows the way there. Click to go; the zoom stays as it is. From outside, the model then turns around that place; inside, you walk there. Dragging still turns the view. Press it again to stop.</td><td>C, for 3D models</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE80F;</i>Reset view</td><td>Show the whole picture or 3D model again, as when it was opened. Drag the model to turn it; drag with the right mouse button to move it.</td><td>Home (for videos, this button)</td></tr>
-<tr><td><i class="g" aria-hidden="true">&#xE7AD;</i>Navigation</td><td>Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that leans it, and Move, Zoom, Zoom zone and Reset. An ordinary picture or video has the buttons only. They fade away when you don&#x27;t use them. Kept for next time.</td><td>X</td></tr>
+<tr><td><i class="g" aria-hidden="true">&#xE7AD;</i>Navigation</td><td>Show or hide the tools beside a 3D model or a panorama: the X Y Z ball that turns it, the ring that leans it, and Move, Zoom, Zoom zone and Reset, with Go to for 3D models. An ordinary picture or video has the buttons only. They fade away when you don&#x27;t use them. Kept for next time.</td><td>X</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE909;</i>Panorama</td><td>How this file holds a panorama: equirectangular (360° or VR180), cubemap, EAC, pyramid, barrel, cylindrical or a normal photo. Automatic finds most by themselves; pick the format here when a panorama opens as a flat picture, or the other way round. Remembered for the file.</td><td>Y</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE7B3;</i>View</td><td>How the panorama is drawn: normal, wide, little planet, tunnel or the whole map. Tap for the next one.</td><td>V</td></tr>
 <tr><td><i class="g" aria-hidden="true">&#xE707;</i>Inside, Outside</td><td>Stand inside the 3D model and look around, or see it from outside and turn it. Scenes made from a photo or a panorama open inside.</td><td>I</td></tr>

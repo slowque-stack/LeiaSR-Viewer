@@ -32,6 +32,8 @@ _UP = {"y": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "z": [[1, 0, 0], [0, 0, 1], [0, -
        "-y": [[1, 0, 0], [0, -1, 0], [0, 0, -1]], "-z": [[1, 0, 0], [0, 0, -1], [0, 1, 0]]}
 SPIN_SPEED = 20.0  # degrees per second of the turntable (Space)
 GLIDE = 0.35  # seconds a view picked with the navigation tools takes to get there
+TRAVEL = 1.0  # the same for Go to: slow enough to see where you are going
+PICK = 15     # pixels each way that are looked at to find the surface under the mouse
 
 
 class Frame:
@@ -63,7 +65,7 @@ class View:
         self.up = model.up
         self.inside = model.inside
         self.point_scale = 1.0
-        self.gliding = None  # on the way to another view: [from, to, how far along in seconds]
+        self.gliding = None  # on the way to another view: [from, to, how far along (0 to 1), seconds it takes]
         # an animated model plays as soon as it is open: which clip, how far into it, and whether it goes on
         self.clip, self.clip_t, self.playing = 0, 0.0, model.animation is not None
         self.shown = aspect, {}  # the window's shape and the settings it was last drawn with
@@ -295,8 +297,8 @@ class View:
     def _state(self):
         return self.yaw, self.pitch, self.roll, math.log(self.zoom), self.pivot, self.away
 
-    def glide(self, change):
-        """Do change(), but let the view get there smoothly: glide_on() moves it along."""
+    def glide(self, change, secs=GLIDE):
+        """Do change(), but let the view get there smoothly, in secs: glide_on() moves it along."""
         a, far = self._state(), None if self.inside else self._away()
         change()
         b = self._state()
@@ -307,7 +309,7 @@ class View:
             self.after = b[5]
         turns = [x + (y - x + 180.0) % 360.0 - 180.0 for x, y in zip(a[:3], b[:3])]  # the short way round
         self._set_state(a)
-        self.gliding = [a, (*turns, *b[3:]), 0.0]
+        self.gliding = [a, (*turns, *b[3:]), 0.0, secs]
 
     def _set_state(self, s):
         self.yaw, self.pitch, self.roll = ((v + 180.0) % 360.0 - 180.0 for v in s[:3])
@@ -319,12 +321,12 @@ class View:
         """True while it is on its way."""
         if self.gliding is None:
             return False
-        a, b, t = self.gliding
-        t = min(1.0, t + secs / GLIDE)
+        a, b, t, whole = self.gliding
+        t = min(1.0, t + secs / whole)
         k = t * t * (3.0 - 2.0 * t)
         away = None if b[5] is None else math.exp(math.log(a[5]) + (math.log(b[5]) - math.log(a[5])) * k)
         self._set_state([p + (q - p) * k for p, q in zip(a[:5], b[:5])] + [away])
-        self.gliding = [a, b, t] if t < 1.0 else None
+        self.gliding = [a, b, t, whole] if t < 1.0 else None
         if t >= 1.0 and self.away is not None and self.after is None:
             self._go_back()
         return True
@@ -381,14 +383,17 @@ class View:
 
     def zoom_by(self, factor):
         self.gliding = None
-        if self.inside:  # walk: a step is a part of the way to what is in view
-            near, far = self.range or (0.1 * self.body.radius, self.body.radius)
-            step = math.log(factor) / math.log(1.1) * 0.06 * near ** (2 / 3) * far ** (1 / 3)
-            self._walk(self.rotation().T @ np.array([0.0, 0.0, -step]))
+        if self.inside:
+            self._walk(self.rotation().T @ np.array([0.0, 0.0, -self._step(factor)]))
         elif self.away is not None or factor > 1.0 and self.zoom * factor > max(CLOSE, 1.5 * self.fit):
             self._approach(factor)
         else:
             self.zoom = min(ZOOM_MAX, max(ZOOM_MIN, self.zoom / self.fit * factor)) * self.fit
+
+    def _step(self, factor):
+        """Inside: how far zooming by this walks, a part of the way to what is in view."""
+        near, far = self.range or (0.1 * self.body.radius, self.body.radius)
+        return math.log(factor) / math.log(1.1) * 0.06 * near ** (2 / 3) * far ** (1 / 3)
 
     def _away(self):
         """How far the eyes are from the pivot, in the model's units."""
@@ -441,7 +446,7 @@ class View:
 
     def _walk(self, by):
         home = np.abs(self.body.center) if self.body.inside else 0.0  # it may be outside the box
-        lim = np.maximum(self.body.box * 1.2, home) + 0.02 * self.body.radius
+        lim = np.maximum(np.maximum(self.body.box * 1.2, home) + 0.02 * self.body.radius, np.abs(self.pivot))
         self.pivot = np.clip(self.pivot + by, -lim, lim)
 
     def next_up(self, aspect=16 / 9):
@@ -461,8 +466,11 @@ class View:
         at = self.depth_shift(opts)
         s = self.zoom / self.body.radius * EYE_DIST / (EYE_DIST - at)
         pivot = self.pivot - self.rotation().T @ np.array([dx, dy, 0.0]) / s
-        lim = np.maximum(self.body.box, self.body.radius * 0.05)
-        self.pivot = np.clip(pivot, -lim, lim)  # never lost off the side
+        self.pivot = np.clip(pivot, -self._reach(), self._reach())  # never lost off the side
+
+    def _reach(self):
+        """How far the pivot may be from the middle: in the box, or no further out than it is, having turned around a place."""
+        return np.maximum(np.maximum(self.body.box, self.body.radius * 0.5), np.abs(self.pivot))
 
     def zoom_to(self, x0, y0, x1, y1, aspect, opts):
         """Fill the window with a part of the picture, given in parts of the window from its top left. From
@@ -497,8 +505,12 @@ class View:
         if self.away is not None:
             self.away = max(0.02 * self.body.radius, there / f.scale / factor)
             return
-        want = self.zoom * f.dist / there * factor  # its size on the screen, wherever depth focus puts it
-        lo, hi = self.zoom * 0.2, ZOOM_MAX * self.fit
+        # its size on the screen, wherever depth focus puts it
+        self._zoom_for(self.zoom * f.dist / there * factor, ZOOM_MAX * self.fit, opts)
+
+    def _zoom_for(self, want, hi, opts):
+        """Set the zoom, up to hi, at which what is at the pivot is this big on the screen."""
+        lo = self.zoom * 0.2
 
         def size(zoom):
             self.zoom = zoom
@@ -508,6 +520,114 @@ class View:
         for _ in range(40):
             mid = math.sqrt(lo * hi)
             lo, hi = (mid, hi) if size(mid) < want else (lo, mid)
+
+    # ---- steering by a place on the model: what the mouse has hold of stays under it -------------
+    def _deep(self, opts):
+        """From the eyes to the pivot, in the body's units."""
+        if self.inside:
+            return 0.0
+        return self.away if self.away is not None else (EYE_DIST - self.depth_shift(opts)) * self.body.radius / self.zoom
+
+    def hold(self, place, opts):
+        """Where a place is in the picture, for pin(): (right, up: how far aside for each step ahead; how far before the
+        pivot), or None if it is behind you."""
+        c = self.rotation() @ (np.asarray(place, float) - self.pivot)
+        d = self._deep(opts) - c[2]
+        return None if d < 1e-4 * self.body.radius else (c[0] / d, c[1] / d, c[2])
+
+    def pin(self, place, at, opts, within=False):
+        """Move so that the place is there in the picture again, however the view was turned or zoomed since hold().
+        within: but not further off the model than it may be moved."""
+        lim, back = self._reach(), self.rotation().T
+        self.pivot = np.asarray(place, float) - back @ np.array([0.0, 0.0, at[2]])
+        d = self._deep(opts) - at[2]  # moving sideways doesn't change it
+        self.pivot = self.pivot - back @ np.array([at[0] * d, at[1] * d, 0.0])
+        if within:
+            self.pivot = np.clip(self.pivot, -lim, lim)
+
+    def around(self):
+        """Whether it turns around the place that was grabbed: close up. As long as all of it is in view, around the middle."""
+        return not self.inside and (self.away is not None or self.zoom > 1.3 * self.fit)
+
+    def zoom_at(self, factor, place, normal, opts):
+        """Zoom, or walk, towards a place (None: the middle), which stays where it is in the picture. True while it is still
+        ahead. Zooming out until all of it is in view brings the model back to the middle."""
+        if factor < 1.0 and not self.inside and self.away is None and self.zoom < 2.0 * self.fit:
+            was = self.zoom
+            self.zoom_by(factor)
+            if was > self.fit:
+                self.pivot = self.pivot * min(1.0, max(0.5, math.log(max(self.zoom / self.fit, 1.0)) / math.log(was / self.fit)))
+            return False
+        at = None if place is None else self.hold(place, opts)
+        if at is None:
+            self.zoom_by(factor)
+            return False
+        if self.inside:
+            self.gliding = None
+            way, up = np.asarray(place, float) - self.pivot, self.upright()[1]
+            if abs(normal @ up) > 0.6:  # over the floor, not into it
+                flat = way - up * (way @ up)
+                if np.linalg.norm(flat) > 0.3 * abs(way @ up):
+                    way = flat
+            far, step = float(np.linalg.norm(way)), self._step(factor)
+            self._walk(way * (step / far))
+            return step < far
+        deep, pivot = self._deep(opts), self.pivot
+        self.zoom_by(factor)
+        now = self._deep(opts)
+        if self.pivot is not pivot:  # it was taken along, through what is ahead
+            z = float((self.rotation() @ (np.asarray(place, float) - self.pivot))[2])
+        else:  # the turning point comes to the place with you
+            z = at[2] * min(1.0, now / deep)
+        if now - z < 1e-3 * self.body.radius:
+            return False
+        self.pin(place, (at[0], at[1], z), opts, factor < 1.0)
+        return True
+
+    def fly(self, right, up, ahead, secs, place, normal, opts):
+        """Go on for secs with the keys held (each -1 to 1). Inside, you walk level with the floor, whichever way you look.
+        From outside, ahead is towards the place, None: the middle."""
+        self.gliding = None
+        if self.inside:
+            near, far = self.range or (0.1 * self.body.radius, self.body.radius)
+            y = math.radians(self.yaw)
+            way = np.array([right * math.cos(y) + ahead * math.sin(y), up, right * math.sin(y) - ahead * math.cos(y)])
+            self._walk(self.upright().T @ way * secs * 0.8 * near ** (2 / 3) * far ** (1 / 3))
+            return
+        if right or up:
+            self.move(-0.9 * right * secs, -0.9 * up * secs, opts)
+        if ahead:
+            self.zoom_at(math.exp(1.2 * ahead * secs), place, normal, opts)
+
+    # ---- Go to: a place that was clicked ------------------------------------------------------
+    def body_point(self, q, f):
+        """A place in view units as one in the body. f: _frame()."""
+        return f.rot.T @ (np.asarray(q, float) - (0.0, 0.0, f.shift)) / f.scale + self.pivot
+
+    def go_to(self, point, normal, drop, opts):
+        """Go to a place on a surface, looking the same way and zoomed in as much as now. From outside, it comes to the
+        middle of the screen and the model turns around it. Inside, you walk: to stand on it, as high above it as you are
+        above the floor now (drop, None if there is none), or up to it if it is a wall or a thing. All in the body's units."""
+        self.gliding = None
+        point = np.asarray(point, float)
+        if self.inside:
+            up = self.upright()[1]
+            way = point - self.pivot
+            below = -float(way @ up)
+            if normal @ up > 0.6 and below > 0.0:
+                self._walk(way + up * (drop or below))
+                return
+            if drop:  # on your feet: not up the wall
+                way = way - up * (way @ up)
+            far = float(np.linalg.norm(way))
+            if far > 0.0:
+                self._walk(way * (1.0 - min(0.5, (drop or 0.15 * self.body.radius) / far)))
+            return
+        size = self.zoom * EYE_DIST / (EYE_DIST - self.depth_shift(opts))
+        lim = np.maximum(self.body.box, self.body.radius * 0.05)
+        self.pivot = np.clip(point, -lim, lim)
+        if self.away is None:  # far behind the model's front it would look smaller
+            self._zoom_for(size, 3.0 * self.zoom, opts)
 
     # ---- inside: the depth of what is in view -----------------------------------------------
     def _measure(self, aspect, opts):
@@ -844,6 +964,28 @@ void main() {
 }
 """
 
+# The line to where Go to leads, and the ring there: bands with soft, dark edges
+GUIDE_VERT = """
+#version 330
+layout(location = 0) in vec4 at;
+layout(location = 1) in vec3 how;  // across the band (-1 to 1), alpha, how many dashes from the end
+out vec3 c;
+void main() { c = how; gl_Position = at; }
+"""
+GUIDE_FRAG = """
+#version 330
+in vec3 c;
+uniform float alpha;
+out vec4 frag;
+void main() {
+    if (fract(c.z) > 0.64)
+        discard;
+    float r = abs(c.x), w = max(fwidth(c.x), 1e-4);
+    vec3 k = mix(vec3(0.25, 0.88, 1.0), vec3(0.02, 0.07, 0.10), smoothstep(0.62 - w, 0.62 + w, r));
+    frag = vec4(k, alpha * c.y * (1.0 - smoothstep(1.0 - w, 1.0, r)));
+}
+"""
+
 FRAG = """
 #version 330
 in vec3 P;
@@ -1091,6 +1233,10 @@ class ModelRenderer:
         self.shade_loc, self.all_loc = ({n: GL.glGetUniformLocation(p, n) for n in _MAP} for p in (self.shade, self.shade_all))
         self.lamp = compile_program(LAMP_VERT, LAMP_FRAG)
         self.lamp_loc = {n: GL.glGetUniformLocation(self.lamp, n) for n in ("proj", "at", "size", "color", "alpha")}
+        self.guide_prog = compile_program(GUIDE_VERT, GUIDE_FRAG)
+        self.guide_alpha = GL.glGetUniformLocation(self.guide_prog, "alpha")
+        self.guide_vao = self.guide_buf = None  # made on first use
+        self.picker = None  # the small framebuffer pick() draws in: (framebuffer, textures)
         self.paper = compile_program(PAPER_VERT, PAPER_FRAG)
         self.paper_loc = {n: GL.glGetUniformLocation(self.paper, n) for n in ("img", "eye")}
         self.vao = GL.glGenVertexArrays(1)
@@ -1108,6 +1254,7 @@ class ModelRenderer:
         self.to_map = None     # the one in use now, if there are shadows
         self.by_lamp = False   # it is the lamp's
         self.mark_lamp = False  # show where the lamp is
+        self.guide = None  # the way Go to leads, to be drawn: (from, to, the surface's normal there), in the body's units
         self.before = []  # views of other models on that ground, already drawn: what is behind those stays away
         self.target = None  # ((w, h), framebuffers, textures), remade when the size changes
 
@@ -1517,6 +1664,209 @@ class ModelRenderer:
         GL.glDepthMask(True)
         GL.glDisable(GL.GL_BLEND)
 
+    # ---- Go to -----------------------------------------------------------------------------
+    @staticmethod
+    def _band(p, eye, wide, alpha, dash=0.0):
+        """Corners (n - 1, 4, 6: place, across, alpha, dash) of a band along the points p that faces the eye, wide (half, at
+        the screen) at any distance."""
+        way = np.gradient(p, axis=0)
+        side = np.cross(way, p - eye)
+        side /= np.maximum(np.linalg.norm(side, axis=1), 1e-12)[:, None]
+        side *= (wide * (eye[2] - p[:, 2]) / eye[2])[:, None]
+        a, d = (np.broadcast_to(v, len(p))[:, None] for v in (alpha, dash))
+        left, right = (np.concatenate([p + s * side, np.full((len(p), 1), s), a, d], 1) for s in (-1.0, 1.0))
+        return np.stack([left[:-1], right[:-1], left[1:], right[1:]], 1)
+
+    def guide_bands(self, view, f, eye, h):
+        """The dashed line from where you are to the place, and the ring on the surface there, in view units."""
+        start, to, normal = self.guide
+        eye = np.asarray(eye, float)
+        a, b = (f.rot @ (np.asarray(p, float) - view.pivot) * f.scale + (0.0, 0.0, f.shift) for p in (start, to))
+        n = f.rot @ np.asarray(normal, float)
+        unit = f.hh / 540.0 * max(1.0, 540.0 / h)  # a pixel of a 1080 lines high picture, where the screen is
+        nearest = max(f.nearest, 0.12 * f.dist)
+        out = []
+        far = float(np.linalg.norm(b - a))
+        if far > 1e-6:
+            t = np.linspace(0.0, 1.0, 193)[:, None]
+            bulge = f.rot @ view.upright()[1] * 0.05 if view.inside else np.array([0.0, 0.0, 0.18])
+            p = a + (b - a) * t + bulge * far * 4.0 * t * (1.0 - t)
+            away = eye[2] - p[:, 2]
+            seen = np.clip(away / nearest - 1.0, 0.0, 1.0)  # not right before your eyes
+            p[:, 2] = np.minimum(p[:, 2], eye[2] - 0.5 * nearest)
+            # dashes about equally long on the screen, the last one ending at the place
+            step = np.linalg.norm(np.diff(p, axis=0), axis=1) * eye[2] / np.maximum(away[1:], nearest)
+            along = np.concatenate([[0.0], np.cumsum(step)])
+            out.append(self._band(p, eye, 6.5 * unit, seen, (along[-1] - along) / (34.0 * unit)))
+        away = eye[2] - b[2]
+        if away > nearest:
+            u = _unit(np.cross(n, (0.0, 1.0, 0.0) if abs(n[1]) < 0.9 else (1.0, 0.0, 0.0)))
+            v, size = np.cross(n, u), away / eye[2] * unit
+            t = np.linspace(0.0, 2.0 * math.pi, 49)[:, None]
+            for r, wide in ((32.0, 6.5), (7.0, 7.0)):
+                ring = b + (u * np.cos(t) + v * np.sin(t)) * r * size + n * 2.0 * size
+                out.append(self._band(ring, eye, wide * unit, 1.0))
+        return np.concatenate(out) if out else np.zeros((0, 4, 6))
+
+    def _guide(self, view, eye, proj, w, h, solid):
+        """solid: there are depths; what is behind something is drawn faintly."""
+        if self.guide is None:
+            return
+        q = self.guide_bands(view, view._frame(self.aspect, self.opts), eye, h)
+        if not len(q):
+            return
+        q = q[:, (0, 1, 2, 2, 1, 3)].reshape(-1, 6)
+        at = np.concatenate([q[:, :3] - np.asarray(eye), np.ones((len(q), 1))], 1) @ proj.T
+        data = np.ascontiguousarray(np.concatenate([at, q[:, 3:]], 1), np.float32)
+        if self.guide_vao is None:
+            self.guide_vao, self.guide_buf = GL.glGenVertexArrays(1), GL.glGenBuffers(1)
+        GL.glBindVertexArray(self.guide_vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.guide_buf)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
+        for i, (n, off) in enumerate(((4, 0), (3, 16))):
+            GL.glEnableVertexAttribArray(i)
+            GL.glVertexAttribPointer(i, n, GL.GL_FLOAT, False, 28, ctypes.c_void_p(off))
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        GL.glUseProgram(self.guide_prog)
+        GL.glDisable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glDepthMask(False)
+        GL.glEnable(GL.GL_DEPTH_CLAMP)
+        for how, alpha in ((GL.GL_GREATER, 0.4), (GL.GL_LEQUAL, 1.0)) if solid else ((None, 0.95),):
+            if how is not None:
+                GL.glDepthFunc(how)
+            GL.glUniform1f(self.guide_alpha, alpha)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(data))
+        GL.glDisable(GL.GL_DEPTH_CLAMP)
+        GL.glDepthFunc(GL.GL_LEQUAL)
+        GL.glDepthMask(True)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glBindVertexArray(self.vao)
+
+    def _pick_target(self):
+        if self.picker is None:
+            fbo, texs = GL.glGenFramebuffers(1), list(GL.glGenTextures(2))
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
+            for tex, fmt, kind, at in ((texs[0], GL.GL_RGBA16F, GL.GL_RGBA, GL.GL_COLOR_ATTACHMENT0),
+                                       (texs[1], GL.GL_DEPTH_COMPONENT32F, GL.GL_DEPTH_COMPONENT, GL.GL_DEPTH_ATTACHMENT)):
+                GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+                GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, fmt, PICK, PICK, 0, kind, GL.GL_FLOAT, None)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+                GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, at, GL.GL_TEXTURE_2D, tex, 0)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            self.picker = fbo, texs
+        return self.picker[0]
+
+    def _near(self, views, frame, eye, x, y, w, h):
+        """1 / distance of what these views show in the PICK x PICK pixels whose lower left one is x, y (0: nothing).
+        Only those pixels are drawn, which is quick. frame(view): where it is."""
+        fbo, inv = self._pick_target(), np.zeros((PICK, PICK))
+        hole, self.hole, lit, self.lit, self.to_map = self.hole, True, self.lit, None, None
+
+        def read(kind, n):
+            return np.frombuffer(GL.glReadPixels(0, 0, PICK, PICK, kind, GL.GL_FLOAT, outputType=bytes),
+                                 np.float32).reshape(PICK, PICK, *n).astype(float)
+        try:
+            for v in views:
+                self.upload(v.model)
+                f = frame(v)
+                self._start(fbo, w, h)
+                if v.model.splats is not None:
+                    self.splat_r.draw(f, eye, w, h, depth=True, at=(-x, -y))
+                    a = read(GL.GL_RGBA, (4,))
+                    inv = np.maximum(inv, np.where(a[..., 3] > 0.3, a[..., 0] / np.maximum(a[..., 3], 1e-6), 0.0))
+                    GL.glBindVertexArray(self.vao)
+                    continue
+                proj, near, far = self._proj(v, f, eye)
+                GL.glViewport(-x, -y, w, h)
+                for cap in (GL.GL_DEPTH_TEST, GL.GL_PROGRAM_POINT_SIZE, GL.GL_POINT_SPRITE):
+                    GL.glEnable(cap)
+                GL.glDepthFunc(GL.GL_LEQUAL)
+                self._parts(v, f, eye, proj, h, [p for p in v.model.parts if p.mat.alpha != "blend"])
+                z = read(GL.GL_DEPTH_COMPONENT, ())
+                inv = np.maximum(inv, np.where(z < 1.0, (1.0 - z * (1.0 - near / far)) / near, 0.0))
+        finally:
+            self.hole, self.lit = hole, lit
+            for cap in (GL.GL_BLEND, GL.GL_SAMPLE_ALPHA_TO_COVERAGE, GL.GL_DEPTH_TEST, GL.GL_PROGRAM_POINT_SIZE,
+                        GL.GL_POINT_SPRITE):
+                GL.glDisable(cap)
+            GL.glDepthMask(True)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            GL.glBindVertexArray(0)
+            GL.glUseProgram(0)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        return inv
+
+    def pick(self, view, views, x, y, eye, aspect, opts, world=None):
+        """The surface seen at a place in the picture (0 to 1, right and down): (place, normal towards you) in the body's
+        units, or None. views: all that can be hit, this one's body being theirs too; world: its ground can be hit."""
+        self.opts, self.aspect = opts, aspect
+        eye = np.asarray(eye, float)
+        h = 1080
+        w = max(PICK, int(round(h * aspect)))
+        f = view._frame(aspect, opts)
+        c = PICK // 2
+        x0, y0 = int(x * w) - c, int((1.0 - y) * h) - c
+        inv = self._near(views, lambda v: v.frame(aspect, opts), eye, x0, y0, w, h)
+        i, j = np.mgrid[0:PICK, 0:PICK]
+        # the ways from the eye through the pixels, 1 deep
+        ways = np.stack([(((x0 + j + 0.5) / w * 2 - 1) * f.hw - eye[0]) / eye[2],
+                         (((y0 + i + 0.5) / h * 2 - 1) * f.hh - eye[1]) / eye[2], -np.ones(i.shape)], -1)
+        off = np.where(inv > 0.0, np.hypot(i - c, j - c), np.inf)
+        k = np.unravel_index(np.argmin(off), off.shape)
+        there = 1.0 / inv[k] if off[k] <= 5.0 else None
+        n = None
+        if there is not None:  # a plane is 1 / distance = n . way: the one that fits the pixels around it best
+            ok = np.abs(inv * there - 1.0) < 0.2
+            for _ in range(3):
+                if ok.sum() < 12:
+                    n = None
+                    break
+                n = np.linalg.lstsq(ways[ok], inv[ok], rcond=None)[0]
+                miss = np.abs(ways @ n - inv) * there
+                ok = (inv > 0.0) & (miss <= max(1e-5, 2.0 * float(np.median(miss[ok]))))
+        q = eye + ways[k] * there if there is not None else None
+        n = -n / np.linalg.norm(n) if n is not None and np.linalg.norm(n) > 0.0 else np.array([0.0, 0.0, 1.0])
+        if world is not None and view.place is not None:
+            floor = self._floor_hit(view.ground(f, world), f, eye, ways[c, c])
+            if floor is not None and (there is None or floor < there):
+                q, n = eye + ways[c, c] * floor, f.rot @ view.upright()[1]
+                n = n if n @ ways[c, c] < 0.0 else -n
+        return None if q is None else (view.body_point(q, f), f.rot.T @ n)
+
+    @staticmethod
+    def _floor_hit(g, f, eye, way):
+        """How deep along the way the ground is, where it is drawn; or None."""
+        rot, scale, pivot, middle, reach = g[:5]
+        start, to = rot.T @ (eye - (0.0, 0.0, f.shift)) / scale + pivot, rot.T @ way / scale
+        if abs(to[1]) < 1e-9:
+            return None
+        t = -start[1] / to[1]
+        at = start + t * to - middle
+        return t if t > 0.0 and math.hypot(at[0], at[2]) < 2.0 * reach else None
+
+    def floor_below(self, view, aspect, opts):
+        """Inside: how far below your eyes the floor is, in the body's units, or None."""
+        s, up = view.model.splats, view.upright()[1]
+        big = view.body.radius
+        if s is not None:  # their order is for the way you look: from the numbers, those in a cone below you
+            p = s.pos[s.alpha > 90] - view.pivot.astype(np.float32)
+            down = -(p @ up.astype(np.float32))
+            aside = np.einsum("ij,ij->i", p, p) - down * down
+            d = down[(down > 0.01 * big) & (aside < (0.4 * down) ** 2)]
+            return float(np.median(d)) if len(d) >= 20 else None
+        self.opts, self.aspect = opts, aspect
+        f = view._frame(aspect, opts)
+        f.rot = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]]) @ view.upright()  # looking straight down
+        f.nearest = 0.01 * big * f.scale
+        h = 1080
+        w = max(PICK, int(round(h * aspect)))
+        inv = self._near([view], lambda v: f, np.array([0.0, 0.0, f.dist]), w // 2 - PICK // 2, h // 2 - PICK // 2, w, h)
+        hit = inv[inv > 0.0]
+        return 1.0 / float(np.median(hit)) / f.scale if len(hit) else None
+
     def _ground(self, g, f, eye, proj):
         rot, scale, pivot, middle, reach, cell, up = g
         L = self.floor_loc
@@ -1731,6 +2081,7 @@ class ModelRenderer:
             self.splat_r.draw(f, eye, w, h)
             if not above:
                 self._ground(g, f, eye, proj)
+            self._guide(view, eye, proj, w, h, False)
             self._shadows_off()
             return fbos[1], 0.0, 0.0
         GL.glEnable(GL.GL_DEPTH_TEST)
@@ -1751,6 +2102,7 @@ class ModelRenderer:
         if self.mark_lamp and self.lit is not None:
             for behind in (True, False):
                 self._lamp(view, f, eye, proj, behind)
+        self._guide(view, eye, proj, w, h, True)
         self._shadows_off()
         for i in range(len(_SLOTS)):
             GL.glActiveTexture(GL.GL_TEXTURE0 + i)
@@ -1771,7 +2123,7 @@ class ModelRenderer:
     def draw(self, view, eyes, fbo, eye_w, eye_h, scale, aspect, opts):
         """Both eyes' views, side by side into fbo, drawn at `scale` of its size."""
         self.upload(view.model)
-        self.opts = opts
+        self.opts, self.aspect = opts, aspect
         for v in self.before:
             self.upload(v.model)
         f = view.frame(aspect, opts)
